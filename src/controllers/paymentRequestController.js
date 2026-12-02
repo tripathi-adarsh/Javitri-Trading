@@ -18,6 +18,7 @@ const {
   toISTDateISO,
   syncDailyWalletPayouts,
   getReservedAmountsByClientIds,
+  getWalletTotalsByClientIds,
   getNextWalletScheduleInfo,
 } = require('../utils/walletService')
 
@@ -228,26 +229,26 @@ exports.getMyProfile = async (req, res, next) => {
     const walletBalancePaise = Number(client.wallet_balance_paise || 0)
     const availableWalletPaise = Math.max(0, walletBalancePaise - pendingPaymentRequestsPaise)
 
-    let totalWalletCreditedPaise = 0
-    let totalWalletDebitedPaise = 0
-    const formattedWalletTransactions = walletTransactions.map(wt => {
-      const amt = Number(wt.amount_paise || 0)
-      if (wt.transaction_type === 'credit') totalWalletCreditedPaise += amt
-      else if (wt.transaction_type === 'debit') totalWalletDebitedPaise += amt
-      return {
-        id: wt.id,
-        transactionType: wt.transaction_type,
-        source: wt.source,
-        amountPaise: amt,
-        balanceAfterPaise: Number(wt.balance_after_paise || 0),
-        creditDate: wt.credit_date,
-        description: wt.description,
-        planName: wt.planRequest?.plan_name || null,
-        planRequestNumber: wt.planRequest?.request_number || null,
-        paymentRequestNumber: wt.paymentRequest?.request_number || null,
-        createdAt: wt.created_at,
-      }
-    })
+    const walletTotalsMap = await getWalletTotalsByClientIds([client.id])
+    const walletTotals = walletTotalsMap[client.id] || {
+      totalCreditedPaise: 0,
+      totalDebitedPaise: 0,
+      totalEarningPaise: 0,
+    }
+
+    const formattedWalletTransactions = walletTransactions.map(wt => ({
+      id: wt.id,
+      transactionType: wt.transaction_type,
+      source: wt.source,
+      amountPaise: Number(wt.amount_paise || 0),
+      balanceAfterPaise: Number(wt.balance_after_paise || 0),
+      creditDate: wt.credit_date,
+      description: wt.description,
+      planName: wt.planRequest?.plan_name || null,
+      planRequestNumber: wt.planRequest?.request_number || null,
+      paymentRequestNumber: wt.paymentRequest?.request_number || null,
+      createdAt: wt.created_at,
+    }))
 
     const kycStatus = client.kyc?.verification_status || 'not_started'
     const kycVerified = kycStatus === 'verified'
@@ -301,8 +302,9 @@ exports.getMyProfile = async (req, res, next) => {
           balancePaise: walletBalancePaise,
           reservedPaise: pendingPaymentRequestsPaise,
           availablePaise: availableWalletPaise,
-          totalCreditedPaise: totalWalletCreditedPaise,
-          totalDebitedPaise: totalWalletDebitedPaise,
+          totalCreditedPaise: walletTotals.totalCreditedPaise,
+          totalDebitedPaise: walletTotals.totalDebitedPaise,
+          totalEarningPaise: walletTotals.totalEarningPaise,
           ...schedule,
           transactions: formattedWalletTransactions,
         },

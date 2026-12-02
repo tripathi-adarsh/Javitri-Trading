@@ -385,8 +385,8 @@ export default function ClientDashboardPage() {
           />
           <MetricCard
             icon={TrendingUp}
-            label="Total Credited"
-            value={fmtINR(wallet.totalCreditedPaise)}
+            label="Total Earning"
+            value={fmtINR(wallet.totalEarningPaise ?? wallet.totalCreditedPaise)}
             sub={`Withdrawn: ${fmtINR(wallet.totalDebitedPaise)}`}
           />
           <MetricCard

@@ -350,12 +350,16 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole }) {
             {/* Wallet Balance & Recent Transactions */}
             {detail.wallet && (
               <Section icon={Wallet} title="Client Payout Wallet">
-                <div className="grid grid-cols-3 gap-2 bg-[#f8fafc] p-3 rounded-xl border border-[#e2e8f0] text-center">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#f8fafc] p-3 rounded-xl border border-[#e2e8f0] text-center">
                   <div>
                     <p className="text-[10px] font-bold uppercase text-[#64748b]">Wallet Balance</p>
                     <p className="text-sm font-black text-[#0f172a]">{fmtINR(detail.wallet.balancePaise)}</p>
                   </div>
-                  <div className="border-x border-[#e2e8f0]">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase text-[#64748b]">Total Earning</p>
+                    <p className="text-sm font-black text-[#1d4ed8]">{fmtINR(detail.wallet.totalEarningPaise ?? detail.wallet.totalCreditedPaise)}</p>
+                  </div>
+                  <div>
                     <p className="text-[10px] font-bold uppercase text-[#64748b]">Pending Reserved</p>
                     <p className="text-sm font-black text-[#b45309]">{fmtINR(detail.wallet.reservedPaise)}</p>
                   </div>
@@ -364,6 +368,10 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole }) {
                     <p className="text-sm font-black text-[#059669]">{fmtINR(detail.wallet.availablePaise)}</p>
                   </div>
                 </div>
+                <Row
+                  label="Total Withdrawn"
+                  value={<span className="font-bold text-[#0f172a]">{fmtINR(detail.wallet.totalDebitedPaise)}</span>}
+                />
                 <Row
                   label="Daily 9 AM Auto-Credit"
                   value={
@@ -693,7 +701,7 @@ export default function ClientsPage() {
               <tr>
                 <th className="py-3.5 px-6">Client / Investor</th>
                 <th className="py-3.5 px-6">Reg. ID</th>
-                <th className="py-3.5 px-6">Wallet Balance</th>
+                <th className="py-3.5 px-6">Wallet &amp; Earning</th>
                 {isAdmin && <th className="py-3.5 px-6">Login Password</th>}
                 <th className="py-3.5 px-6">Account Manager</th>
                 <th className="py-3.5 px-6">KYC Status</th>
@@ -730,6 +738,9 @@ export default function ClientsPage() {
                   <td className="py-4 px-6 font-mono font-bold text-[#059669] text-xs">{c.registrationId}</td>
                   <td className="py-4 px-6">
                     <p className="font-extrabold text-[#0b1e3f] text-xs">{fmtINR(c.walletBalancePaise)}</p>
+                    <p className="text-[10px] text-[#1d4ed8] font-semibold">
+                      Earned: {fmtINR(c.totalEarningPaise)}
+                    </p>
                     {Number(c.reservedWalletPaise || 0) > 0 && (
                       <p className="text-[10px] text-[#b45309] font-semibold">
                         Avail: {fmtINR(c.availableWalletPaise)}

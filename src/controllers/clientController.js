@@ -7,7 +7,7 @@ const { sequelize, Client, ClientKYC, ClientBankAccount, ClientPlanRequest, Wall
 const { encrypt, safeEncrypt, safeDecrypt, maskPan, maskAccountNumber } = require('../utils/encryption')
 const { audit } = require('../utils/auditLogger')
 const { ensureClientUserAccount, generateClientPassword } = require('../utils/clientAccount')
-const { syncDailyWalletPayouts, getReservedAmountsByClientIds, getNextWalletScheduleInfo } = require('../utils/walletService')
+const { syncDailyWalletPayouts, getReservedAmountsByClientIds, getWalletTotalsByClientIds, getNextWalletScheduleInfo } = require('../utils/walletService')
 
 /**
  * Generate a human-readable registration ID.
@@ -313,7 +313,10 @@ exports.listClients = async (req, res, next) => {
     })
 
     const clientIds = rows.map(c => c.id)
-    const reservedMap = await getReservedAmountsByClientIds(clientIds)
+    const [reservedMap, totalsMap] = await Promise.all([
+      getReservedAmountsByClientIds(clientIds),
+      getWalletTotalsByClientIds(clientIds),
+    ])
 
     const isAdmin = ['admin', 'super_admin'].includes(req.user.role)
     const userByEmail = new Map()
@@ -365,6 +368,8 @@ exports.listClients = async (req, res, next) => {
             walletBalancePaise:   walletBal,
             reservedWalletPaise:  reservedBal,
             availableWalletPaise: Math.max(0, walletBal - reservedBal),
+            totalEarningPaise:    Number(totalsMap[c.id]?.totalEarningPaise || 0),
+            totalWithdrawnPaise:  Number(totalsMap[c.id]?.totalDebitedPaise || 0),
             ...(isAdmin ? {
               loginEmail:     matchedUser?.email || c.email,
               portalPassword,
@@ -414,7 +419,7 @@ exports.getClient = async (req, res, next) => {
       ],
     })
 
-    const [planRequests, walletTransactions, reservedMap] = await Promise.all([
+    const [planRequests, walletTransactions, reservedMap, totalsMap] = await Promise.all([
       ClientPlanRequest.findAll({
         where: { client_id: client.id },
         order: [['created_at', 'DESC']],
@@ -425,6 +430,7 @@ exports.getClient = async (req, res, next) => {
         limit: 50,
       }),
       getReservedAmountsByClientIds([client.id]),
+      getWalletTotalsByClientIds([client.id]),
     ])
 
     // Build safe client object — image paths are NOT included in the response;
@@ -444,20 +450,20 @@ exports.getClient = async (req, res, next) => {
 
     const walletBalancePaise = Number(client.wallet_balance_paise || 0)
     const reservedPaise = Number(reservedMap[client.id] || 0)
-    const totalCreditedPaise = walletTransactions
-      .filter(wt => wt.transaction_type === 'credit')
-      .reduce((s, wt) => s + Number(wt.amount_paise || 0), 0)
-    const totalDebitedPaise = walletTransactions
-      .filter(wt => wt.transaction_type === 'debit')
-      .reduce((s, wt) => s + Number(wt.amount_paise || 0), 0)
+    const clientTotals = totalsMap[client.id] || {
+      totalCreditedPaise: 0,
+      totalDebitedPaise: 0,
+      totalEarningPaise: 0,
+    }
     const schedule = getNextWalletScheduleInfo(client.kyc?.verification_status || 'not_started', planRequests)
 
     clientData.wallet = {
       balancePaise: walletBalancePaise,
       reservedPaise,
       availablePaise: Math.max(0, walletBalancePaise - reservedPaise),
-      totalCreditedPaise,
-      totalDebitedPaise,
+      totalCreditedPaise: clientTotals.totalCreditedPaise,
+      totalDebitedPaise: clientTotals.totalDebitedPaise,
+      totalEarningPaise: clientTotals.totalEarningPaise,
       ...schedule,
       transactions: walletTransactions.map(wt => ({
         id: wt.id,

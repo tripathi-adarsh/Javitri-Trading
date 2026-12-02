@@ -212,6 +212,58 @@ async function getReservedAmountsByClientIds(clientIds = []) {
 }
 
 /**
+ * Returns lifetime wallet totals (totalCreditedPaise, totalDebitedPaise, totalEarningPaise)
+ * per clientId across ALL wallet transactions plus any legacy DailyPayouts not already credited.
+ */
+async function getWalletTotalsByClientIds(clientIds = []) {
+  if (!clientIds.length) return {}
+
+  const [txns, legacyPayouts] = await Promise.all([
+    WalletTransaction.findAll({
+      where: { client_id: { [Op.in]: clientIds } },
+      attributes: ['client_id', 'transaction_type', 'plan_request_id', 'credit_date', 'amount_paise'],
+    }),
+    DailyPayout.findAll({
+      where: { client_id: { [Op.in]: clientIds } },
+      attributes: ['client_id', 'plan_request_id', 'payout_date', 'amount'],
+    }),
+  ])
+
+  const totals = {}
+  const creditKeys = new Set()
+
+  const ensure = (cid) => {
+    if (!totals[cid]) {
+      totals[cid] = { totalCreditedPaise: 0, totalDebitedPaise: 0, totalEarningPaise: 0 }
+    }
+    return totals[cid]
+  }
+
+  for (const wt of txns) {
+    const entry = ensure(wt.client_id)
+    const amt = Number(wt.amount_paise || 0)
+    if (wt.transaction_type === 'credit') {
+      entry.totalCreditedPaise += amt
+      entry.totalEarningPaise += amt
+      if (wt.plan_request_id && wt.credit_date) {
+        creditKeys.add(`${wt.plan_request_id}::${wt.credit_date}`)
+      }
+    } else if (wt.transaction_type === 'debit') {
+      entry.totalDebitedPaise += amt
+    }
+  }
+
+  for (const dp of legacyPayouts) {
+    const key = dp.plan_request_id && dp.payout_date ? `${dp.plan_request_id}::${dp.payout_date}` : null
+    if (key && creditKeys.has(key)) continue
+    const entry = ensure(dp.client_id)
+    entry.totalEarningPaise += Number(dp.amount || 0)
+  }
+
+  return totals
+}
+
+/**
  * Computes schedule info for the next automatic 9:00 AM IST wallet credit.
  */
 function getNextWalletScheduleInfo(kycStatus, planRequests = [], now = new Date()) {
@@ -280,6 +332,7 @@ module.exports = {
   addDaysISO,
   syncDailyWalletPayouts,
   getReservedAmountsByClientIds,
+  getWalletTotalsByClientIds,
   getNextWalletScheduleInfo,
   startDailyWalletScheduler,
 }
