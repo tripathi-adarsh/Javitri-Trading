@@ -28,6 +28,8 @@ const paymentRequestRoutes    = require('./routes/paymentRequestRoutes')
 const marketRoutes            = require('./routes/marketRoutes')
 
 const app = express()
+// Trust first reverse-proxy hop (Hostinger LiteSpeed / Nginx) so req.ip and express-rate-limit read X-Forwarded-For safely
+app.set('trust proxy', 1)
 
 // ── Security headers ──────────────────────────────────────────────────────────
 app.use(helmet({

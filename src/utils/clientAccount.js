@@ -2,6 +2,7 @@
 const crypto = require('crypto')
 const { Op } = require('sequelize')
 const { User } = require('../models/index')
+const { safeEncrypt } = require('./encryption')
 
 /**
  * Generates a readable temporary password satisfying strong password rules:
@@ -73,8 +74,9 @@ async function ensureClientUserAccount(client, { pan = null, transaction = null 
     state:              (client.state || 'IN').trim().slice(0, 10),
     annual_income:      'not_specified',
     trading_experience: 'not_specified',
-    password_hash:      generatedPassword, // hashed by User.beforeCreate hook
-    role:               'client',
+    password_hash:            generatedPassword, // hashed by User.beforeCreate hook
+    encrypted_login_password: safeEncrypt(generatedPassword),
+    role:                     'client',
     is_active:          true,
     email_verified:     true,
   }, { transaction })

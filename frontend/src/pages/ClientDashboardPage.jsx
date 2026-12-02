@@ -1,9 +1,9 @@
 import React, { useEffect, useState, useCallback } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
-  User, Wallet, TrendingUp, Clock, CheckCircle2, XCircle,
-  RefreshCw, LogOut, Send, KeyRound, Building2,
-  Calendar, ChevronDown, ChevronUp, AlertCircle, Plus, MessageSquareWarning
+  User, Wallet, TrendingUp, RefreshCw, LogOut, Send, KeyRound,
+  AlertCircle, Plus, MessageSquareWarning, ArrowDownLeft, ArrowUpRight,
+  Lock, Clock, CheckCircle2, XCircle, ChevronDown, ChevronUp
 } from 'lucide-react'
 import Badge from '../components/ui/Badge.jsx'
 import { api } from '../utils/api.js'
@@ -11,64 +11,39 @@ import { useTrading } from '../context/TradingContext.jsx'
 
 function fmtINR(paise) {
   const n = Number(paise || 0) / 100
-  return `₹${n.toLocaleString('en-IN')}`
+  return `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
 }
 
 function fmtDate(iso) {
   if (!iso) return '—'
   try {
-    return new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+    return new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    })
   } catch {
     return iso
   }
 }
 
-const PLAN_PAY_BADGE = { pending: 'amber', approved: 'blue', paid: 'emerald', rejected: 'red' }
-const KYC_BADGE = { not_started: 'gray', submitted: 'amber', in_review: 'blue', verified: 'emerald', rejected: 'red' }
-
-function RequestProgress({ status }) {
-  if (status === 'rejected') {
-    return (
-      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-red-50 border border-red-200 text-[11px] font-extrabold text-red-700">
-        <XCircle className="h-3.5 w-3.5" /> Rejected
-      </div>
-    )
+function fmtDateTime(val) {
+  if (!val) return ''
+  try {
+    return new Date(val).toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  } catch {
+    return ''
   }
-
-  const stepIdx = status === 'paid' ? 3 : status === 'approved' ? 2 : 1
-  const steps = [
-    { n: 1, label: 'Requested' },
-    { n: 2, label: 'Approved' },
-    { n: 3, label: 'Paid' },
-  ]
-
-  return (
-    <div className="flex items-center gap-1.5 flex-wrap">
-      {steps.map((s, idx) => {
-        const done = stepIdx >= s.n
-        const active = stepIdx === s.n
-        return (
-          <React.Fragment key={s.n}>
-            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
-              done
-                ? s.n === 3
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : active
-                    ? 'bg-blue-50 text-[#1d4ed8] border-blue-200'
-                    : 'bg-slate-100 text-[#0b1e3f] border-slate-200'
-                : 'bg-white text-[#94a3b8] border-[#e2e8f0]'
-            }`}>
-              {done ? '✓' : s.n} {s.label}
-            </span>
-            {idx < steps.length - 1 && (
-              <span className={`text-[10px] font-bold ${stepIdx > s.n ? 'text-[#1d4ed8]' : 'text-[#cbd5e1]'}`}>→</span>
-            )}
-          </React.Fragment>
-        )
-      })}
-    </div>
-  )
 }
+
+const REQ_BADGE = { pending: 'amber', approved: 'blue', paid: 'emerald', rejected: 'red' }
+const PAY_BADGE = { pending: 'amber', success: 'emerald', failed: 'red' }
+const KYC_BADGE = { not_started: 'gray', submitted: 'amber', in_review: 'blue', verified: 'emerald', rejected: 'red' }
 
 export default function ClientDashboardPage() {
   const navigate = useNavigate()
@@ -77,18 +52,18 @@ export default function ClientDashboardPage() {
   const [data, setData]       = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError]     = useState('')
-  const [expandedPlan, setExpandedPlan] = useState(null)
+  const [activeTab, setActiveTab]       = useState('requests')
+  const [showProfile, setShowProfile]   = useState(false)
 
-  // Daily Payout Request Form State
-  const [planRequestId, setPlanRequestId]     = useState('')
+  // Payout Request Form State
+  const [amountINR, setAmountINR]             = useState('')
   const [paymentMode, setPaymentMode]         = useState('bank_transfer')
   const [clientReference, setClientReference] = useState('')
   const [clientNotes, setClientNotes]         = useState('')
-  const [customAmountINR, setCustomAmountINR] = useState('')
   const [submittingReq, setSubmittingReq]     = useState(false)
   const [reqFeedback, setReqFeedback]         = useState({ type: '', msg: '' })
 
-  // Payment Not Received / Issue Message State
+  // Issue Message State
   const [activeIssueId, setActiveIssueId]   = useState(null)
   const [issueMsgText, setIssueMsgText]     = useState('')
   const [sendingIssue, setSendingIssue]     = useState(false)
@@ -107,12 +82,8 @@ export default function ClientDashboardPage() {
     try {
       const res = await api.clientPortal.profile(token)
       setData(res.data)
-      const fetchedPlans = res.data?.plans || []
-      if (fetchedPlans.length > 0) {
-        setPlanRequestId(prev => (prev && fetchedPlans.some(p => p.id === prev) ? prev : fetchedPlans[0].id))
-      }
     } catch (err) {
-      setError(err.message || 'Could not load your profile details.')
+      setError(err.message || 'Unable to load your dashboard. Please try again.')
     } finally {
       setLoading(false)
     }
@@ -123,16 +94,30 @@ export default function ClientDashboardPage() {
   }, [loadProfile])
 
   const client = data?.client
+  const wallet = data?.wallet || {}
+  const eligibility = data?.eligibility || {}
   const summary = data?.summary || {}
   const plans = data?.plans || []
   const paymentRequests = data?.paymentRequests || []
-  const todayDate = data?.todayDate || new Date().toISOString().slice(0, 10)
+  const walletTransactions = wallet.transactions || []
 
-  const selectedPlan = plans.find(p => p.id === planRequestId) || plans[0] || null
-  const planDailyRupees = selectedPlan?.dailyAmountPaise ? Math.round(selectedPlan.dailyAmountPaise / 100) : 0
-  const todayExistingRequest = selectedPlan
-    ? paymentRequests.find(r => r.planRequestId === selectedPlan.id && r.payoutDate === todayDate && r.status !== 'rejected')
-    : null
+  const walletBalancePaise = Number(wallet.balancePaise || 0)
+  const reservedPaise = Number(wallet.reservedPaise || 0)
+  const availablePaise = Number(wallet.availablePaise || 0)
+  const availableRupees = availablePaise / 100
+
+  const kycVerified = Boolean(eligibility.kycVerified)
+  const hasConfirmedPayment = Boolean(eligibility.hasConfirmedPlanPayment)
+  const canRequestToday = Boolean(eligibility.canRequestToday)
+
+  const parsedAmountINR = Number(amountINR)
+  const enteredPaise = Number.isFinite(parsedAmountINR) && parsedAmountINR > 0
+    ? Math.round(parsedAmountINR * 100)
+    : 0
+  const exceedsAvailable = enteredPaise > availablePaise
+
+  const isEligibleToRequest = kycVerified && hasConfirmedPayment && canRequestToday && availablePaise > 0
+  const canSubmit = isEligibleToRequest && enteredPaise > 0 && !exceedsAvailable && !submittingReq
 
   const handleLogout = async () => {
     try { await api.auth.logout(token) } catch { /* ignore */ }
@@ -140,39 +125,58 @@ export default function ClientDashboardPage() {
     navigate('/admin/login')
   }
 
+  const handleUseMax = () => {
+    if (availablePaise <= 0) return
+    const rupees = availablePaise / 100
+    setAmountINR(String(Number.isInteger(rupees) ? rupees : rupees.toFixed(2)))
+    setReqFeedback({ type: '', msg: '' })
+  }
+
   const handlePaymentRequestSubmit = async (e) => {
     e.preventDefault()
     setReqFeedback({ type: '', msg: '' })
-    if (!selectedPlan) {
-      setReqFeedback({ type: 'error', msg: 'No plan found on your profile.' })
+
+    if (!kycVerified) {
+      setReqFeedback({ type: 'error', msg: 'Your KYC verification must be approved before requesting a payout.' })
       return
     }
-    const amtToSend = planDailyRupees > 0 ? planDailyRupees : Number(customAmountINR)
-    if (!Number.isFinite(amtToSend) || amtToSend <= 0) {
-      setReqFeedback({ type: 'error', msg: 'Please enter a valid payout amount in ₹.' })
+    if (!hasConfirmedPayment) {
+      setReqFeedback({ type: 'error', msg: 'At least one plan payment must be confirmed before requesting a payout.' })
+      return
+    }
+    if (!canRequestToday) {
+      setReqFeedback({ type: 'error', msg: 'Only one payout request is allowed per day. Please submit your next request tomorrow.' })
+      return
+    }
+    if (!Number.isFinite(parsedAmountINR) || parsedAmountINR <= 0 || enteredPaise <= 0) {
+      setReqFeedback({ type: 'error', msg: 'Please enter a valid positive amount in INR.' })
+      return
+    }
+    if (exceedsAvailable) {
+      setReqFeedback({ type: 'error', msg: `Amount exceeds available balance (${fmtINR(availablePaise)}).` })
       return
     }
 
     setSubmittingReq(true)
     try {
       const res = await api.clientPortal.createPaymentRequest({
-        planRequestId: selectedPlan.id,
         requestType: 'payout_request',
-        amountINR: amtToSend,
+        amountINR: parsedAmountINR,
         paymentMode,
-        clientReference: clientReference || undefined,
-        clientNotes: clientNotes || undefined,
+        clientReference: clientReference.trim() || undefined,
+        clientNotes: clientNotes.trim() || undefined,
       }, token)
       setReqFeedback({
         type: 'success',
-        msg: `Request ${res.data?.paymentRequest?.requestNumber || ''} sent! Admin will approve and mark it Paid once transferred.`,
+        msg: res.message || `Request ${res.data?.paymentRequest?.requestNumber || ''} submitted successfully.`,
       })
+      setAmountINR('')
       setClientReference('')
       setClientNotes('')
-      setCustomAmountINR('')
+      setActiveTab('requests')
       loadProfile()
     } catch (err) {
-      setReqFeedback({ type: 'error', msg: err.message || 'Could not send payment request.' })
+      setReqFeedback({ type: 'error', msg: err.message || 'Unable to submit payout request.' })
     } finally {
       setSubmittingReq(false)
     }
@@ -185,7 +189,7 @@ export default function ClientDashboardPage() {
     }
     setActiveIssueId(pr.id)
     setIssueMsgText(
-      `Maine ${pr.requestNumber} (${fmtDate(pr.payoutDate)}, ${fmtINR(pr.amountPaise)}) ka payout request kiya tha, abhi tak payment receive nahi hua hai. Kripya check karein.`
+      `I submitted payout request ${pr.requestNumber} (${fmtDate(pr.payoutDate)}, ${fmtINR(pr.amountPaise)}), and the payment has not been received yet. Please review and share an update.`
     )
   }
 
@@ -225,29 +229,53 @@ export default function ClientDashboardPage() {
     }
   }
 
-  const totalReceivedCombinedPaise = Number(
-    summary.totalCombinedPayoutPaise ?? (Number(summary.totalPayoutReceivedPaise || 0) + Number(summary.totalPaymentRequestsPaidPaise || 0))
-  )
+  const getLockMessage = () => {
+    if (!kycVerified && !hasConfirmedPayment) {
+      return 'Payout requests require both KYC verification and a confirmed plan payment.'
+    }
+    if (!kycVerified) {
+      return `KYC status is "${(client?.kycStatus || 'not_started').replace(/_/g, ' ')}". Payout requests unlock once KYC is verified.`
+    }
+    if (!hasConfirmedPayment) {
+      return 'Your plan payment is pending confirmation. Payout requests unlock once payment is confirmed.'
+    }
+    if (!canRequestToday) {
+      return `Today's request (${eligibility.todayRequestNumber}) is already submitted. You can place your next request tomorrow.`
+    }
+    return null
+  }
+
+  const getSubmitButtonLabel = () => {
+    if (submittingReq) return 'Submitting…'
+    if (!kycVerified) return 'KYC Verification Required'
+    if (!hasConfirmedPayment) return 'Payment Confirmation Required'
+    if (!canRequestToday) return 'Daily Limit Used · Try Tomorrow'
+    if (availablePaise <= 0) return 'No Available Balance'
+    if (exceedsAvailable) return 'Exceeds Available Balance'
+    if (enteredPaise > 0) return `Request ${fmtINR(enteredPaise)}`
+    return 'Submit Payout Request'
+  }
+
+  const lockMessage = getLockMessage()
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] py-8 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-7xl mx-auto space-y-6">
+    <div className="min-h-screen bg-[#f8fafc] py-4 sm:py-8 px-3 sm:px-6 lg:px-8">
+      <div className="max-w-6xl mx-auto space-y-4 sm:space-y-6">
 
-        {/* Top Profile Header */}
-        <div className="bg-white rounded-3xl border border-[#e2e8f0] p-6 sm:p-7 shadow-xs relative overflow-hidden">
-          <div className="absolute top-0 left-0 right-0 h-1.5 royal-gold-line" />
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-            <div className="flex items-start gap-4">
-              <div className="h-14 w-14 rounded-2xl bg-gradient-to-br from-[#0b1e3f] to-[#1d4ed8] text-white flex items-center justify-center text-xl font-black shrink-0 shadow-sm">
+        {/* Clean Header Bar */}
+        <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4 sm:p-5 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="h-11 w-11 rounded-xl bg-[#0b1e3f] text-white flex items-center justify-center text-base font-extrabold shrink-0">
                 {(client?.fullName || user?.first_name || 'C').charAt(0).toUpperCase()}
               </div>
-              <div>
+              <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-xl sm:text-2xl font-black text-[#0b1e3f] tracking-tight">
-                    {client?.fullName || `${user?.first_name || ''} ${user?.last_name || ''}`.trim() || 'Client Profile'}
+                  <h1 className="text-base sm:text-xl font-extrabold text-[#0b1e3f] truncate">
+                    {client?.fullName || `${user?.first_name || ''} ${user?.last_name || ''}`.trim() || 'Client Portal'}
                   </h1>
                   {client?.registrationId && (
-                    <span className="font-mono text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-blue-50 text-[#1d4ed8] border border-blue-200">
+                    <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-md bg-[#f8fafc] text-[#475569] border border-[#e2e8f0]">
                       {client.registrationId}
                     </span>
                   )}
@@ -257,73 +285,74 @@ export default function ClientDashboardPage() {
                     </Badge>
                   )}
                 </div>
-                <p className="text-xs sm:text-sm text-[#64748b] font-medium mt-1">
+                <p className="text-xs text-[#64748b] mt-0.5 truncate">
                   {client?.email || user?.email} · {client?.mobile || user?.phone}
                 </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2 w-full md:w-auto">
+            <div className="grid grid-cols-3 sm:flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={loadProfile}
                 disabled={loading}
-                className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold bg-[#f8fafc] border border-[#cbd5e1] text-[#0b1e3f] hover:bg-slate-100 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white border border-[#cbd5e1] text-[#0b1e3f] hover:bg-[#f8fafc] cursor-pointer"
               >
-                <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} /> <span>Refresh</span>
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
               </button>
               <button
                 type="button"
                 onClick={() => setShowPwdForm(v => !v)}
-                className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold bg-amber-50 border border-amber-200 text-[#92400e] hover:bg-amber-100 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white border border-[#cbd5e1] text-[#0b1e3f] hover:bg-[#f8fafc] cursor-pointer"
               >
-                <KeyRound className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">Password</span>
+                <KeyRound className="h-3.5 w-3.5" />
+                <span>Password</span>
               </button>
               <button
                 type="button"
                 onClick={handleLogout}
-                className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer"
               >
-                <LogOut className="h-3.5 w-3.5 shrink-0" /> <span>Logout</span>
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Logout</span>
               </button>
             </div>
           </div>
 
           {showPwdForm && (
-            <form onSubmit={handlePasswordChange} className="mt-5 pt-5 border-t border-[#e2e8f0] grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <form onSubmit={handlePasswordChange} className="mt-4 pt-4 border-t border-[#f1f5f9] grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
               <div>
-                <label className="block text-[11px] font-bold text-[#475569] uppercase mb-1">Current Password</label>
+                <label className="block text-[11px] font-semibold text-[#475569] mb-1">Current Password</label>
                 <input
                   type="password"
                   required
                   value={currentPassword}
                   onChange={e => setCurrentPassword(e.target.value)}
                   placeholder="Current password"
-                  className="w-full rounded-xl px-3.5 py-2 text-xs"
+                  className="w-full rounded-xl px-3 py-2 text-xs"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#475569] uppercase mb-1">New Password (8+ chars, A-Z, 0-9, symbol)</label>
+                <label className="block text-[11px] font-semibold text-[#475569] mb-1">New Password (8+ chars, A-Z, 0-9, symbol)</label>
                 <input
                   type="password"
                   required
                   value={newPassword}
                   onChange={e => setNewPassword(e.target.value)}
-                  placeholder="New strong password"
-                  className="w-full rounded-xl px-3.5 py-2 text-xs"
+                  placeholder="New password"
+                  className="w-full rounded-xl px-3 py-2 text-xs"
                 />
               </div>
-              <div className="flex gap-2">
-                <button
-                  type="submit"
-                  disabled={pwdBusy}
-                  className="flex-1 py-2.5 px-4 rounded-xl text-xs font-extrabold bg-[#1d4ed8] !text-white hover:bg-[#1e40af] cursor-pointer disabled:opacity-50"
-                >
-                  {pwdBusy ? 'Updating…' : 'Update Password'}
-                </button>
-              </div>
+              <button
+                type="submit"
+                disabled={pwdBusy}
+                className="py-2.5 px-4 rounded-xl text-xs font-bold bg-[#0b1e3f] !text-white hover:bg-[#1d4ed8] cursor-pointer disabled:opacity-50"
+              >
+                {pwdBusy ? 'Updating…' : 'Update Password'}
+              </button>
               {pwdFeedback.msg && (
-                <p className={`sm:col-span-3 text-xs font-bold ${pwdFeedback.type === 'success' ? 'text-emerald-600' : 'text-red-600'}`}>
+                <p className={`sm:col-span-3 text-xs font-semibold ${pwdFeedback.type === 'success' ? 'text-emerald-600' : 'text-red-600'}`}>
                   {pwdFeedback.msg}
                 </p>
               )}
@@ -332,122 +361,122 @@ export default function ClientDashboardPage() {
         </div>
 
         {error && (
-          <div className="rounded-2xl p-4 bg-red-50 border border-red-200 flex items-center gap-3 text-sm font-semibold text-red-700">
-            <AlertCircle className="h-5 w-5 shrink-0" />
+          <div className="rounded-2xl p-3.5 bg-red-50 border border-red-200 flex items-center gap-2.5 text-xs sm:text-sm font-medium text-red-700">
+            <AlertCircle className="h-4 w-4 shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
-        {/* Summary Stat Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <SummaryCard
-            icon={TrendingUp}
-            label="My Total Plans"
-            value={summary.totalPlans ?? 0}
-            sub={`${summary.activePlans ?? 0} Active`}
-            color="blue"
-          />
-          <SummaryCard
-            icon={Building2}
-            label="Total Plan Value"
-            value={fmtINR(summary.totalDealAmountPaise)}
-            sub={`Confirmed: ${fmtINR(summary.totalPlanPaidPaise)}`}
-            color="navy"
-          />
-          <SummaryCard
+        {/* Simple 4-Card Summary Grid */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <MetricCard
             icon={Wallet}
-            label="Total Payout Received"
-            value={fmtINR(totalReceivedCombinedPaise)}
-            sub="Synced across all payouts"
-            color="emerald"
+            label="Wallet Balance"
+            value={fmtINR(walletBalancePaise)}
+            sub={reservedPaise > 0 ? `Available: ${fmtINR(availablePaise)}` : 'Available to withdraw'}
+            accent="text-[#059669]"
           />
-          <SummaryCard
+          <MetricCard
             icon={Clock}
-            label="Pending Requests"
-            value={summary.pendingPaymentRequestsCount ?? 0}
-            sub={`Amount: ${fmtINR(summary.pendingPaymentRequestsPaise)}`}
-            color="amber"
+            label="Daily 9 AM Credit"
+            value={wallet.isEligibleForDailyCredit ? `${fmtINR(wallet.dailyEarningPaise)}/day` : 'Inactive'}
+            sub={wallet.isEligibleForDailyCredit ? `Next: ${fmtDate(wallet.nextCreditDateISO)}` : 'Needs KYC & Payment'}
+            accent="text-[#1d4ed8]"
+          />
+          <MetricCard
+            icon={TrendingUp}
+            label="Total Credited"
+            value={fmtINR(wallet.totalCreditedPaise)}
+            sub={`Withdrawn: ${fmtINR(wallet.totalDebitedPaise)}`}
+          />
+          <MetricCard
+            icon={CheckCircle2}
+            label="Active Plans"
+            value={`${summary.activePlans ?? 0} / ${summary.totalPlans ?? 0}`}
+            sub={`Value: ${fmtINR(summary.totalDealAmountPaise)}`}
           />
         </div>
 
-        {/* Main 2-Column Workspace */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Main 2-Column Content */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
 
-          {/* Left: Request Today's Payout Form + Profile Card */}
-          <div className="lg:col-span-1 space-y-6">
-            <div className="bg-white rounded-3xl border border-[#e2e8f0] p-6 shadow-xs">
-              <div className="flex items-center gap-2 mb-4 pb-3 border-b border-[#f1f5f9]">
-                <div className="h-8 w-8 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center">
-                  <Send className="h-4 w-4 text-[#1d4ed8]" />
-                </div>
+          {/* Left Column: Request Payout Form + Collapsible Profile */}
+          <div className="lg:col-span-5 space-y-4 sm:space-y-5">
+            <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4 sm:p-5 shadow-xs space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#f1f5f9]">
                 <div>
-                  <h2 className="text-sm font-black text-[#0b1e3f]">Request Daily Payout</h2>
-                  <p className="text-[11px] text-[#64748b]">Auto-filled from your active plan</p>
+                  <h2 className="text-sm sm:text-base font-extrabold text-[#0b1e3f]">Request Payout</h2>
+                  <p className="text-[11px] text-[#64748b]">Max 1 request per day · Deducted once paid</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[10px] font-semibold uppercase text-[#64748b]">Available</p>
+                  <p className="text-sm font-black text-[#059669]">{fmtINR(availablePaise)}</p>
                 </div>
               </div>
 
+              {lockMessage && (
+                <div className="p-3 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] text-xs text-[#475569] flex items-start gap-2">
+                  <Lock className="h-4 w-4 text-[#b45309] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-medium leading-relaxed">{lockMessage}</p>
+                    {client?.kycStatus === 'rejected' && client?.kycRejectionReason && (
+                      <p className="text-[11px] font-semibold text-red-600 mt-1">
+                        Reason: {client.kycRejectionReason}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {plans.length === 0 ? (
-                <div className="text-xs text-[#64748b] py-4 text-center">
-                  Payout request bhejne ke liye pehle koi plan register karein.{' '}
+                <div className="py-4 text-center text-xs text-[#64748b]">
+                  No investment plan found.{' '}
                   <Link to="/plans" className="font-bold text-[#1d4ed8] hover:underline">Explore Plans →</Link>
                 </div>
               ) : (
-                <form onSubmit={handlePaymentRequestSubmit} className="space-y-3.5">
+                <form onSubmit={handlePaymentRequestSubmit} className="space-y-3">
                   <div>
-                    <label className="block text-[11px] font-bold text-[#475569] uppercase mb-1">Your Selected Plan *</label>
-                    <select
-                      value={selectedPlan?.id || ''}
-                      onChange={e => setPlanRequestId(e.target.value)}
-                      className="w-full rounded-xl px-3.5 py-2.5 text-xs font-bold"
-                    >
-                      {plans.map(p => (
-                        <option key={p.id} value={p.id}>
-                          {p.planName} — Daily {fmtINR(p.dailyAmountPaise)} ({p.requestNumber})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-bold text-[#475569] uppercase mb-1">Plan Payout (₹)</label>
-                      {planDailyRupees > 0 ? (
-                        <input
-                          type="text"
-                          readOnly
-                          value={`₹${planDailyRupees.toLocaleString('en-IN')}`}
-                          className="w-full rounded-xl px-3.5 py-2.5 text-xs font-black !bg-[#f8fafc] !text-[#1d4ed8] cursor-not-allowed"
-                        />
-                      ) : (
-                        <input
-                          type="number"
-                          min="1"
-                          required
-                          value={customAmountINR}
-                          onChange={e => setCustomAmountINR(e.target.value)}
-                          placeholder="Amount in ₹"
-                          className="w-full rounded-xl px-3.5 py-2.5 text-xs font-bold"
-                        />
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[11px] font-bold text-[#475569] uppercase">Amount (₹)</label>
+                      {isEligibleToRequest && (
+                        <button
+                          type="button"
+                          onClick={handleUseMax}
+                          className="text-[11px] font-bold text-[#1d4ed8] hover:underline cursor-pointer"
+                        >
+                          Use Max ({fmtINR(availablePaise)})
+                        </button>
                       )}
                     </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-[#475569] uppercase mb-1">Request Date (Today)</label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={fmtDate(todayDate)}
-                        className="w-full rounded-xl px-3.5 py-2.5 text-xs font-bold !bg-[#f8fafc] !text-[#0b1e3f] cursor-not-allowed"
-                      />
-                    </div>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="1"
+                      max={availableRupees > 0 ? availableRupees : undefined}
+                      disabled={!isEligibleToRequest}
+                      value={amountINR}
+                      onChange={e => {
+                        setAmountINR(e.target.value)
+                        setReqFeedback({ type: '', msg: '' })
+                      }}
+                      placeholder={isEligibleToRequest ? `Up to ₹${availableRupees.toLocaleString('en-IN')}` : 'Currently unavailable'}
+                      className="w-full rounded-xl px-3.5 py-2.5 text-sm font-bold disabled:opacity-60 disabled:cursor-not-allowed"
+                    />
+                    {exceedsAvailable && (
+                      <p className="text-[11px] font-semibold text-red-600 mt-1">
+                        Exceeds available balance ({fmtINR(availablePaise)}).
+                        {reservedPaise > 0 ? ` ${fmtINR(reservedPaise)} is reserved in pending requests.` : ''}
+                      </p>
+                    )}
                   </div>
 
                   <div>
                     <label className="block text-[11px] font-bold text-[#475569] uppercase mb-1">Receive Mode</label>
                     <select
                       value={paymentMode}
+                      disabled={!isEligibleToRequest}
                       onChange={e => setPaymentMode(e.target.value)}
-                      className="w-full rounded-xl px-3.5 py-2.5 text-xs font-semibold"
+                      className="w-full rounded-xl px-3.5 py-2.5 text-xs font-semibold disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       <option value="bank_transfer">Bank Transfer (NEFT / IMPS)</option>
                       <option value="upi">UPI</option>
@@ -457,50 +486,43 @@ export default function ClientDashboardPage() {
                   </div>
 
                   {paymentMode === 'bank_transfer' && client?.bankAccounts?.[0] && (
-                    <div className="p-3 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] text-[11px] text-[#334155]">
-                      <p className="font-bold text-[#0b1e3f]">Registered Bank Account:</p>
-                      <p>{client.bankAccounts[0].bankName} · <span className="font-mono font-bold">{client.bankAccounts[0].accountNumberMasked}</span></p>
-                      <p className="font-mono text-[#1d4ed8]">IFSC: {client.bankAccounts[0].ifscCode}</p>
+                    <div className="p-2.5 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] text-[11px] text-[#475569]">
+                      <span className="font-bold text-[#0b1e3f]">{client.bankAccounts[0].bankName}</span>
+                      {' · '}
+                      <span className="font-mono">{client.bankAccounts[0].accountNumberMasked}</span>
+                      {' · '}
+                      <span className="font-mono text-[#1d4ed8]">{client.bankAccounts[0].ifscCode}</span>
                     </div>
                   )}
 
                   {paymentMode === 'upi' && (
                     <div>
-                      <label className="block text-[11px] font-bold text-[#475569] uppercase mb-1">Your UPI ID (Optional)</label>
+                      <label className="block text-[11px] font-bold text-[#475569] uppercase mb-1">UPI ID (Optional)</label>
                       <input
                         type="text"
+                        disabled={!isEligibleToRequest}
                         value={clientReference}
                         onChange={e => setClientReference(e.target.value)}
                         placeholder="e.g. yourname@upi"
-                        className="w-full rounded-xl px-3.5 py-2.5 text-xs"
+                        className="w-full rounded-xl px-3.5 py-2 text-xs disabled:opacity-60"
                       />
                     </div>
                   )}
 
                   <div>
-                    <label className="block text-[11px] font-bold text-[#475569] uppercase mb-1">Note for Admin (Optional)</label>
-                    <textarea
-                      rows={2}
+                    <label className="block text-[11px] font-bold text-[#475569] uppercase mb-1">Note (Optional)</label>
+                    <input
+                      type="text"
+                      disabled={!isEligibleToRequest}
                       value={clientNotes}
                       onChange={e => setClientNotes(e.target.value)}
-                      placeholder="Any message for Admin…"
-                      className="w-full rounded-xl px-3.5 py-2 text-xs"
+                      placeholder="Optional remark for Admin"
+                      className="w-full rounded-xl px-3.5 py-2 text-xs disabled:opacity-60"
                     />
                   </div>
 
-                  {todayExistingRequest && (
-                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-[#92400e] space-y-1">
-                      <p className="font-extrabold">
-                        ✓ Aaj ki payout request ({todayExistingRequest.requestNumber}) already submitted hai.
-                      </p>
-                      <p className="text-[11px]">
-                        Current Status: <strong className="uppercase">{todayExistingRequest.status}</strong> — Agar payment abhi tak nahi mila hai toh niche request ke paas &ldquo;Payment Not Received&rdquo; message bhej sakte hain.
-                      </p>
-                    </div>
-                  )}
-
                   {reqFeedback.msg && (
-                    <div className={`p-3 rounded-xl text-xs font-bold border ${
+                    <div className={`p-3 rounded-xl text-xs font-semibold border ${
                       reqFeedback.type === 'success'
                         ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
                         : 'bg-red-50 border-red-200 text-red-700'
@@ -511,360 +533,298 @@ export default function ClientDashboardPage() {
 
                   <button
                     type="submit"
-                    disabled={submittingReq || Boolean(todayExistingRequest)}
-                    className="w-full py-3 rounded-xl text-xs font-black bg-gradient-to-r from-[#1d4ed8] to-[#2563eb] hover:from-[#1e40af] hover:to-[#1d4ed8] !text-white shadow-[0_4px_14px_rgba(29,78,216,0.3)] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    disabled={!canSubmit}
+                    className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-[#1d4ed8] hover:bg-[#1e40af] !text-white flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed min-h-[42px]"
                   >
-                    <Send className="h-3.5 w-3.5 !text-white" />
-                    <span className="!text-white">
-                      {submittingReq
-                        ? 'Submitting Request…'
-                        : todayExistingRequest
-                          ? `Requested Today (${todayExistingRequest.status})`
-                          : `Request Today's Payout (${fmtINR(planDailyRupees * 100 || Number(customAmountINR || 0) * 100)})`}
-                    </span>
+                    <Send className="h-3.5 w-3.5 shrink-0" />
+                    <span>{getSubmitButtonLabel()}</span>
                   </button>
                 </form>
               )}
             </div>
 
-            {/* Client Profile Details Card */}
+            {/* Clean Collapsible Profile & Bank Details */}
             {client && (
-              <div className="bg-white rounded-3xl border border-[#e2e8f0] p-6 shadow-xs space-y-4">
-                <div className="flex items-center gap-2 pb-3 border-b border-[#f1f5f9]">
-                  <User className="h-4 w-4 text-[#1d4ed8]" />
-                  <h2 className="text-sm font-black text-[#0b1e3f]">Profile &amp; Bank Details</h2>
-                </div>
-                <div className="space-y-2 text-xs">
-                  <ProfileRow label="Full Name" value={client.fullName} />
-                  <ProfileRow label="Mobile" value={client.mobile} />
-                  <ProfileRow label="Email" value={client.email} />
-                  <ProfileRow label="Location" value={`${client.city}, ${client.state} – ${client.postalCode}`} />
-                  {client.panMasked && <ProfileRow label="PAN" value={<span className="font-mono font-bold">{client.panMasked}</span>} />}
-                  {client.nomineeName && (
-                    <ProfileRow label="Nominee" value={`${client.nomineeName} (${client.nomineeRelation || 'Nominee'})`} />
-                  )}
-                  {client.bankAccounts?.[0] && (
-                    <>
-                      <div className="pt-2 border-t border-[#f1f5f9]" />
-                      <ProfileRow label="Bank" value={client.bankAccounts[0].bankName} />
-                      <ProfileRow label="Account" value={<span className="font-mono font-bold">{client.bankAccounts[0].accountNumberMasked}</span>} />
-                      <ProfileRow label="IFSC" value={<span className="font-mono font-bold text-[#1d4ed8]">{client.bankAccounts[0].ifscCode}</span>} />
-                    </>
-                  )}
-                  {client.accountManager && (
-                    <>
-                      <div className="pt-2 border-t border-[#f1f5f9]" />
-                      <ProfileRow label="Account Manager" value={`${client.accountManager.name} (${client.accountManager.code})`} />
-                    </>
-                  )}
-                </div>
+              <div className="bg-white rounded-2xl border border-[#e2e8f0] shadow-xs overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowProfile(v => !v)}
+                  className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between text-left hover:bg-[#f8fafc] transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[#0b1e3f]">
+                    <User className="h-4 w-4 text-[#64748b]" /> Profile &amp; Bank Details
+                  </span>
+                  {showProfile ? <ChevronUp className="h-4 w-4 text-[#64748b]" /> : <ChevronDown className="h-4 w-4 text-[#64748b]" />}
+                </button>
+                {showProfile && (
+                  <div className="px-4 sm:px-5 pb-4 pt-2 border-t border-[#f1f5f9] space-y-1.5 text-xs">
+                    <ProfileRow label="Full Name" value={client.fullName} />
+                    <ProfileRow label="Mobile" value={client.mobile} />
+                    <ProfileRow label="Email" value={client.email} />
+                    <ProfileRow label="Location" value={`${client.city}, ${client.state} – ${client.postalCode}`} />
+                    {client.panMasked && <ProfileRow label="PAN" value={<span className="font-mono font-bold">{client.panMasked}</span>} />}
+                    {client.nomineeName && (
+                      <ProfileRow label="Nominee" value={`${client.nomineeName} (${client.nomineeRelation || 'Nominee'})`} />
+                    )}
+                    {client.bankAccounts?.[0] && (
+                      <>
+                        <ProfileRow label="Bank" value={client.bankAccounts[0].bankName} />
+                        <ProfileRow label="Account" value={<span className="font-mono font-bold">{client.bankAccounts[0].accountNumberMasked}</span>} />
+                        <ProfileRow label="IFSC" value={<span className="font-mono font-bold text-[#1d4ed8]">{client.bankAccounts[0].ifscCode}</span>} />
+                      </>
+                    )}
+                    {client.accountManager && (
+                      <ProfileRow label="Manager" value={`${client.accountManager.name} (${client.accountManager.code})`} />
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
 
-          {/* Right: Payout Requests Tracker + My Plans */}
-          <div className="lg:col-span-2 space-y-6">
-
-            {/* My Payout Requests Sent to Admin */}
-            <div className="bg-white rounded-3xl border border-[#e2e8f0] p-6 shadow-xs">
-              <div className="mb-4 pb-3 border-b border-[#f1f5f9] flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-black text-[#0b1e3f]">My Payout Requests &amp; Live Status</h2>
-                  <p className="text-xs text-[#64748b]">
-                    Requested → Admin Approved → Paid · Agar payment nahi aaya ho toh Admin ko direct message karein
-                  </p>
-                </div>
-                {summary.openIssuesCount > 0 && (
-                  <span className="text-[11px] font-extrabold px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-[#92400e]">
-                    {summary.openIssuesCount} Open Query
-                  </span>
-                )}
-              </div>
-
-              {paymentRequests.length === 0 ? (
-                <div className="text-center py-8 text-xs text-[#64748b]">
-                  Abhi tak koi payout request nahi bheji gayi hai. Left side se aaj ki payout request submit karein.
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {paymentRequests.map(pr => (
-                    <div key={pr.id} className="rounded-2xl border border-[#e2e8f0] p-4 bg-[#fcfcfd] space-y-3">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-xs font-extrabold text-[#1d4ed8]">{pr.requestNumber}</span>
-                            <span className="text-xs font-black text-[#0b1e3f]">{pr.planName || 'Plan'}</span>
-                            <span className="text-[11px] font-bold text-[#64748b] bg-white px-2 py-0.5 rounded-full border border-[#e2e8f0]">
-                              Date: {fmtDate(pr.payoutDate)}
-                            </span>
-                            {pr.hasOpenIssue && (
-                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
-                                Query Sent to Admin
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-[#475569] mt-1">
-                            Requested: <strong className="text-[#0b1e3f]">{fmtINR(pr.amountPaise)}</strong>
-                            {' · '}Mode: <span className="uppercase font-semibold">{pr.paymentMode.replace('_', ' ')}</span>
-                            {pr.status === 'paid' && (
-                              <>
-                                {' · '}Paid: <strong className="text-emerald-700">{fmtINR(pr.approvedAmountPaise ?? pr.amountPaise)}</strong>
-                              </>
-                            )}
-                          </p>
-                        </div>
-
-                        <RequestProgress status={pr.status} />
-                      </div>
-
-                      {/* Admin UTR / Notes if present */}
-                      {(pr.adminTransactionRef || pr.adminNotes) && (
-                        <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            {pr.adminNotes && <span className="font-semibold text-[#0b1e3f]">{pr.adminNotes}</span>}
-                          </div>
-                          {pr.adminTransactionRef && (
-                            <span className="font-mono font-bold text-emerald-800">UTR / Ref: {pr.adminTransactionRef}</span>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Message Thread if any */}
-                      {pr.issueMessages?.length > 0 && (
-                        <div className="space-y-1.5 bg-white p-3 rounded-xl border border-[#e2e8f0]">
-                          <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Payment Queries &amp; Replies</p>
-                          {pr.issueMessages.map((m, i) => (
-                            <div
-                              key={i}
-                              className={`p-2 rounded-lg text-xs ${
-                                m.sender === 'admin'
-                                  ? 'bg-blue-50 border border-blue-200 text-[#0b1e3f]'
-                                  : 'bg-amber-50 border border-amber-200 text-[#78350f]'
-                              }`}
-                            >
-                              <div className="flex justify-between text-[10px] font-bold mb-0.5">
-                                <span>{m.sender === 'admin' ? `Admin (${m.senderName})` : 'You'}</span>
-                                <span className="text-[#64748b]">
-                                  {m.createdAt ? new Date(m.createdAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
-                                </span>
-                              </div>
-                              <p>{m.message}</p>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* Action bar: Payment Not Received? */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                        <span className="text-[11px] text-[#64748b]">
-                          {pr.status === 'pending' && 'Admin approval ke baad payout process hoga.'}
-                          {pr.status === 'approved' && 'Admin ne approve kar diya hai, payment transfer process me hai.'}
-                          {pr.status === 'paid' && 'Admin ne Paid mark kar diya hai.'}
-                          {pr.status === 'rejected' && 'Request reject ki gayi hai — Admin notes dekhein.'}
-                        </span>
-
-                        {pr.status !== 'rejected' && (
-                          <button
-                            type="button"
-                            onClick={() => openIssueBox(pr)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-amber-50 text-[#92400e] border border-amber-200 hover:bg-amber-100 cursor-pointer"
-                          >
-                            <MessageSquareWarning className="h-3.5 w-3.5" />
-                            {activeIssueId === pr.id ? 'Close' : 'Payment Nahi Aaya? Message Admin'}
-                          </button>
-                        )}
-                      </div>
-
-                      {activeIssueId === pr.id && (
-                        <form onSubmit={(e) => handleSendIssueMessage(e, pr.id)} className="pt-2 border-t border-[#e2e8f0] space-y-2">
-                          <textarea
-                            rows={2}
-                            required
-                            value={issueMsgText}
-                            onChange={e => setIssueMsgText(e.target.value)}
-                            placeholder="Likhein ki payment abhi tak receive nahi hua..."
-                            className="w-full rounded-xl px-3 py-2 text-xs"
-                          />
-                          <div className="flex justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setActiveIssueId(null)}
-                              className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white border border-[#cbd5e1] text-[#475569] cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="submit"
-                              disabled={sendingIssue}
-                              className="px-4 py-1.5 rounded-lg text-xs font-extrabold bg-[#b45309] !text-white hover:bg-[#92400e] cursor-pointer disabled:opacity-50"
-                            >
-                              {sendingIssue ? 'Sending…' : 'Send Query to Admin'}
-                            </button>
-                          </div>
-                        </form>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
+          {/* Right Column: Clean Tabbed Workspace */}
+          <div className="lg:col-span-7 bg-white rounded-2xl border border-[#e2e8f0] shadow-xs overflow-hidden">
+            {/* Simple Underline Tab Header */}
+            <div className="grid grid-cols-3 border-b border-[#e2e8f0] bg-[#f8fafc]">
+              {[
+                { key: 'requests', label: 'Requests', count: paymentRequests.length },
+                { key: 'wallet', label: 'Wallet', count: walletTransactions.length },
+                { key: 'plans', label: 'Plans', count: plans.length },
+              ].map(tab => {
+                const active = activeTab === tab.key
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setActiveTab(tab.key)}
+                    className={`py-3 px-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer border-b-2 flex items-center justify-center gap-1.5 ${
+                      active
+                        ? 'border-[#1d4ed8] text-[#1d4ed8] bg-white'
+                        : 'border-transparent text-[#64748b] hover:text-[#0b1e3f]'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                      active ? 'bg-blue-50 text-[#1d4ed8]' : 'bg-[#e2e8f0] text-[#475569]'
+                    }`}>
+                      {tab.count}
+                    </span>
+                  </button>
+                )
+              })}
             </div>
 
-            {/* My Plans & Synced Daily Payout History */}
-            <div className="bg-white rounded-3xl border border-[#e2e8f0] p-6 shadow-xs">
-              <div className="flex items-center justify-between gap-3 mb-4 pb-3 border-b border-[#f1f5f9]">
-                <div>
-                  <h2 className="text-base font-black text-[#0b1e3f]">My Investment Plans &amp; Payout Ledger</h2>
-                  <p className="text-xs text-[#64748b]">Sabhi plans aur har date ka confirmed payout record</p>
-                </div>
-                <Link
-                  to="/plans"
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-50 text-[#1d4ed8] border border-blue-200 hover:bg-blue-100"
-                >
-                  <Plus className="h-3.5 w-3.5" /> Request New Plan
-                </Link>
-              </div>
-
-              {loading ? (
-                <div className="space-y-3">
-                  {[1, 2].map(i => <div key={i} className="h-20 rounded-2xl bg-[#f1f5f9] animate-pulse" />)}
-                </div>
-              ) : plans.length === 0 ? (
-                <div className="text-center py-10 text-xs text-[#64748b]">
-                  No plan requests found yet. <Link to="/plans" className="text-[#1d4ed8] font-bold hover:underline">Explore plans →</Link>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {plans.map(plan => {
-                    const isOpen = expandedPlan === plan.id
-                    return (
-                      <div key={plan.id} className="rounded-2xl border border-[#e2e8f0] overflow-hidden">
-                        <div
-                          onClick={() => setExpandedPlan(isOpen ? null : plan.id)}
-                          className="p-4 bg-[#f8fafc] hover:bg-blue-50/40 cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors"
-                        >
-                          <div>
+            <div className="p-4 sm:p-5">
+              {/* Tab 1: Payout Requests */}
+              {activeTab === 'requests' && (
+                paymentRequests.length === 0 ? (
+                  <div className="text-center py-10 text-xs text-[#64748b]">
+                    No payout requests submitted yet.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {paymentRequests.map(pr => (
+                      <div key={pr.id} className="rounded-xl border border-[#e2e8f0] p-3.5 space-y-2.5 bg-white">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-black text-[#0b1e3f]">{plan.planName}</span>
-                              {plan.requestNumber && (
-                                <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-full bg-white border border-[#cbd5e1] text-[#1d4ed8]">
-                                  {plan.requestNumber}
-                                </span>
-                              )}
-                              <Badge color={PLAN_PAY_BADGE[plan.paymentStatus] || 'gray'}>
-                                Plan Payment: {plan.paymentStatus}
-                              </Badge>
+                              <span className="font-mono text-xs font-bold text-[#0b1e3f]">{pr.requestNumber}</span>
+                              <span className="text-[11px] text-[#64748b]">{fmtDate(pr.payoutDate)}</span>
                             </div>
-                            <p className="text-xs text-[#64748b] mt-1">
-                              Plan Value: <strong className="text-[#0b1e3f]">{fmtINR(plan.dealAmountPaise)}</strong>
-                              {' · '}Daily Payout: <strong className="text-[#1d4ed8]">{fmtINR(plan.dailyAmountPaise)}</strong>
-                              {' · '}Total Payout Paid: <strong className="text-emerald-700">{fmtINR(plan.totalPayoutReceivedPaise)}</strong>
+                            <p className="text-sm font-extrabold text-[#0b1e3f] mt-0.5">
+                              {fmtINR(pr.amountPaise)}
+                              <span className="text-xs font-normal text-[#64748b] ml-1.5 uppercase">
+                                · {pr.paymentMode.replace('_', ' ')}
+                              </span>
                             </p>
                           </div>
-
-                          <div className="flex items-center gap-2 self-end sm:self-center">
-                            <span className="text-[11px] font-bold text-[#64748b]">
-                              {plan.payoutCount} payout{plan.payoutCount === 1 ? '' : 's'}
-                            </span>
-                            {isOpen ? <ChevronUp className="h-4 w-4 text-[#64748b]" /> : <ChevronDown className="h-4 w-4 text-[#64748b]" />}
-                          </div>
+                          <Badge color={REQ_BADGE[pr.status] || 'gray'}>{pr.status}</Badge>
                         </div>
 
-                        {isOpen && (
-                          <div className="p-4 bg-white border-t border-[#e2e8f0] space-y-3 text-xs">
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#f8fafc] p-3 rounded-xl border border-[#e2e8f0]">
-                              <div>
-                                <p className="text-[10px] text-[#64748b] uppercase font-bold">Plan Status</p>
-                                <p className="font-bold capitalize text-[#0b1e3f]">{plan.status}</p>
-                              </div>
-                              <div>
-                                <p className="text-[10px] text-[#64748b] uppercase font-bold">Confirmed Investment</p>
-                                <p className="font-bold text-emerald-700">
-                                  {plan.paymentStatus === 'success' ? fmtINR(plan.paymentAmountPaise || plan.dealAmountPaise) : 'Pending'}
-                                </p>
-                              </div>
-                              <div>
-                                <p className="text-[10px] text-[#64748b] uppercase font-bold">Transaction Ref</p>
-                                <p className="font-mono font-bold text-[#0b1e3f]">{plan.transactionId || '—'}</p>
-                              </div>
-                              <div>
-                                <p className="text-[10px] text-[#64748b] uppercase font-bold">Total Payouts Paid</p>
-                                <p className="font-extrabold text-[#1d4ed8]">{fmtINR(plan.totalPayoutReceivedPaise)}</p>
-                              </div>
-                            </div>
-
-                            <div>
-                              <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748b] mb-2">
-                                Daily Payout Ledger
-                              </p>
-                              {plan.payouts?.length > 0 ? (
-                                <div className="space-y-1.5 max-h-52 overflow-y-auto">
-                                  {plan.payouts.map(po => (
-                                    <div key={po.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#f8fafc] border border-[#e2e8f0]">
-                                      <div className="flex items-center gap-2">
-                                        <Calendar className="h-3.5 w-3.5 text-[#1d4ed8]" />
-                                        <span className="font-bold text-[#0b1e3f]">{fmtDate(po.payoutDate)}</span>
-                                        {po.paymentMethod && (
-                                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-white border border-[#cbd5e1] font-semibold uppercase">
-                                            {po.paymentMethod.replace('_', ' ')}
-                                          </span>
-                                        )}
-                                      </div>
-                                      <div className="flex items-center gap-3">
-                                        {po.transactionReference && (
-                                          <span className="font-mono text-[11px] text-[#64748b]">UTR: {po.transactionReference}</span>
-                                        )}
-                                        <span className="font-extrabold text-emerald-700">{fmtINR(po.amountPaise)}</span>
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              ) : (
-                                <p className="text-xs text-[#94a3b8] italic">No daily payouts settled yet.</p>
-                              )}
-                            </div>
+                        {(pr.adminTransactionRef || pr.adminNotes) && (
+                          <div className="text-[11px] text-[#475569] bg-[#f8fafc] px-3 py-2 rounded-lg border border-[#e2e8f0] flex flex-wrap justify-between gap-2">
+                            {pr.adminNotes && <span>{pr.adminNotes}</span>}
+                            {pr.adminTransactionRef && <span className="font-mono font-bold text-[#0b1e3f]">UTR: {pr.adminTransactionRef}</span>}
                           </div>
                         )}
+
+                        {pr.issueMessages?.length > 0 && (
+                          <div className="space-y-1.5 bg-[#f8fafc] p-2.5 rounded-lg border border-[#e2e8f0]">
+                            {pr.issueMessages.map((m, i) => (
+                              <div key={i} className="text-[11px]">
+                                <span className="font-bold text-[#0b1e3f]">
+                                  {m.sender === 'admin' ? `Admin (${m.senderName}): ` : 'You: '}
+                                </span>
+                                <span className="text-[#475569] break-words">{m.message}</span>
+                                <span className="text-[10px] text-[#94a3b8] ml-1.5">{fmtDateTime(m.createdAt)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {pr.status !== 'rejected' && (
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => openIssueBox(pr)}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#64748b] hover:text-[#0b1e3f] cursor-pointer"
+                            >
+                              <MessageSquareWarning className="h-3.5 w-3.5" />
+                              {activeIssueId === pr.id ? 'Close' : 'Payment Not Received?'}
+                            </button>
+                          </div>
+                        )}
+
+                        {activeIssueId === pr.id && (
+                          <form onSubmit={(e) => handleSendIssueMessage(e, pr.id)} className="pt-2 border-t border-[#f1f5f9] space-y-2">
+                            <textarea
+                              rows={2}
+                              required
+                              value={issueMsgText}
+                              onChange={e => setIssueMsgText(e.target.value)}
+                              placeholder="Write your payment inquiry for Admin…"
+                              className="w-full rounded-xl px-3 py-2 text-xs"
+                            />
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setActiveIssueId(null)}
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-[#cbd5e1] text-[#475569] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="submit"
+                                disabled={sendingIssue}
+                                className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-[#0b1e3f] !text-white hover:bg-[#1d4ed8] cursor-pointer disabled:opacity-50"
+                              >
+                                {sendingIssue ? 'Sending…' : 'Send Inquiry'}
+                              </button>
+                            </div>
+                          </form>
+                        )}
                       </div>
-                    )
-                  })}
-                </div>
+                    ))}
+                  </div>
+                )
+              )}
+
+              {/* Tab 2: Wallet Ledger */}
+              {activeTab === 'wallet' && (
+                walletTransactions.length === 0 ? (
+                  <div className="text-center py-10 text-xs text-[#64748b]">
+                    No wallet transactions yet. Daily credits post automatically at 9:00 AM IST once KYC and plan payment are verified.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#f1f5f9] max-h-[520px] overflow-y-auto">
+                    {walletTransactions.map(wt => {
+                      const isCredit = wt.transactionType === 'credit'
+                      return (
+                        <div key={wt.id} className="py-3 flex items-start justify-between gap-3">
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <div className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 border ${
+                              isCredit ? 'bg-emerald-50 border-emerald-200 text-[#059669]' : 'bg-slate-50 border-[#e2e8f0] text-[#0b1e3f]'
+                            }`}>
+                              {isCredit ? <ArrowDownLeft className="h-3.5 w-3.5" /> : <ArrowUpRight className="h-3.5 w-3.5" />}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[#0b1e3f] break-words">
+                                {wt.description || (isCredit ? 'Daily Payout Credit' : 'Payout Withdrawal')}
+                              </p>
+                              <p className="text-[11px] text-[#64748b] mt-0.5">
+                                {wt.creditDate ? fmtDate(wt.creditDate) : fmtDateTime(wt.createdAt)}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className={`text-xs sm:text-sm font-extrabold ${isCredit ? 'text-[#059669]' : 'text-[#0b1e3f]'}`}>
+                              {isCredit ? '+' : '-'}{fmtINR(wt.amountPaise)}
+                            </p>
+                            <p className="text-[10px] text-[#94a3b8]">Bal: {fmtINR(wt.balanceAfterPaise)}</p>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )
+              )}
+
+              {/* Tab 3: Investment Plans */}
+              {activeTab === 'plans' && (
+                loading ? (
+                  <div className="space-y-3">
+                    {[1, 2].map(i => <div key={i} className="h-16 rounded-xl bg-[#f1f5f9] animate-pulse" />)}
+                  </div>
+                ) : plans.length === 0 ? (
+                  <div className="text-center py-10 text-xs text-[#64748b]">
+                    No investment plans found. <Link to="/plans" className="text-[#1d4ed8] font-bold hover:underline">Explore Plans →</Link>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex justify-end">
+                      <Link
+                        to="/plans"
+                        className="inline-flex items-center gap-1 text-xs font-bold text-[#1d4ed8] hover:underline"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add Plan
+                      </Link>
+                    </div>
+                    {plans.map(plan => (
+                      <div key={plan.id} className="rounded-xl border border-[#e2e8f0] p-3.5 bg-white space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-extrabold text-[#0b1e3f]">{plan.planName}</span>
+                              {plan.requestNumber && (
+                                <span className="font-mono text-[11px] text-[#64748b]">{plan.requestNumber}</span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[#475569] mt-1">
+                              Deal: <strong className="text-[#0b1e3f]">{fmtINR(plan.dealAmountPaise)}</strong>
+                              {' · '}Daily: <strong className="text-[#059669]">{fmtINR(plan.dailyAmountPaise)}</strong>
+                            </p>
+                          </div>
+                          <Badge color={PAY_BADGE[plan.paymentStatus] || 'gray'}>
+                            {plan.paymentStatus}
+                          </Badge>
+                        </div>
+                        {plan.transactionId && (
+                          <p className="text-[11px] text-[#64748b] font-mono">Ref: {plan.transactionId}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )
               )}
             </div>
-
           </div>
+
         </div>
       </div>
     </div>
   )
 }
 
-function SummaryCard({ icon: Icon, label, value, sub, color }) {
-  const styles = {
-    blue:    { bg: 'bg-blue-50',    border: 'border-blue-200',    icon: 'text-[#1d4ed8]' },
-    navy:    { bg: 'bg-slate-100',  border: 'border-slate-200',   icon: 'text-[#0b1e3f]' },
-    emerald: { bg: 'bg-emerald-50', border: 'border-emerald-200', icon: 'text-[#059669]' },
-    amber:   { bg: 'bg-amber-50',   border: 'border-amber-200',   icon: 'text-[#b45309]' },
-  }[color] || { bg: 'bg-blue-50', border: 'border-blue-200', icon: 'text-[#1d4ed8]' }
-
+function MetricCard({ icon: Icon, label, value, sub, accent = 'text-[#0b1e3f]' }) {
   return (
-    <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4 sm:p-5 shadow-xs">
-      <div className="flex items-center justify-between mb-2 sm:mb-3 gap-2">
-        <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-[#64748b] leading-tight">{label}</span>
-        <div className={`h-7 w-7 sm:h-8 sm:w-8 rounded-xl flex items-center justify-center border shrink-0 ${styles.bg} ${styles.border}`}>
-          <Icon className={`h-3.5 w-3.5 sm:h-4 sm:w-4 ${styles.icon}`} />
-        </div>
+    <div className="bg-white rounded-2xl border border-[#e2e8f0] p-3.5 sm:p-4 shadow-xs">
+      <div className="flex items-center justify-between gap-2 mb-1.5">
+        <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-[#64748b] truncate">
+          {label}
+        </span>
+        <Icon className="h-4 w-4 text-[#94a3b8] shrink-0" />
       </div>
-      <p className="text-lg sm:text-2xl font-black text-[#0b1e3f] tracking-tight truncate">{value}</p>
-      {sub && <p className="text-[10px] sm:text-[11px] text-[#64748b] font-semibold mt-1 truncate">{sub}</p>}
+      <p className={`text-base sm:text-xl font-black tracking-tight truncate ${accent}`}>{value}</p>
+      {sub && <p className="text-[10px] sm:text-[11px] text-[#64748b] mt-0.5 truncate">{sub}</p>}
     </div>
   )
 }
 
 function ProfileRow({ label, value }) {
   return (
-    <div className="flex justify-between gap-3 py-1 border-b border-[#f8fafc]">
-      <span className="text-[#64748b] font-semibold">{label}</span>
-      <span className="text-right text-[#0b1e3f] font-bold break-all">{value || '—'}</span>
+    <div className="flex justify-between gap-3 py-1 border-b border-[#f8fafc] last:border-b-0">
+      <span className="text-[#64748b] shrink-0">{label}</span>
+      <span className="text-right text-[#0b1e3f] font-semibold break-all">{value || '—'}</span>
     </div>
   )
 }

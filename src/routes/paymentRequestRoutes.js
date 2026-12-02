@@ -9,8 +9,8 @@ const { authenticate, requireEmployee } = require('../middleware/auth')
 router.get('/my-profile', authenticate, ctrl.getMyProfile)
 
 router.post('/my', authenticate, [
-  body('planRequestId').isUUID().withMessage('Please select your plan'),
-  body('amountINR').optional({ nullable: true }).isFloat({ gt: 0 }),
+  body('planRequestId').optional({ nullable: true, checkFalsy: true }).isUUID().withMessage('Invalid plan reference'),
+  body('amountINR').isFloat({ gt: 0 }).withMessage('Valid positive amount in INR is required'),
   body('requestType').optional().isIn(['payout_request', 'plan_payment']),
   body('paymentMode').optional().isIn(['bank_transfer', 'upi', 'cash', 'cheque', 'other']),
   body('clientReference').optional().trim().isLength({ max: 200 }),

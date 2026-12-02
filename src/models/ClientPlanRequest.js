@@ -79,6 +79,11 @@ const ClientPlanRequest = sequelize.define('ClientPlanRequest', {
     defaultValue: 'pending',
     allowNull:    false,
   },
+  wallet_start_date: {
+    type:      DataTypes.DATEONLY,
+    allowNull: true,
+    comment:   'Optional IST start date override for wallet daily payout crediting',
+  },
 }, {
   tableName: 'client_plan_requests',
   indexes: [

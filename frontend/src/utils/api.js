@@ -117,8 +117,9 @@ export const api = {
     clients: {
       list:          (token, qs = '') => request(`/clients?${qs}`,             { headers: authHeader(token) }),
       get:           (id, token)      => request(`/clients/${id}`,             { headers: authHeader(token) }),
-      updateKyc:     (id, body, token)=> request(`/clients/${id}/kyc-status`,  { method: 'PATCH', body, headers: authHeader(token) }),
-      assign:        (id, body, token)=> request(`/clients/${id}/assign`,      { method: 'PATCH', body, headers: authHeader(token) }),
+      updateKyc:     (id, body, token)=> request(`/clients/${id}/kyc-status`,     { method: 'PATCH', body, headers: authHeader(token) }),
+      assign:        (id, body, token)=> request(`/clients/${id}/assign`,         { method: 'PATCH', body, headers: authHeader(token) }),
+      resetPassword: (id, body, token)=> request(`/clients/${id}/reset-password`, { method: 'PATCH', body, headers: authHeader(token) }),
       uploadDocuments: (id, formData, token) => {
         // FormData — do NOT set Content-Type (browser sets multipart boundary)
         return fetch(`${BASE}/clients/${id}/kyc-documents`, {

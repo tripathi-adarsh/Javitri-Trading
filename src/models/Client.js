@@ -74,6 +74,12 @@ const Client = sequelize.define('Client', {
     defaultValue: 'pending_kyc',
     allowNull:    false,
   },
+  // Client wallet balance in paise (daily payouts credit at 9:00 AM IST; paid requests deduct)
+  wallet_balance_paise: {
+    type:         DataTypes.BIGINT.UNSIGNED,
+    defaultValue: 0,
+    allowNull:    false,
+  },
   // Admin who last reviewed/updated this client
   reviewed_by_user_id: {
     type:      DataTypes.UUID,

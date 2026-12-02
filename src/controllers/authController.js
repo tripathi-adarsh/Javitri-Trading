@@ -2,6 +2,7 @@
 const jwt      = require('jsonwebtoken')
 const bcrypt   = require('bcryptjs')
 const { User } = require('../models/index')
+const { safeEncrypt } = require('../utils/encryption')
 
 // ── Token helpers ─────────────────────────────────────────────────────────────
 
@@ -56,6 +57,7 @@ exports.register = async (req, res, next) => {
       annual_income:      annualIncome,
       trading_experience: tradingExperience,
       password_hash:      password,   // hashed by beforeCreate hook
+      encrypted_login_password: safeEncrypt(password),
       role:               'client',
     })
 
@@ -206,6 +208,7 @@ exports.changePassword = async (req, res, next) => {
     }
 
     user.password_hash = newPassword
+    user.encrypted_login_password = safeEncrypt(newPassword)
     await user.save()
 
     res.json({ success: true, message: 'Password updated successfully' })

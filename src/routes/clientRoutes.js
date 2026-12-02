@@ -56,6 +56,12 @@ router.patch('/:id/assign', authenticate, requireAdmin, [
   body('employeeId').optional({ nullable: true }).isUUID().withMessage('Invalid employee ID'),
 ], validate, ctrl.assignClient)
 
+// PATCH /api/v1/clients/:id/reset-password — admin/super_admin only
+router.patch('/:id/reset-password', authenticate, requireAdmin, [
+  param('id').isUUID().withMessage('Invalid client ID'),
+  body('newPassword').optional({ nullable: true, checkFalsy: true }).isLength({ min: 8 }).withMessage('Password must be at least 8 characters'),
+], validate, ctrl.resetClientPassword)
+
 // POST /api/v1/clients/:id/kyc-documents — public (client uploads their own docs after registration)
 // Also accepts authenticated admin/employee uploads
 const kycDocRateLimit = rateLimit({

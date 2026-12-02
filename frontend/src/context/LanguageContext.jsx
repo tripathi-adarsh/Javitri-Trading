@@ -19,7 +19,7 @@ export const TRANSLATIONS = {
     nav_contact:      'Contact Us',
     nav_whatsapp:     'WhatsApp',
     nav_telegram:     'Telegram',
-    nav_admin:        'Admin',
+    nav_admin:        'Login',
 
     // Top Bar
     govt_recognized:  'Startup India: DIPP291171',
@@ -145,7 +145,7 @@ export const TRANSLATIONS = {
     nav_contact:      'संपर्क',
     nav_whatsapp:     'WhatsApp',
     nav_telegram:     'Telegram',
-    nav_admin:        'Admin',
+    nav_admin:        'Login',
 
     // Top Bar
     govt_recognized:  'सरकारी मान्यता: स्टार्टअप इंडिया (DIPP291171)',
@@ -275,7 +275,7 @@ SUPPORTED_LANGS.forEach(code => {
     nav_contact: code === 'mr' ? 'संपर्क' : code === 'gu' ? 'સંપર્ક' : code === 'ta' ? 'தொடர்பு' : 'సంప్రదింపు',
     nav_whatsapp: 'WhatsApp',
     nav_telegram: 'Telegram',
-    nav_admin: 'Admin',
+    nav_admin: 'Login',
   }
 })
 

@@ -18,6 +18,7 @@ const AuditLog           = require('./AuditLog')
 const ContactMessage     = require('./ContactMessage')
 const PaymentRequest     = require('./PaymentRequest')
 const KycDocumentFile    = require('./KycDocumentFile')
+const WalletTransaction  = require('./WalletTransaction')
 
 // ── User ↔ Employee ───────────────────────────────────────────────────────────
 User.hasOne(Employee,     { foreignKey: 'user_id', as: 'employeeProfile' })
@@ -121,6 +122,14 @@ PaymentRequest.belongsTo(ClientPlanRequest,    { foreignKey: 'plan_request_id', 
 User.hasMany(PaymentRequest,        { foreignKey: 'processed_by', as: 'processedPaymentRequests' })
 PaymentRequest.belongsTo(User,      { foreignKey: 'processed_by', as: 'processor' })
 
+// ── WalletTransaction associations ───────────────────────────────────────────
+Client.hasMany(WalletTransaction,              { foreignKey: 'client_id', as: 'walletTransactions' })
+WalletTransaction.belongsTo(Client,            { foreignKey: 'client_id', as: 'client' })
+ClientPlanRequest.hasMany(WalletTransaction,   { foreignKey: 'plan_request_id', as: 'walletTransactions' })
+WalletTransaction.belongsTo(ClientPlanRequest, { foreignKey: 'plan_request_id', as: 'planRequest' })
+PaymentRequest.hasOne(WalletTransaction,       { foreignKey: 'payment_request_id', as: 'walletTransaction' })
+WalletTransaction.belongsTo(PaymentRequest,    { foreignKey: 'payment_request_id', as: 'paymentRequest' })
+
 module.exports = {
   sequelize,
   User,
@@ -141,4 +150,5 @@ module.exports = {
   ContactMessage,
   PaymentRequest,
   KycDocumentFile,
+  WalletTransaction,
 }

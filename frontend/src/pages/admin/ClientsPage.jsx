@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
-  Search, RefreshCw, Eye, X, CreditCard, Building2, User, UserCheck,
-  Upload, FileImage, Loader2, AlertCircle, ChevronRight, CheckCircle2
+  Search, RefreshCw, Eye, EyeOff, X, CreditCard, Building2, User, UserCheck,
+  Upload, FileImage, Loader2, AlertCircle, ChevronRight, CheckCircle2,
+  Wallet, KeyRound, Copy, Check
 } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
@@ -12,6 +13,58 @@ const BASE_URL = import.meta.env.VITE_API_URL || '/api/v1'
 
 const KYC_COLOR    = { not_started: 'gray', submitted: 'amber', in_review: 'blue', verified: 'emerald', rejected: 'red' }
 const CLIENT_COLOR = { pending_kyc: 'amber', kyc_submitted: 'blue', active: 'emerald', rejected: 'red', inactive: 'gray' }
+
+function fmtINR(paise) {
+  return `₹${(Number(paise || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
+}
+
+function PasswordCell({ email, password }) {
+  const [visible, setVisible] = useState(false)
+  const [copied, setCopied]   = useState(false)
+
+  const handleCopy = (e) => {
+    e.stopPropagation()
+    if (!password) return
+    navigator.clipboard?.writeText(password).catch(() => {})
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
+
+  if (!password) {
+    return (
+      <span className="text-[11px] font-medium text-[#94a3b8] italic">
+        Not stored (open profile to set)
+      </span>
+    )
+  }
+
+  return (
+    <div className="space-y-0.5" onClick={e => e.stopPropagation()}>
+      <div className="flex items-center gap-1.5">
+        <span className="font-mono text-xs font-bold text-[#0f172a] bg-[#f8fafc] px-2 py-0.5 rounded border border-[#e2e8f0]">
+          {visible ? password : '••••••••••'}
+        </span>
+        <button
+          type="button"
+          onClick={() => setVisible(v => !v)}
+          title={visible ? 'Hide password' : 'Show password'}
+          className="p-1 rounded hover:bg-[#f1f5f9] text-[#475569] cursor-pointer"
+        >
+          {visible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+        </button>
+        <button
+          type="button"
+          onClick={handleCopy}
+          title="Copy password"
+          className="p-1 rounded hover:bg-[#f1f5f9] text-[#059669] cursor-pointer"
+        >
+          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+        </button>
+      </div>
+      {email && <p className="text-[10px] text-[#64748b] truncate max-w-[160px]">{email}</p>}
+    </div>
+  )
+}
 
 /* ── Full-screen image lightbox ─────────────────────────────────────────── */
 function ImageLightbox({ src, label, onClose }) {
@@ -171,8 +224,36 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole }) {
   const [employees,   setEmployees]  = useState([])
   const [assignEmpId, setAssignEmpId] = useState('')
   const [assigning,   setAssigning]  = useState(false)
+  const [showPwd,     setShowPwd]    = useState(true)
+  const [customPwd,   setCustomPwd]  = useState('')
+  const [resettingPwd, setResettingPwd] = useState(false)
+  const [pwdMsg,      setPwdMsg]     = useState('')
 
   const isAdmin = ['admin', 'super_admin'].includes(userRole)
+
+  const handleResetPassword = async (useCustom = false) => {
+    if (useCustom && customPwd.trim().length < 8) {
+      alert('Custom password must be at least 8 characters.')
+      return
+    }
+    setResettingPwd(true)
+    setPwdMsg('')
+    try {
+      const res = await api.admin.clients.resetPassword(
+        client.id,
+        useCustom ? { newPassword: customPwd.trim() } : {},
+        token
+      )
+      setCustomPwd('')
+      setPwdMsg(`Password updated: ${res.data?.portalPassword || ''}`)
+      loadDetail()
+      onKycUpdate()
+    } catch (e) {
+      alert(e.message || 'Could not reset client password')
+    } finally {
+      setResettingPwd(false)
+    }
+  }
 
   const loadDetail = () => {
     setLoading(true)
@@ -257,6 +338,94 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole }) {
               <Row label="PIN Code"   value={detail.postal_code} />
               <Row label="Registered" value={detail.created_at ? new Date(detail.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'} />
             </Section>
+
+            {/* Wallet Balance & Recent Transactions */}
+            {detail.wallet && (
+              <Section icon={Wallet} title="Client Payout Wallet">
+                <div className="grid grid-cols-3 gap-2 bg-[#f8fafc] p-3 rounded-xl border border-[#e2e8f0] text-center">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase text-[#64748b]">Wallet Balance</p>
+                    <p className="text-sm font-black text-[#0f172a]">{fmtINR(detail.wallet.balancePaise)}</p>
+                  </div>
+                  <div className="border-x border-[#e2e8f0]">
+                    <p className="text-[10px] font-bold uppercase text-[#64748b]">Pending Reserved</p>
+                    <p className="text-sm font-black text-[#b45309]">{fmtINR(detail.wallet.reservedPaise)}</p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-bold uppercase text-[#64748b]">Available</p>
+                    <p className="text-sm font-black text-[#059669]">{fmtINR(detail.wallet.availablePaise)}</p>
+                  </div>
+                </div>
+                <Row
+                  label="Daily 9 AM Auto-Credit"
+                  value={
+                    detail.wallet.isEligibleForDailyCredit
+                      ? <span className="text-[#059669] font-bold">Active ({fmtINR(detail.wallet.dailyEarningPaise)}/day)</span>
+                      : <span className="text-[#64748b]">Inactive (Requires Verified KYC + Paid Plan)</span>
+                  }
+                />
+                {detail.wallet.transactions?.length > 0 && (
+                  <div className="pt-2 border-t border-[#f1f5f9] space-y-1.5 max-h-40 overflow-y-auto">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Recent Wallet Activity</p>
+                    {detail.wallet.transactions.slice(0, 10).map(wt => (
+                      <div key={wt.id} className="flex items-center justify-between text-[11px] py-1 px-2.5 rounded-lg bg-[#f8fafc] border border-[#e2e8f0]">
+                        <span className="truncate max-w-[230px] text-[#334155] font-medium">{wt.description}</span>
+                        <span className={`font-extrabold shrink-0 ml-2 ${wt.transactionType === 'credit' ? 'text-[#059669]' : 'text-[#1d4ed8]'}`}>
+                          {wt.transactionType === 'credit' ? '+' : '-'}{fmtINR(wt.amountPaise)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Section>
+            )}
+
+            {/* Admin-only Client Portal Login Credentials */}
+            {isAdmin && (
+              <Section icon={KeyRound} title="Client Portal Login Credentials">
+                <Row label="Login Email" value={<span className="font-mono font-bold">{detail.loginEmail || detail.email}</span>} />
+                <div className="flex justify-between items-center gap-3 text-xs">
+                  <span className="text-[#64748b] font-semibold">Login Password</span>
+                  {detail.portalPassword ? (
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono font-bold text-[#0f172a] bg-[#f8fafc] px-2.5 py-1 rounded-lg border border-[#e2e8f0]">
+                        {showPwd ? detail.portalPassword : '••••••••••••'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowPwd(v => !v)}
+                        className="p-1.5 rounded-lg bg-[#f8fafc] border border-[#e2e8f0] text-[#475569] cursor-pointer"
+                      >
+                        {showPwd ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-[#94a3b8] italic">Not stored (legacy account)</span>
+                  )}
+                </div>
+
+                <div className="pt-2 border-t border-[#f1f5f9] space-y-2">
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={customPwd}
+                      onChange={e => setCustomPwd(e.target.value)}
+                      placeholder="New password (min 8 chars) or leave blank to auto-generate"
+                      className="flex-1 rounded-lg px-3 py-1.5 text-xs bg-white border border-[#cbd5e1]"
+                    />
+                    <button
+                      type="button"
+                      disabled={resettingPwd}
+                      onClick={() => handleResetPassword(Boolean(customPwd.trim()))}
+                      className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#0b1e3f] hover:bg-[#1d4ed8] text-white cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      {resettingPwd ? 'Saving…' : (customPwd.trim() ? 'Set Password' : 'Generate New')}
+                    </button>
+                  </div>
+                  {pwdMsg && <p className="text-[11px] font-bold text-[#059669]">{pwdMsg}</p>}
+                </div>
+              </Section>
+            )}
 
             {/* KYC Details */}
             {detail.kyc && (
@@ -448,6 +617,8 @@ export default function ClientsPage() {
     return () => clearInterval(id)
   }, [page, filter])
 
+  const isAdmin = ['admin', 'super_admin'].includes(user?.role)
+
   const filtered = clients.filter(c =>
     !search ||
     c.fullName?.toLowerCase().includes(search.toLowerCase()) ||
@@ -497,6 +668,8 @@ export default function ClientsPage() {
               <tr>
                 <th className="py-3.5 px-6">Client / Investor</th>
                 <th className="py-3.5 px-6">Reg. ID</th>
+                <th className="py-3.5 px-6">Wallet Balance</th>
+                {isAdmin && <th className="py-3.5 px-6">Login Password</th>}
                 <th className="py-3.5 px-6">Account Manager</th>
                 <th className="py-3.5 px-6">KYC Status</th>
                 <th className="py-3.5 px-6">Account Status</th>
@@ -508,7 +681,7 @@ export default function ClientsPage() {
               {loading ? (
                 Array.from({ length: 5 }).map((_, i) => (
                   <tr key={i}>
-                    {Array.from({ length: 7 }).map((_, j) => (
+                    {Array.from({ length: isAdmin ? 9 : 8 }).map((_, j) => (
                       <td key={j} className="py-4 px-6">
                         <div className="h-4 bg-[#f1f5f9] rounded animate-pulse" />
                       </td>
@@ -517,7 +690,7 @@ export default function ClientsPage() {
                 ))
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-sm text-[#64748b]">
+                  <td colSpan={isAdmin ? 9 : 8} className="py-12 text-center text-sm text-[#64748b]">
                     No clients matching search filter
                   </td>
                 </tr>
@@ -530,6 +703,19 @@ export default function ClientsPage() {
                     <p className="text-[11px] text-[#64748b]">{c.mobile}</p>
                   </td>
                   <td className="py-4 px-6 font-mono font-bold text-[#059669] text-xs">{c.registrationId}</td>
+                  <td className="py-4 px-6">
+                    <p className="font-extrabold text-[#0b1e3f] text-xs">{fmtINR(c.walletBalancePaise)}</p>
+                    {Number(c.reservedWalletPaise || 0) > 0 && (
+                      <p className="text-[10px] text-[#b45309] font-semibold">
+                        Avail: {fmtINR(c.availableWalletPaise)}
+                      </p>
+                    )}
+                  </td>
+                  {isAdmin && (
+                    <td className="py-4 px-6">
+                      <PasswordCell email={c.loginEmail || c.email} password={c.portalPassword} />
+                    </td>
+                  )}
                   <td className="py-4 px-6">
                     {c.employeeCode ? (
                       <div>

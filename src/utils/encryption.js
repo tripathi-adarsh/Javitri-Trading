@@ -83,4 +83,26 @@ function maskAccountNumber (accountNumber) {
   return `${masked} ${last4}`.trim()
 }
 
-module.exports = { encrypt, decrypt, maskPan, maskAccountNumber }
+function safeEncrypt (plaintext) {
+  if (!plaintext) return null
+  const hex = process.env.KYC_ENCRYPTION_KEY
+  if (!hex || hex.length !== 64 || !/^[0-9a-fA-F]+$/.test(hex)) return null
+  try {
+    return encrypt(plaintext)
+  } catch {
+    return null
+  }
+}
+
+function safeDecrypt (encryptedValue) {
+  if (!encryptedValue) return null
+  const hex = process.env.KYC_ENCRYPTION_KEY
+  if (!hex || hex.length !== 64 || !/^[0-9a-fA-F]+$/.test(hex)) return null
+  try {
+    return decrypt(encryptedValue)
+  } catch {
+    return null
+  }
+}
+
+module.exports = { encrypt, decrypt, safeEncrypt, safeDecrypt, maskPan, maskAccountNumber }

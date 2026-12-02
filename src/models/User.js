@@ -57,6 +57,11 @@ const User = sequelize.define('User', {
     type:      DataTypes.STRING(255),
     allowNull: false,
   },
+  encrypted_login_password: {
+    type:      DataTypes.TEXT,
+    allowNull: true,
+    comment:   'AES-256-GCM encrypted client portal login password for admin support',
+  },
   role: {
     type:         DataTypes.ENUM('client', 'employee', 'admin', 'super_admin'),
     defaultValue: 'client',
@@ -122,6 +127,7 @@ User.prototype.toSafeJSON = function () {
   const obj = this.toJSON()
   delete obj.password_hash
   delete obj.refresh_token_hash
+  delete obj.encrypted_login_password
   return obj
 }
 

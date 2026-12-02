@@ -9,16 +9,20 @@ const {
   ClientPlanRequest,
   DailyPayout,
   PaymentRequest,
+  WalletTransaction,
   Employee,
   User,
 } = require('../models/index')
 const { audit } = require('../utils/auditLogger')
+const {
+  toISTDateISO,
+  syncDailyWalletPayouts,
+  getReservedAmountsByClientIds,
+  getNextWalletScheduleInfo,
+} = require('../utils/walletService')
 
 function todayISO() {
-  const now = new Date()
-  const istOffset = 5.5 * 60 * 60 * 1000
-  const ist = new Date(now.getTime() + istOffset)
-  return ist.toISOString().slice(0, 10)
+  return toISTDateISO(new Date())
 }
 
 function generatePaymentRequestNumber() {
@@ -52,7 +56,7 @@ async function findClientForUser(user) {
   return Client.findOne({
     where: { [Op.or]: conditions },
     include: [
-      { model: ClientKYC, as: 'kyc', attributes: ['verification_status', 'pan_masked', 'nominee_name', 'nominee_relation', 'nominee_mobile', 'rejection_reason'] },
+      { model: ClientKYC, as: 'kyc', attributes: ['verification_status', 'verified_at', 'pan_masked', 'nominee_name', 'nominee_relation', 'nominee_mobile', 'rejection_reason'] },
       { model: ClientBankAccount, as: 'bankAccounts', attributes: ['id', 'account_holder_name', 'bank_name', 'account_number_masked', 'ifsc_code', 'verification_status', 'is_primary'] },
       {
         model: Employee,
@@ -64,10 +68,10 @@ async function findClientForUser(user) {
   })
 }
 
-// ── Client: Get own profile, plans, payouts, and payment requests ────────────
+// ── Client: Get own profile, wallet, plans, payouts, and payment requests ────
 exports.getMyProfile = async (req, res, next) => {
   try {
-    const client = await findClientForUser(req.user)
+    let client = await findClientForUser(req.user)
     if (!client) {
       return res.status(404).json({
         success: false,
@@ -75,7 +79,11 @@ exports.getMyProfile = async (req, res, next) => {
       })
     }
 
-    const [planRequests, paymentRequests] = await Promise.all([
+    // Ensure any due 9:00 AM IST daily payouts are credited before reading balance
+    await syncDailyWalletPayouts({ clientId: client.id })
+    client = await findClientForUser(req.user)
+
+    const [planRequests, paymentRequests, walletTransactions] = await Promise.all([
       ClientPlanRequest.findAll({
         where: { client_id: client.id },
         include: [
@@ -95,6 +103,15 @@ exports.getMyProfile = async (req, res, next) => {
           { model: ClientPlanRequest, as: 'planRequest', attributes: ['id', 'request_number', 'plan_name', 'plan_slug', 'daily_amount'] },
         ],
         order: [['created_at', 'DESC']],
+      }),
+      WalletTransaction.findAll({
+        where: { client_id: client.id },
+        include: [
+          { model: ClientPlanRequest, as: 'planRequest', attributes: ['id', 'request_number', 'plan_name'] },
+          { model: PaymentRequest, as: 'paymentRequest', attributes: ['id', 'request_number'] },
+        ],
+        order: [['created_at', 'DESC']],
+        limit: 100,
       }),
     ])
 
@@ -154,7 +171,6 @@ exports.getMyProfile = async (req, res, next) => {
     let pendingPaymentRequestsPaise = 0
     let openIssuesCount = 0
 
-    // Track payout dates already synced in DailyPayout so we don't double-count
     const syncedDailyKeys = new Set()
     for (const pr of planRequests) {
       for (const po of (pr.dailyPayouts || [])) {
@@ -162,10 +178,17 @@ exports.getMyProfile = async (req, res, next) => {
       }
     }
 
+    const today = todayISO()
+    let todayRequest = null
+
     const formattedPaymentRequests = paymentRequests.map(reqItem => {
       const amt = Number(reqItem.amount_paise || 0)
       const approvedAmt = reqItem.approved_amount_paise !== null ? Number(reqItem.approved_amount_paise) : null
-      const pDate = reqItem.payout_date || (reqItem.created_at ? new Date(reqItem.created_at).toISOString().slice(0, 10) : todayISO())
+      const pDate = reqItem.payout_date || (reqItem.created_at ? toISTDateISO(new Date(reqItem.created_at)) : today)
+
+      if (reqItem.request_type === 'payout_request' && pDate === today && !todayRequest) {
+        todayRequest = reqItem
+      }
 
       if (reqItem.status === 'paid') {
         const key = reqItem.plan_request_id ? `${reqItem.plan_request_id}::${pDate}` : null
@@ -183,7 +206,7 @@ exports.getMyProfile = async (req, res, next) => {
         id: reqItem.id,
         requestNumber: reqItem.request_number,
         planRequestId: reqItem.plan_request_id,
-        planName: reqItem.planRequest?.plan_name || null,
+        planName: reqItem.planRequest?.plan_name || 'Wallet Withdrawal',
         planRequestNumber: reqItem.planRequest?.request_number || null,
         requestType: reqItem.request_type,
         payoutDate: pDate,
@@ -202,10 +225,41 @@ exports.getMyProfile = async (req, res, next) => {
       }
     })
 
+    const walletBalancePaise = Number(client.wallet_balance_paise || 0)
+    const availableWalletPaise = Math.max(0, walletBalancePaise - pendingPaymentRequestsPaise)
+
+    let totalWalletCreditedPaise = 0
+    let totalWalletDebitedPaise = 0
+    const formattedWalletTransactions = walletTransactions.map(wt => {
+      const amt = Number(wt.amount_paise || 0)
+      if (wt.transaction_type === 'credit') totalWalletCreditedPaise += amt
+      else if (wt.transaction_type === 'debit') totalWalletDebitedPaise += amt
+      return {
+        id: wt.id,
+        transactionType: wt.transaction_type,
+        source: wt.source,
+        amountPaise: amt,
+        balanceAfterPaise: Number(wt.balance_after_paise || 0),
+        creditDate: wt.credit_date,
+        description: wt.description,
+        planName: wt.planRequest?.plan_name || null,
+        planRequestNumber: wt.planRequest?.request_number || null,
+        paymentRequestNumber: wt.paymentRequest?.request_number || null,
+        createdAt: wt.created_at,
+      }
+    })
+
+    const kycStatus = client.kyc?.verification_status || 'not_started'
+    const kycVerified = kycStatus === 'verified'
+    const hasConfirmedPlanPayment = planRequests.some(
+      pr => pr.payment_status === 'success' && pr.status !== 'cancelled'
+    )
+    const schedule = getNextWalletScheduleInfo(kycStatus, planRequests)
+
     res.json({
       success: true,
       data: {
-        todayDate: todayISO(),
+        todayDate: today,
         client: {
           id: client.id,
           registrationId: client.registration_id,
@@ -219,7 +273,8 @@ exports.getMyProfile = async (req, res, next) => {
           country: client.country,
           clientType: client.client_type,
           status: client.status,
-          kycStatus: client.kyc?.verification_status || 'not_started',
+          kycStatus,
+          kycRejectionReason: client.kyc?.rejection_reason || null,
           panMasked: client.kyc?.pan_masked || null,
           nomineeName: client.kyc?.nominee_name || null,
           nomineeRelation: client.kyc?.nominee_relation || null,
@@ -242,6 +297,23 @@ exports.getMyProfile = async (req, res, next) => {
             : null,
           createdAt: client.created_at,
         },
+        wallet: {
+          balancePaise: walletBalancePaise,
+          reservedPaise: pendingPaymentRequestsPaise,
+          availablePaise: availableWalletPaise,
+          totalCreditedPaise: totalWalletCreditedPaise,
+          totalDebitedPaise: totalWalletDebitedPaise,
+          ...schedule,
+          transactions: formattedWalletTransactions,
+        },
+        eligibility: {
+          kycVerified,
+          hasConfirmedPlanPayment,
+          canRequestToday: !todayRequest,
+          todayRequestNumber: todayRequest?.request_number || null,
+          todayRequestStatus: todayRequest?.status || null,
+          canSubmitPayoutRequest: kycVerified && hasConfirmedPlanPayment && !todayRequest && availableWalletPaise > 0,
+        },
         summary: {
           totalPlans: formattedPlans.length,
           activePlans,
@@ -263,16 +335,20 @@ exports.getMyProfile = async (req, res, next) => {
   }
 }
 
-// ── Client: Submit daily payout request to admin ─────────────────────────────
+// ── Client: Submit wallet payout request to admin (max 1 per day) ───────────
 exports.createMyPaymentRequest = async (req, res, next) => {
+  let t = null
   try {
     const client = await findClientForUser(req.user)
     if (!client) {
-      return res.status(404).json({ success: false, message: 'Client profile not found' })
+      return res.status(404).json({ success: false, message: 'Client profile not found.' })
     }
 
+    // Sync any due daily 9:00 AM IST wallet credits before validating balance
+    await syncDailyWalletPayouts({ clientId: client.id })
+
     const {
-      planRequestId,
+      planRequestId = null,
       requestType = 'payout_request',
       amountINR,
       paymentMode = 'bank_transfer',
@@ -282,52 +358,123 @@ exports.createMyPaymentRequest = async (req, res, next) => {
 
     const payoutDate = todayISO()
 
-    if (!planRequestId) {
-      return res.status(422).json({ success: false, message: 'Please select your plan to request payout.' })
-    }
+    t = await sequelize.transaction()
 
-    const planReq = await ClientPlanRequest.findOne({
-      where: { id: planRequestId, client_id: client.id },
+    const lockedClient = await Client.findByPk(client.id, {
+      transaction: t,
+      lock: t.LOCK.UPDATE,
     })
-    if (!planReq) {
-      return res.status(404).json({ success: false, message: 'Selected plan not found for your profile.' })
+    if (!lockedClient) {
+      await t.rollback()
+      return res.status(404).json({ success: false, message: 'Client profile not found.' })
     }
 
-    // Use the plan's configured daily payout amount if set, preventing mismatched amount claims
-    let amountPaise = planReq.daily_amount ? Number(planReq.daily_amount) : 0
-    if (!amountPaise) {
-      const numericAmt = Number(amountINR)
-      if (!Number.isFinite(numericAmt) || numericAmt <= 0) {
-        return res.status(422).json({ success: false, message: 'Valid positive amount required' })
+    const [kyc, planRequests] = await Promise.all([
+      ClientKYC.findOne({ where: { client_id: client.id }, transaction: t }),
+      ClientPlanRequest.findAll({ where: { client_id: client.id }, transaction: t }),
+    ])
+
+    // Strict Eligibility Gate 1: KYC must be verified
+    if (!kyc || kyc.verification_status !== 'verified') {
+      await t.rollback()
+      return res.status(403).json({
+        success: false,
+        message: 'Payout requests are disabled until your KYC verification is approved.',
+      })
+    }
+
+    // Strict Eligibility Gate 2: At least one plan payment must be confirmed (success)
+    const activePaidPlans = planRequests.filter(
+      pr => pr.payment_status === 'success' && pr.status !== 'cancelled'
+    )
+    if (activePaidPlans.length === 0) {
+      await t.rollback()
+      return res.status(403).json({
+        success: false,
+        message: 'Payout requests are disabled until at least one plan payment is confirmed.',
+      })
+    }
+
+    // Optional planRequestId validation if provided
+    let resolvedPlanRequestId = null
+    if (planRequestId) {
+      const matchedPlan = planRequests.find(p => p.id === planRequestId)
+      if (!matchedPlan) {
+        await t.rollback()
+        return res.status(404).json({ success: false, message: 'Selected plan was not found on your profile.' })
       }
-      amountPaise = Math.round(numericAmt * 100)
+      resolvedPlanRequestId = matchedPlan.id
     }
 
-    // Conflict prevention: allow only 1 active (non-rejected) payout request per plan per day
+    // Strict Daily Limit: maximum 1 payout request per client per calendar day (IST)
     const existingToday = await PaymentRequest.findOne({
       where: {
         client_id: client.id,
-        plan_request_id: planReq.id,
         payout_date: payoutDate,
-        status: { [Op.ne]: 'rejected' },
+        request_type: 'payout_request',
       },
+      transaction: t,
     })
     if (existingToday) {
+      await t.rollback()
       return res.status(409).json({
         success: false,
-        message: `Today's payout request (${existingToday.request_number}) for ${planReq.plan_name} is already submitted (Status: ${existingToday.status}).`,
+        message: `You have already submitted today's payout request (${existingToday.request_number}, Status: ${existingToday.status.toUpperCase()}). Only one payout request is allowed per day; please submit your next request tomorrow.`,
+      })
+    }
+
+    // Use exact amount requested by the client (never auto-fill or override)
+    const numericAmt = Number(amountINR)
+    if (!Number.isFinite(numericAmt) || numericAmt <= 0) {
+      await t.rollback()
+      return res.status(422).json({ success: false, message: 'Please enter a valid positive payout amount in INR.' })
+    }
+    const amountPaise = Math.round(numericAmt * 100)
+    if (amountPaise <= 0) {
+      await t.rollback()
+      return res.status(422).json({ success: false, message: 'Requested amount must be greater than ₹0.' })
+    }
+
+    // Wallet & Pending/Approved Reserved Balance Check:
+    // Sum of all pending/approved requests + new request must not exceed wallet balance
+    const activeRequests = await PaymentRequest.findAll({
+      where: {
+        client_id: client.id,
+        request_type: 'payout_request',
+        status: { [Op.in]: ['pending', 'approved'] },
+      },
+      attributes: ['id', 'amount_paise'],
+      transaction: t,
+    })
+    const reservedPaise = activeRequests.reduce((sum, r) => sum + Number(r.amount_paise || 0), 0)
+    const walletBalancePaise = Number(lockedClient.wallet_balance_paise || 0)
+    const availableBalancePaise = Math.max(0, walletBalancePaise - reservedPaise)
+
+    if (availableBalancePaise <= 0) {
+      await t.rollback()
+      return res.status(422).json({
+        success: false,
+        message: 'Your available wallet balance is ₹0. Please wait for your next 9:00 AM IST daily credit or settlement of pending requests.',
+      })
+    }
+
+    if (amountPaise > availableBalancePaise) {
+      await t.rollback()
+      return res.status(422).json({
+        success: false,
+        message: `Requested amount (₹${(amountPaise / 100).toLocaleString('en-IN')}) exceeds your available wallet balance (₹${(availableBalancePaise / 100).toLocaleString('en-IN')}). Wallet Balance: ₹${(walletBalancePaise / 100).toLocaleString('en-IN')}, Reserved in Pending/Approved Requests: ₹${(reservedPaise / 100).toLocaleString('en-IN')}.`,
       })
     }
 
     let requestNumber = generatePaymentRequestNumber()
-    while (await PaymentRequest.findOne({ where: { request_number: requestNumber } })) {
+    while (await PaymentRequest.findOne({ where: { request_number: requestNumber }, transaction: t })) {
       requestNumber = generatePaymentRequestNumber()
     }
 
     const created = await PaymentRequest.create({
       request_number:   requestNumber,
       client_id:        client.id,
-      plan_request_id:  planReq.id,
+      plan_request_id:  resolvedPlanRequestId,
       request_type:     requestType,
       payout_date:      payoutDate,
       amount_paise:     amountPaise,
@@ -337,20 +484,23 @@ exports.createMyPaymentRequest = async (req, res, next) => {
       status:           'pending',
       has_open_issue:   false,
       issue_messages:   [],
-    })
+    }, { transaction: t })
+
+    await t.commit()
+    t = null
 
     await audit({
       actorUserId: req.userId,
       action:      'CLIENT_PAYMENT_REQUEST_CREATED',
       entityType:  'payment_request',
       entityId:    created.id,
-      metadata:    { requestNumber, clientId: client.id, planRequestId: planReq.id, payoutDate, amountPaise },
+      metadata:    { requestNumber, clientId: client.id, planRequestId: resolvedPlanRequestId, payoutDate, amountPaise },
       req,
     })
 
     res.status(201).json({
       success: true,
-      message: `Payout request ${created.request_number} submitted for ${payoutDate}!`,
+      message: `Payout request ${created.request_number} for ₹${(amountPaise / 100).toLocaleString('en-IN')} has been submitted successfully.`,
       data: {
         paymentRequest: {
           id: created.id,
@@ -360,9 +510,14 @@ exports.createMyPaymentRequest = async (req, res, next) => {
           amountPaise: Number(created.amount_paise),
           createdAt: created.created_at,
         },
+        walletBalancePaise,
+        availableBalancePaise: availableBalancePaise - amountPaise,
       },
     })
   } catch (err) {
+    if (t) {
+      try { await t.rollback() } catch { /* ignore */ }
+    }
     next(err)
   }
 }
@@ -372,14 +527,14 @@ exports.postClientIssueMessage = async (req, res, next) => {
   try {
     const client = await findClientForUser(req.user)
     if (!client) {
-      return res.status(404).json({ success: false, message: 'Client profile not found' })
+      return res.status(404).json({ success: false, message: 'Client profile not found.' })
     }
 
     const record = await PaymentRequest.findOne({
       where: { id: req.params.id, client_id: client.id },
     })
     if (!record) {
-      return res.status(404).json({ success: false, message: 'Payment request not found' })
+      return res.status(404).json({ success: false, message: 'Payment request not found.' })
     }
 
     const msgText = req.body.message?.trim()
@@ -411,7 +566,7 @@ exports.postClientIssueMessage = async (req, res, next) => {
 
     res.json({
       success: true,
-      message: 'Your message has been sent to Admin.',
+      message: 'Your inquiry has been sent to the Admin team.',
       data: {
         hasOpenIssue: true,
         issueMessages: existingMsgs,
@@ -425,6 +580,8 @@ exports.postClientIssueMessage = async (req, res, next) => {
 // ── Admin / Employee: List all client payment requests ───────────────────────
 exports.listPaymentRequests = async (req, res, next) => {
   try {
+    await syncDailyWalletPayouts()
+
     const page     = Math.max(1, parseInt(req.query.page) || 1)
     const pageSize = Math.min(50, Math.max(1, parseInt(req.query.pageSize) || 20))
     const offset   = (page - 1) * pageSize
@@ -438,8 +595,9 @@ exports.listPaymentRequests = async (req, res, next) => {
     const clientInclude = {
       model: Client,
       as: 'client',
-      attributes: ['id', 'registration_id', 'full_name', 'mobile', 'email', 'originating_employee_id'],
+      attributes: ['id', 'registration_id', 'full_name', 'mobile', 'email', 'originating_employee_id', 'wallet_balance_paise'],
       include: [
+        { model: ClientKYC, as: 'kyc', attributes: ['verification_status'] },
         { model: ClientBankAccount, as: 'bankAccounts', attributes: ['account_holder_name', 'bank_name', 'account_number_masked', 'ifsc_code', 'is_primary'] },
       ],
     }
@@ -466,12 +624,17 @@ exports.listPaymentRequests = async (req, res, next) => {
       PaymentRequest.count({ where: { has_open_issue: true } }),
     ])
 
+    const clientIds = [...new Set(rows.map(r => r.client_id).filter(Boolean))]
+    const reservedMap = await getReservedAmountsByClientIds(clientIds)
+
     res.json({
       success: true,
       data: {
         openIssuesTotal,
         requests: rows.map(r => {
           const bank = r.client?.bankAccounts?.find(b => b.is_primary) || r.client?.bankAccounts?.[0] || null
+          const walletBal = Number(r.client?.wallet_balance_paise || 0)
+          const reservedBal = Number(reservedMap[r.client_id] || 0)
           return {
             id: r.id,
             requestNumber: r.request_number,
@@ -480,6 +643,10 @@ exports.listPaymentRequests = async (req, res, next) => {
             clientMobile: r.client?.mobile || '',
             clientEmail: r.client?.email || '',
             registrationId: r.client?.registration_id || '',
+            clientKycStatus: r.client?.kyc?.verification_status || 'not_started',
+            clientWalletBalancePaise: walletBal,
+            clientReservedPaise: reservedBal,
+            clientAvailableWalletPaise: Math.max(0, walletBal - reservedBal),
             bankInfo: bank ? {
               accountHolderName: bank.account_holder_name,
               bankName: bank.bank_name,
@@ -487,11 +654,11 @@ exports.listPaymentRequests = async (req, res, next) => {
               ifscCode: bank.ifsc_code,
             } : null,
             planRequestId: r.plan_request_id,
-            planName: r.planRequest?.plan_name || null,
+            planName: r.planRequest?.plan_name || 'Wallet Withdrawal',
             planRequestNumber: r.planRequest?.request_number || null,
             planDealAmountPaise: r.planRequest?.deal_amount ? Number(r.planRequest.deal_amount) : null,
             requestType: r.request_type,
-            payoutDate: r.payout_date || (r.created_at ? new Date(r.created_at).toISOString().slice(0, 10) : null),
+            payoutDate: r.payout_date || (r.created_at ? toISTDateISO(new Date(r.created_at)) : null),
             amountPaise: Number(r.amount_paise),
             approvedAmountPaise: r.approved_amount_paise !== null ? Number(r.approved_amount_paise) : null,
             paymentMode: r.payment_mode,
@@ -515,7 +682,7 @@ exports.listPaymentRequests = async (req, res, next) => {
   }
 }
 
-// ── Admin / Employee: Update payment request status (auto-syncs DailyPayout when paid) ──
+// ── Admin / Employee: Update payment request status (deducts wallet when Paid) ──
 exports.updatePaymentRequestStatus = async (req, res, next) => {
   const t = await sequelize.transaction()
   try {
@@ -526,6 +693,7 @@ exports.updatePaymentRequestStatus = async (req, res, next) => {
         { model: ClientPlanRequest, as: 'planRequest' },
       ],
       transaction: t,
+      lock: t.LOCK.UPDATE,
     })
     if (!record) {
       await t.rollback()
@@ -540,6 +708,14 @@ exports.updatePaymentRequestStatus = async (req, res, next) => {
       }
     }
 
+    if (record.status === 'paid' && status && status !== 'paid') {
+      await t.rollback()
+      return res.status(400).json({
+        success: false,
+        message: 'This request is already marked as Paid and deducted from the client wallet. Status cannot be reverted.',
+      })
+    }
+
     const updates = {
       processed_by: req.userId,
       processed_at: new Date(),
@@ -547,7 +723,10 @@ exports.updatePaymentRequestStatus = async (req, res, next) => {
 
     if (status) updates.status = status
 
-    let finalPaidPaise = record.approved_amount_paise || record.amount_paise
+    let finalPaidPaise = record.approved_amount_paise !== null
+      ? Number(record.approved_amount_paise)
+      : Number(record.amount_paise)
+
     if (approvedAmountINR !== undefined && approvedAmountINR !== null && approvedAmountINR !== '') {
       const amt = Number(approvedAmountINR)
       if (!Number.isFinite(amt) || amt < 0) {
@@ -556,9 +735,9 @@ exports.updatePaymentRequestStatus = async (req, res, next) => {
       }
       finalPaidPaise = Math.round(amt * 100)
       updates.approved_amount_paise = finalPaidPaise
-    } else if (status === 'paid' && !record.approved_amount_paise) {
-      finalPaidPaise = record.amount_paise
-      updates.approved_amount_paise = record.amount_paise
+    } else if (status === 'paid' && record.approved_amount_paise === null) {
+      finalPaidPaise = Number(record.amount_paise)
+      updates.approved_amount_paise = finalPaidPaise
     }
 
     if (adminTransactionRef !== undefined) updates.admin_transaction_ref = adminTransactionRef?.trim() || null
@@ -581,11 +760,81 @@ exports.updatePaymentRequestStatus = async (req, res, next) => {
       updates.has_open_issue = false
     }
 
+    const isTransitioningToPaid = status === 'paid' && record.status !== 'paid'
+    let updatedWalletBalancePaise = Number(record.client?.wallet_balance_paise || 0)
+
+    if (isTransitioningToPaid) {
+      if (finalPaidPaise <= 0) {
+        await t.rollback()
+        return res.status(422).json({ success: false, message: 'Paid amount must be greater than ₹0.' })
+      }
+
+      const lockedClient = await Client.findByPk(record.client_id, {
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      })
+      if (!lockedClient) {
+        await t.rollback()
+        return res.status(404).json({ success: false, message: 'Client record not found.' })
+      }
+
+      const currentWallet = Number(lockedClient.wallet_balance_paise || 0)
+      if (finalPaidPaise > currentWallet) {
+        await t.rollback()
+        return res.status(422).json({
+          success: false,
+          message: `Cannot mark Paid: paid amount (₹${(finalPaidPaise / 100).toLocaleString('en-IN')}) exceeds client's wallet balance (₹${(currentWallet / 100).toLocaleString('en-IN')}).`,
+        })
+      }
+
+      const otherActiveReqs = await PaymentRequest.findAll({
+        where: {
+          client_id: record.client_id,
+          id: { [Op.ne]: record.id },
+          request_type: 'payout_request',
+          status: { [Op.in]: ['pending', 'approved'] },
+        },
+        attributes: ['amount_paise'],
+        transaction: t,
+      })
+      const otherReservedPaise = otherActiveReqs.reduce((s, r) => s + Number(r.amount_paise || 0), 0)
+      if (finalPaidPaise > Number(record.amount_paise) && finalPaidPaise > (currentWallet - otherReservedPaise)) {
+        await t.rollback()
+        return res.status(422).json({
+          success: false,
+          message: `Cannot pay more than requested amount when remaining wallet balance is reserved by other pending requests.`,
+        })
+      }
+
+      const debitKey = `DEBIT:${record.id}`
+      const existingDebit = await WalletTransaction.findOne({
+        where: { credit_key: debitKey },
+        transaction: t,
+      })
+
+      if (!existingDebit) {
+        const newWallet = currentWallet - finalPaidPaise
+        await lockedClient.update({ wallet_balance_paise: newWallet }, { transaction: t })
+        await WalletTransaction.create({
+          client_id: record.client_id,
+          payment_request_id: record.id,
+          transaction_type: 'debit',
+          source: 'payout_withdrawal',
+          amount_paise: finalPaidPaise,
+          balance_after_paise: newWallet,
+          credit_date: todayISO(),
+          credit_key: debitKey,
+          description: `Payout paid for ${record.request_number}${updates.admin_transaction_ref ? ` (Ref: ${updates.admin_transaction_ref})` : ''}`,
+        }, { transaction: t })
+        updatedWalletBalancePaise = newWallet
+      }
+    }
+
     await record.update(updates, { transaction: t })
 
-    // Connectivity: Automatically sync DailyPayout when Admin marks payout request as PAID
+    // Legacy plan-linked payout sync (only when plan_request_id is explicitly set)
     if ((status === 'paid' || record.status === 'paid') && record.plan_request_id && record.request_type === 'payout_request') {
-      const payoutDate = record.payout_date || (record.created_at ? new Date(record.created_at).toISOString().slice(0, 10) : todayISO())
+      const payoutDate = record.payout_date || (record.created_at ? toISTDateISO(new Date(record.created_at)) : todayISO())
       const planReq = record.planRequest || await ClientPlanRequest.findByPk(record.plan_request_id, { transaction: t })
       if (planReq) {
         const [payout, created] = await DailyPayout.findOrCreate({
@@ -620,7 +869,7 @@ exports.updatePaymentRequestStatus = async (req, res, next) => {
       action:      status ? `CLIENT_PAYMENT_REQUEST_${status.toUpperCase()}` : 'CLIENT_PAYMENT_ISSUE_REPLIED',
       entityType:  'payment_request',
       entityId:    record.id,
-      metadata:    { requestNumber: record.request_number, status: updates.status || record.status, adminTransactionRef },
+      metadata:    { requestNumber: record.request_number, status: updates.status || record.status, adminTransactionRef, finalPaidPaise },
       req,
     })
 
@@ -630,6 +879,7 @@ exports.updatePaymentRequestStatus = async (req, res, next) => {
       data: {
         status: updates.status || record.status,
         id: record.id,
+        walletBalancePaise: updatedWalletBalancePaise,
         hasOpenIssue: updates.has_open_issue !== undefined ? updates.has_open_issue : record.has_open_issue,
         issueMessages: updates.issue_messages || messages,
       },

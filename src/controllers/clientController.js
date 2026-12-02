@@ -3,10 +3,11 @@ const crypto  = require('crypto')
 const path    = require('path')
 const fs      = require('fs')
 const { Op }  = require('sequelize')
-const { sequelize, Client, ClientKYC, ClientBankAccount, Employee, User } = require('../models/index')
-const { encrypt, maskPan, maskAccountNumber } = require('../utils/encryption')
+const { sequelize, Client, ClientKYC, ClientBankAccount, ClientPlanRequest, WalletTransaction, Employee, User } = require('../models/index')
+const { encrypt, safeEncrypt, safeDecrypt, maskPan, maskAccountNumber } = require('../utils/encryption')
 const { audit } = require('../utils/auditLogger')
-const { ensureClientUserAccount } = require('../utils/clientAccount')
+const { ensureClientUserAccount, generateClientPassword } = require('../utils/clientAccount')
+const { syncDailyWalletPayouts, getReservedAmountsByClientIds, getNextWalletScheduleInfo } = require('../utils/walletService')
 
 /**
  * Generate a human-readable registration ID.
@@ -276,6 +277,8 @@ exports.registerClient = async (req, res, next) => {
 
 exports.listClients = async (req, res, next) => {
   try {
+    await syncDailyWalletPayouts()
+
     const page     = Math.max(1, parseInt(req.query.page)  || 1)
     const pageSize = Math.min(50, Math.max(1, parseInt(req.query.pageSize) || 20))
     const offset   = (page - 1) * pageSize
@@ -309,27 +312,71 @@ exports.listClients = async (req, res, next) => {
       attributes: { exclude: [] },   // all safe columns
     })
 
+    const clientIds = rows.map(c => c.id)
+    const reservedMap = await getReservedAmountsByClientIds(clientIds)
+
+    const isAdmin = ['admin', 'super_admin'].includes(req.user.role)
+    const userByEmail = new Map()
+    const userByPhone = new Map()
+
+    if (isAdmin && rows.length > 0) {
+      const emails = [...new Set(rows.map(c => c.email?.toLowerCase().trim()).filter(Boolean))]
+      const phones = [...new Set(rows.map(c => c.mobile?.trim()).filter(Boolean))]
+      const orConds = []
+      if (emails.length) orConds.push({ email: { [Op.in]: emails } })
+      if (phones.length) orConds.push({ phone: { [Op.in]: phones } })
+      if (orConds.length) {
+        const users = await User.findAll({
+          where: { [Op.or]: orConds },
+          attributes: ['id', 'email', 'phone', 'encrypted_login_password', 'role'],
+        })
+        for (const u of users) {
+          if (u.email) userByEmail.set(u.email.toLowerCase().trim(), u)
+          if (u.phone) userByPhone.set(u.phone.trim(), u)
+        }
+      }
+    }
+
     res.json({
       success: true,
       data: {
-        clients: rows.map(c => ({
-          id:              c.id,
-          registrationId:  c.registration_id,
-          fullName:        c.full_name,
-          mobile:          c.mobile,
-          email:           c.email,
-          city:            c.city,
-          state:           c.state,
-          clientType:      c.client_type,
-          status:          c.status,
-          kycStatus:       c.kyc?.verification_status || 'not_started',
-          panMasked:       c.kyc?.pan_masked || null,
-          employeeCode:    c.originatingEmployee?.employee_code || null,
-          employeeName:    c.originatingEmployee?.user
-            ? `${c.originatingEmployee.user.first_name} ${c.originatingEmployee.user.last_name}`
-            : null,
-          createdAt:       c.created_at,
-        })),
+        clients: rows.map(c => {
+          const walletBal = Number(c.wallet_balance_paise || 0)
+          const reservedBal = Number(reservedMap[c.id] || 0)
+          const matchedUser = isAdmin
+            ? (userByEmail.get(c.email?.toLowerCase().trim()) || userByPhone.get(c.mobile?.trim()) || null)
+            : null
+          const portalPassword = isAdmin && matchedUser?.encrypted_login_password
+            ? safeDecrypt(matchedUser.encrypted_login_password)
+            : null
+
+          return {
+            id:                   c.id,
+            registrationId:       c.registration_id,
+            fullName:             c.full_name,
+            mobile:               c.mobile,
+            email:                c.email,
+            city:                 c.city,
+            state:                c.state,
+            clientType:           c.client_type,
+            status:               c.status,
+            kycStatus:            c.kyc?.verification_status || 'not_started',
+            panMasked:            c.kyc?.pan_masked || null,
+            walletBalancePaise:   walletBal,
+            reservedWalletPaise:  reservedBal,
+            availableWalletPaise: Math.max(0, walletBal - reservedBal),
+            ...(isAdmin ? {
+              loginEmail:     matchedUser?.email || c.email,
+              portalPassword,
+              hasUserAccount: Boolean(matchedUser),
+            } : {}),
+            employeeCode:    c.originatingEmployee?.employee_code || null,
+            employeeName:    c.originatingEmployee?.user
+              ? `${c.originatingEmployee.user.first_name} ${c.originatingEmployee.user.last_name}`
+              : null,
+            createdAt:       c.created_at,
+          }
+        }),
         pagination: { page, pageSize, total: count, pages: Math.ceil(count / pageSize) },
       },
     })
@@ -342,7 +389,20 @@ exports.listClients = async (req, res, next) => {
 
 exports.getClient = async (req, res, next) => {
   try {
-    const client = await Client.findByPk(req.params.id, {
+    let client = await Client.findByPk(req.params.id)
+    if (!client) return res.status(404).json({ success: false, message: 'Client not found' })
+
+    // Employees can only see their own clients
+    if (req.user.role === 'employee') {
+      const emp = await Employee.findOne({ where: { user_id: req.userId } })
+      if (!emp || client.originating_employee_id !== emp.id) {
+        return res.status(403).json({ success: false, message: 'Access denied' })
+      }
+    }
+
+    await syncDailyWalletPayouts({ clientId: client.id })
+
+    client = await Client.findByPk(req.params.id, {
       include: [
         { model: ClientKYC, as: 'kyc', attributes: { exclude: ['encrypted_pan', 'encrypted_identity_reference'] } },
         { model: ClientBankAccount, as: 'bankAccounts', attributes: { exclude: ['encrypted_account_number'] } },
@@ -353,15 +413,19 @@ exports.getClient = async (req, res, next) => {
         },
       ],
     })
-    if (!client) return res.status(404).json({ success: false, message: 'Client not found' })
 
-    // Employees can only see their own clients
-    if (req.user.role === 'employee') {
-      const emp = await Employee.findOne({ where: { user_id: req.userId } })
-      if (!emp || client.originating_employee_id !== emp.id) {
-        return res.status(403).json({ success: false, message: 'Access denied' })
-      }
-    }
+    const [planRequests, walletTransactions, reservedMap] = await Promise.all([
+      ClientPlanRequest.findAll({
+        where: { client_id: client.id },
+        order: [['created_at', 'DESC']],
+      }),
+      WalletTransaction.findAll({
+        where: { client_id: client.id },
+        order: [['created_at', 'DESC']],
+        limit: 50,
+      }),
+      getReservedAmountsByClientIds([client.id]),
+    ])
 
     // Build safe client object — image paths are NOT included in the response;
     // the admin fetches images via the dedicated /kyc-documents/:docType route.
@@ -378,8 +442,117 @@ exports.getClient = async (req, res, next) => {
       delete clientData.kyc.passbook_image_path
     }
 
+    const walletBalancePaise = Number(client.wallet_balance_paise || 0)
+    const reservedPaise = Number(reservedMap[client.id] || 0)
+    const totalCreditedPaise = walletTransactions
+      .filter(wt => wt.transaction_type === 'credit')
+      .reduce((s, wt) => s + Number(wt.amount_paise || 0), 0)
+    const totalDebitedPaise = walletTransactions
+      .filter(wt => wt.transaction_type === 'debit')
+      .reduce((s, wt) => s + Number(wt.amount_paise || 0), 0)
+    const schedule = getNextWalletScheduleInfo(client.kyc?.verification_status || 'not_started', planRequests)
+
+    clientData.wallet = {
+      balancePaise: walletBalancePaise,
+      reservedPaise,
+      availablePaise: Math.max(0, walletBalancePaise - reservedPaise),
+      totalCreditedPaise,
+      totalDebitedPaise,
+      ...schedule,
+      transactions: walletTransactions.map(wt => ({
+        id: wt.id,
+        transactionType: wt.transaction_type,
+        source: wt.source,
+        amountPaise: Number(wt.amount_paise || 0),
+        balanceAfterPaise: Number(wt.balance_after_paise || 0),
+        creditDate: wt.credit_date,
+        description: wt.description,
+        createdAt: wt.created_at,
+      })),
+    }
+
+    if (['admin', 'super_admin'].includes(req.user.role)) {
+      const cleanEmail = client.email?.toLowerCase().trim()
+      const cleanPhone = client.mobile?.trim()
+      const conds = []
+      if (cleanEmail) conds.push({ email: cleanEmail })
+      if (cleanPhone) conds.push({ phone: cleanPhone })
+      const matchedUser = conds.length
+        ? await User.findOne({
+            where: { [Op.or]: conds },
+            attributes: ['id', 'email', 'encrypted_login_password'],
+          })
+        : null
+      clientData.hasUserAccount = Boolean(matchedUser)
+      clientData.loginEmail = matchedUser?.email || client.email
+      clientData.portalPassword = matchedUser?.encrypted_login_password
+        ? safeDecrypt(matchedUser.encrypted_login_password)
+        : null
+    }
+
     res.json({ success: true, data: { client: clientData } })
   } catch (err) {
+    next(err)
+  }
+}
+
+// ── Admin: Set or reset client portal password ────────────────────────────────
+
+exports.resetClientPassword = async (req, res, next) => {
+  const t = await sequelize.transaction()
+  try {
+    const client = await Client.findByPk(req.params.id, {
+      include: [{ model: ClientKYC, as: 'kyc', attributes: ['pan_masked'] }],
+      transaction: t,
+    })
+    if (!client) {
+      await t.rollback()
+      return res.status(404).json({ success: false, message: 'Client not found' })
+    }
+
+    const requestedPwd = req.body?.newPassword?.trim()
+    const nextPassword = requestedPwd || generateClientPassword()
+
+    const cleanEmail = client.email?.toLowerCase().trim()
+    const cleanPhone = client.mobile?.trim()
+    const conds = []
+    if (cleanEmail) conds.push({ email: cleanEmail })
+    if (cleanPhone) conds.push({ phone: cleanPhone })
+
+    let user = conds.length
+      ? await User.findOne({ where: { [Op.or]: conds }, transaction: t })
+      : null
+
+    if (!user) {
+      const ensured = await ensureClientUserAccount(client, { transaction: t })
+      user = ensured.user
+    }
+
+    user.password_hash = nextPassword
+    user.encrypted_login_password = safeEncrypt(nextPassword)
+    await user.save({ transaction: t })
+
+    await t.commit()
+
+    await audit({
+      actorUserId: req.userId,
+      action:      'CLIENT_PASSWORD_RESET',
+      entityType:  'client',
+      entityId:    client.id,
+      metadata:    { registrationId: client.registration_id, email: user.email },
+      req,
+    })
+
+    res.json({
+      success: true,
+      message: 'Client login password updated successfully.',
+      data: {
+        loginEmail:     user.email,
+        portalPassword: nextPassword,
+      },
+    })
+  } catch (err) {
+    await t.rollback()
     next(err)
   }
 }

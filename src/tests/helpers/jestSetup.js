@@ -21,6 +21,7 @@ if (!process.env.ADMIN_SIGNUP_TOKEN)  process.env.ADMIN_SIGNUP_TOKEN  = 'admin_s
 if (!process.env.RAZORPAY_KEY_ID)     process.env.RAZORPAY_KEY_ID     = 'rzp_test_dummy'
 if (!process.env.RAZORPAY_KEY_SECRET) process.env.RAZORPAY_KEY_SECRET = 'dummy_secret_32_chars_aaaaaaaaaaa'
 if (!process.env.RAZORPAY_WEBHOOK_SECRET) process.env.RAZORPAY_WEBHOOK_SECRET = 'webhook_secret_replace_me'
+if (!process.env.KYC_ENCRYPTION_KEY) process.env.KYC_ENCRYPTION_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
 
 // Intercept dotenv so it never overrides our test env vars
 const dotenv = require('dotenv')

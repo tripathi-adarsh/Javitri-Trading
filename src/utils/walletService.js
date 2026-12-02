@@ -1,0 +1,285 @@
+'use strict'
+const { Op } = require('sequelize')
+const {
+  sequelize,
+  Client,
+  ClientKYC,
+  ClientPlanRequest,
+  DailyPayout,
+  PaymentRequest,
+  WalletTransaction,
+} = require('../models/index')
+
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000
+
+/**
+ * Returns YYYY-MM-DD in IST (UTC+05:30) for a given Date.
+ */
+function toISTDateISO(date = new Date()) {
+  const ist = new Date(date.getTime() + IST_OFFSET_MS)
+  return ist.toISOString().slice(0, 10)
+}
+
+/**
+ * Returns the JS Date representing 09:00:00.000 IST on the given YYYY-MM-DD.
+ */
+function getIST9AMDate(dateISO) {
+  return new Date(`${dateISO}T09:00:00+05:30`)
+}
+
+/**
+ * Adds N calendar days to a YYYY-MM-DD string.
+ */
+function addDaysISO(dateISO, days) {
+  const dt = new Date(`${dateISO}T00:00:00Z`)
+  dt.setUTCDate(dt.getUTCDate() + days)
+  return dt.toISOString().slice(0, 10)
+}
+
+/**
+ * Idempotently credits daily payouts to client wallets at/after 9:00 AM IST
+ * starting from when BOTH client KYC is verified AND plan payment is success.
+ *
+ * Uses unique credit_key `PAYOUT:<planRequestId>:<YYYY-MM-DD>` to guarantee
+ * zero duplicate credits across scheduler ticks, API reads, or server restarts.
+ */
+async function syncDailyWalletPayouts({ clientId = null, now = new Date() } = {}) {
+  const planWhere = {
+    payment_status: 'success',
+    status: { [Op.notIn]: ['cancelled', 'completed'] },
+    daily_amount: { [Op.gt]: 0 },
+  }
+  if (clientId) planWhere.client_id = clientId
+
+  const eligiblePlans = await ClientPlanRequest.findAll({
+    where: planWhere,
+    include: [
+      {
+        model: Client,
+        as: 'client',
+        required: true,
+        include: [
+          {
+            model: ClientKYC,
+            as: 'kyc',
+            required: true,
+            where: { verification_status: 'verified' },
+          },
+        ],
+      },
+    ],
+  })
+
+  if (!eligiblePlans.length) return { creditedCount: 0, creditedPaise: 0 }
+
+  const planIds = eligiblePlans.map(p => p.id)
+
+  const [existingLegacyPayouts, existingWalletCredits] = await Promise.all([
+    DailyPayout.findAll({
+      where: { plan_request_id: { [Op.in]: planIds } },
+      attributes: ['plan_request_id', 'payout_date'],
+    }),
+    WalletTransaction.findAll({
+      where: {
+        plan_request_id: { [Op.in]: planIds },
+        source: 'daily_payout',
+        transaction_type: 'credit',
+      },
+      attributes: ['credit_key'],
+    }),
+  ])
+
+  const legacyPaidSet = new Set(
+    existingLegacyPayouts.map(dp => `${dp.plan_request_id}::${dp.payout_date}`)
+  )
+  const existingKeys = new Set(
+    existingWalletCredits.map(wt => wt.credit_key).filter(Boolean)
+  )
+
+  const todayISO = toISTDateISO(now)
+  let creditedCount = 0
+  let creditedPaise = 0
+
+  for (const planReq of eligiblePlans) {
+    const client = planReq.client
+    const kyc = client?.kyc
+    if (!client || !kyc || kyc.verification_status !== 'verified') continue
+
+    const kycVerifiedAt = new Date(
+      kyc.verified_at || client.reviewed_at || kyc.updated_at || planReq.created_at
+    )
+    const paymentSuccessAt = new Date(
+      planReq.payment_marked_at || planReq.updated_at || planReq.created_at
+    )
+    const eligibleAt = new Date(Math.max(kycVerifiedAt.getTime(), paymentSuccessAt.getTime()))
+
+    let startDateISO = toISTDateISO(eligibleAt)
+    if (planReq.wallet_start_date && String(planReq.wallet_start_date) > startDateISO) {
+      startDateISO = String(planReq.wallet_start_date)
+    }
+
+    const dailyPaise = Number(planReq.daily_amount || 0)
+    if (dailyPaise <= 0) continue
+
+    let cursorISO = startDateISO
+    // Safety cap: prevent runaway loops if corrupted historical dates exist
+    let guard = 0
+    while (cursorISO <= todayISO && guard < 1825) {
+      guard += 1
+      const creditAt = getIST9AMDate(cursorISO)
+
+      if (now < creditAt) break
+
+      if (creditAt >= eligibleAt) {
+        const creditKey = `PAYOUT:${planReq.id}:${cursorISO}`
+        const legacyKey = `${planReq.id}::${cursorISO}`
+
+        if (!legacyPaidSet.has(legacyKey) && !existingKeys.has(creditKey)) {
+          const t = await sequelize.transaction()
+          try {
+            const already = await WalletTransaction.findOne({
+              where: { credit_key: creditKey },
+              transaction: t,
+            })
+            if (already) {
+              await t.rollback()
+              existingKeys.add(creditKey)
+            } else {
+              const lockedClient = await Client.findByPk(client.id, {
+                transaction: t,
+                lock: t.LOCK.UPDATE,
+              })
+              if (!lockedClient) {
+                await t.rollback()
+              } else {
+                const newBalance = Number(lockedClient.wallet_balance_paise || 0) + dailyPaise
+                await WalletTransaction.create({
+                  client_id: client.id,
+                  plan_request_id: planReq.id,
+                  transaction_type: 'credit',
+                  source: 'daily_payout',
+                  amount_paise: dailyPaise,
+                  balance_after_paise: newBalance,
+                  credit_date: cursorISO,
+                  credit_key: creditKey,
+                  description: `Daily payout credited at 9:00 AM IST for ${planReq.plan_name} (${planReq.request_number || planReq.plan_slug})`,
+                }, { transaction: t })
+
+                await lockedClient.update({ wallet_balance_paise: newBalance }, { transaction: t })
+                await t.commit()
+
+                existingKeys.add(creditKey)
+                creditedCount += 1
+                creditedPaise += dailyPaise
+              }
+            }
+          } catch (err) {
+            try { await t.rollback() } catch { /* ignore */ }
+            if (err?.name !== 'SequelizeUniqueConstraintError') {
+              throw err
+            }
+            existingKeys.add(creditKey)
+          }
+        }
+      }
+
+      cursorISO = addDaysISO(cursorISO, 1)
+    }
+  }
+
+  return { creditedCount, creditedPaise }
+}
+
+/**
+ * Returns reserved (pending + approved) payout request amounts per clientId.
+ */
+async function getReservedAmountsByClientIds(clientIds = []) {
+  if (!clientIds.length) return {}
+  const rows = await PaymentRequest.findAll({
+    where: {
+      client_id: { [Op.in]: clientIds },
+      request_type: 'payout_request',
+      status: { [Op.in]: ['pending', 'approved'] },
+    },
+    attributes: ['client_id', 'amount_paise'],
+  })
+
+  const map = {}
+  for (const r of rows) {
+    map[r.client_id] = (map[r.client_id] || 0) + Number(r.amount_paise || 0)
+  }
+  return map
+}
+
+/**
+ * Computes schedule info for the next automatic 9:00 AM IST wallet credit.
+ */
+function getNextWalletScheduleInfo(kycStatus, planRequests = [], now = new Date()) {
+  const kycVerified = kycStatus === 'verified'
+  const activePaidPlans = planRequests.filter(
+    p => p.payment_status === 'success' && p.status !== 'cancelled' && p.status !== 'completed' && Number(p.daily_amount || 0) > 0
+  )
+  const dailyEarningPaise = activePaidPlans.reduce((sum, p) => sum + Number(p.daily_amount || 0), 0)
+
+  const todayISO = toISTDateISO(now)
+  const today9AM = getIST9AMDate(todayISO)
+  const nextCreditDateISO = now < today9AM ? todayISO : addDaysISO(todayISO, 1)
+
+  return {
+    isEligibleForDailyCredit: kycVerified && activePaidPlans.length > 0 && dailyEarningPaise > 0,
+    dailyEarningPaise,
+    activeEligiblePlansCount: activePaidPlans.length,
+    nextCreditDateISO,
+    nextCreditTimeLabel: '09:00 AM IST',
+  }
+}
+
+let schedulerHandle = null
+let lastSchedulerCreditDate = null
+
+/**
+ * Starts a background scheduler that checks every 60 seconds and automatically
+ * runs daily wallet credits at 9:00 AM IST (plus catches up on boot).
+ */
+function startDailyWalletScheduler() {
+  if (schedulerHandle) return schedulerHandle
+
+  const runTick = async () => {
+    try {
+      const now = new Date()
+      const todayISO = toISTDateISO(now)
+      const nineAM = getIST9AMDate(todayISO)
+
+      if (now >= nineAM && lastSchedulerCreditDate !== todayISO) {
+        const result = await syncDailyWalletPayouts({ now })
+        lastSchedulerCreditDate = todayISO
+        if (result.creditedCount > 0) {
+          console.log(`✓ [Wallet 9AM Scheduler] Credited ${result.creditedCount} daily payout(s) totaling ₹${(result.creditedPaise / 100).toLocaleString('en-IN')}`)
+        }
+      }
+    } catch (err) {
+      console.error('✗ [Wallet 9AM Scheduler] Error:', err.message)
+    }
+  }
+
+  // Run catch-up immediately on startup
+  syncDailyWalletPayouts().catch(err => {
+    console.error('✗ [Wallet Startup Sync] Error:', err.message)
+  })
+
+  schedulerHandle = setInterval(runTick, 60 * 1000)
+  if (typeof schedulerHandle.unref === 'function') {
+    schedulerHandle.unref()
+  }
+  return schedulerHandle
+}
+
+module.exports = {
+  toISTDateISO,
+  getIST9AMDate,
+  addDaysISO,
+  syncDailyWalletPayouts,
+  getReservedAmountsByClientIds,
+  getNextWalletScheduleInfo,
+  startDailyWalletScheduler,
+}

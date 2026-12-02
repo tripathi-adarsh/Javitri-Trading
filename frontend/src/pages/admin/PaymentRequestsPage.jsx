@@ -34,9 +34,23 @@ function PaymentRequestCard({ r, token, onUpdate }) {
   const [notes, setNotes]     = useState(r.adminNotes || '')
   const [replyText, setReplyText] = useState('')
 
+  const walletBalPaise = Number(r.clientWalletBalancePaise || 0)
+  const reservedPaise  = Number(r.clientReservedPaise || 0)
+  const availablePaise = Number(r.clientAvailableWalletPaise || 0)
+  const enteredPaise   = Number.isFinite(Number(amt)) && Number(amt) > 0 ? Math.round(Number(amt) * 100) : 0
+  const exceedsWallet  = r.status !== 'paid' && enteredPaise > walletBalPaise
+
   const updateStatus = async (status) => {
     if (status === 'rejected' && !notes.trim()) {
       alert('Please enter a reason in Admin Notes before rejecting.')
+      return
+    }
+    if (status === 'paid' && enteredPaise <= 0) {
+      alert('Please enter a valid positive Paid Amount before marking Paid.')
+      return
+    }
+    if (status === 'paid' && exceedsWallet) {
+      alert(`Paid amount (${fmtINR(enteredPaise)}) exceeds the client's current wallet balance (${fmtINR(walletBalPaise)}).`)
       return
     }
     setSaving(true)
@@ -101,7 +115,8 @@ function PaymentRequestCard({ r, token, onUpdate }) {
             )}
           </div>
           <p className="text-xs text-[#64748b] font-medium mt-0.5">
-            {r.registrationId} · {r.clientMobile} · {r.planName || 'Plan'} {r.planRequestNumber ? `(${r.planRequestNumber})` : ''}
+            {r.registrationId} · {r.clientMobile} · Wallet: <strong className="text-[#059669]">{fmtINR(walletBalPaise)}</strong>
+            {reservedPaise > 0 ? ` (Avail: ${fmtINR(availablePaise)})` : ''}
           </p>
         </div>
 
@@ -135,6 +150,16 @@ function PaymentRequestCard({ r, token, onUpdate }) {
             <div className="flex justify-between py-1 border-b border-[#f1f5f9]">
               <span className="text-[#64748b] font-semibold">Requested Amount</span>
               <span className="font-extrabold text-[#1d4ed8]">{fmtINR(r.amountPaise)}</span>
+            </div>
+            <div className="flex justify-between py-1 border-b border-[#f1f5f9]">
+              <span className="text-[#64748b] font-semibold">Client Wallet Balance</span>
+              <span className="font-extrabold text-[#059669]">{fmtINR(walletBalPaise)}</span>
+            </div>
+            <div className="flex justify-between py-1 border-b border-[#f1f5f9]">
+              <span className="text-[#64748b] font-semibold">Reserved / Available</span>
+              <span className="font-bold text-[#0f172a]">
+                {fmtINR(reservedPaise)} / <span className="text-[#059669]">{fmtINR(availablePaise)}</span>
+              </span>
             </div>
             {r.bankInfo && (
               <div className="col-span-1 sm:col-span-2 flex flex-wrap justify-between gap-2 py-2 px-3 rounded-lg bg-blue-50/70 border border-blue-200 mt-1">
@@ -211,18 +236,29 @@ function PaymentRequestCard({ r, token, onUpdate }) {
 
           {/* Admin Process Panel */}
           <div className="bg-white p-4 rounded-xl border border-[#e2e8f0] space-y-3">
-            <p className="text-xs font-bold uppercase tracking-wider text-[#0f172a]">
-              Approve / Send Payout &amp; Mark Paid (Auto-syncs Daily Payout Ledger)
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#0f172a]">
+                Approve / Send Payout &amp; Mark Paid (Deducts from Client Wallet)
+              </p>
+              <span className="text-[11px] font-bold text-[#059669] bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                Wallet Balance: {fmtINR(walletBalPaise)}
+              </span>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-semibold text-[#475569] mb-1">Approved / Paid Amount (₹)</label>
                 <input
                   type="number"
                   value={amt}
+                  disabled={r.status === 'paid'}
                   onChange={e => setAmt(e.target.value)}
-                  className="w-full rounded-lg px-3 py-2 text-xs"
+                  className="w-full rounded-lg px-3 py-2 text-xs disabled:bg-[#f1f5f9]"
                 />
+                {exceedsWallet && (
+                  <p className="text-[11px] font-bold text-red-600 mt-1">
+                    Amount exceeds client&apos;s wallet balance ({fmtINR(walletBalPaise)}).
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-[#475569] mb-1">Admin UTR / Transaction Reference</label>
@@ -244,32 +280,48 @@ function PaymentRequestCard({ r, token, onUpdate }) {
               />
             </div>
 
-            <div className="flex flex-wrap gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => updateStatus('approved')}
-                disabled={saving}
-                className="flex-1 min-w-[130px] flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-bold bg-blue-50 text-[#1d4ed8] border border-blue-200 hover:bg-blue-100 disabled:opacity-50 cursor-pointer"
-              >
-                <Clock size={14} /> Approve Request
-              </button>
-              <button
-                type="button"
-                onClick={() => updateStatus('paid')}
-                disabled={saving}
-                className="flex-1 min-w-[160px] flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-bold bg-[#1d4ed8] hover:bg-[#1e40af] !text-white disabled:opacity-50 cursor-pointer"
-              >
-                <CheckCircle2 size={14} className="!text-white" /> <span className="!text-white">Mark Paid &amp; Sync Payout</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => updateStatus('rejected')}
-                disabled={saving}
-                className="flex-1 min-w-[130px] flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-bold bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 disabled:opacity-50 cursor-pointer"
-              >
-                <XCircle size={14} /> Reject
-              </button>
-            </div>
+            {r.status === 'paid' ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
+                <span className="font-bold text-emerald-800">
+                  ✓ Already marked Paid ({fmtINR(r.approvedAmountPaise ?? r.amountPaise)}) and deducted from client wallet.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => updateStatus(undefined)}
+                  disabled={saving}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-[#0b1e3f] !text-white hover:bg-[#1d4ed8] disabled:opacity-50 cursor-pointer"
+                >
+                  Save UTR / Notes
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => updateStatus('approved')}
+                  disabled={saving}
+                  className="flex-1 min-w-[130px] flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-bold bg-blue-50 text-[#1d4ed8] border border-blue-200 hover:bg-blue-100 disabled:opacity-50 cursor-pointer"
+                >
+                  <Clock size={14} /> Approve Request
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateStatus('paid')}
+                  disabled={saving || exceedsWallet || enteredPaise <= 0}
+                  className="flex-1 min-w-[160px] flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-bold bg-[#1d4ed8] hover:bg-[#1e40af] !text-white disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <CheckCircle2 size={14} className="!text-white" /> <span className="!text-white">Mark Paid &amp; Deduct Wallet</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateStatus('rejected')}
+                  disabled={saving}
+                  className="flex-1 min-w-[130px] flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-bold bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 disabled:opacity-50 cursor-pointer"
+                >
+                  <XCircle size={14} /> Reject
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
