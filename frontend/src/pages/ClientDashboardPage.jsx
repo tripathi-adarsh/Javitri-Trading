@@ -380,14 +380,14 @@ export default function ClientDashboardPage() {
             icon={Clock}
             label="Daily 9 AM Credit"
             value={wallet.isEligibleForDailyCredit ? `${fmtINR(wallet.dailyEarningPaise)}/day` : 'Inactive'}
-            sub={wallet.isEligibleForDailyCredit ? `Next: ${fmtDate(wallet.nextCreditDateISO)}` : 'Needs KYC & Payment'}
+            sub={wallet.isEligibleForDailyCredit ? `Mon–Fri · Next: ${fmtDate(wallet.nextCreditDateISO)}` : 'Needs KYC & Payment'}
             accent="text-[#1d4ed8]"
           />
           <MetricCard
             icon={TrendingUp}
-            label="Total Earning"
+            label="My Earning"
             value={fmtINR(wallet.totalEarningPaise ?? wallet.totalCreditedPaise)}
-            sub={`Withdrawn: ${fmtINR(wallet.totalDebitedPaise)}`}
+            sub="Todal payout earnings"
           />
           <MetricCard
             icon={CheckCircle2}
@@ -782,7 +782,14 @@ export default function ClientDashboardPage() {
                             <p className="text-xs text-[#475569] mt-1">
                               Deal: <strong className="text-[#0b1e3f]">{fmtINR(plan.dealAmountPaise)}</strong>
                               {' · '}Daily: <strong className="text-[#059669]">{fmtINR(plan.dailyAmountPaise)}</strong>
+                              {' (Mon–Fri)'}
                             </p>
+                            {plan.payoutStartDate && plan.payoutEndDate && (
+                              <p className="text-[11px] text-[#64748b] mt-0.5">
+                                3-Month Cycle: {fmtDate(plan.payoutStartDate)} – {fmtDate(plan.payoutEndDate)}
+                                {plan.status === 'completed' ? ' · Completed' : ''}
+                              </p>
+                            )}
                           </div>
                           <Badge color={PAY_BADGE[plan.paymentStatus] || 'gray'}>
                             {plan.paymentStatus}

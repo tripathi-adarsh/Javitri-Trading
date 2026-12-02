@@ -11,6 +11,7 @@ const {
 } = require('../models/index')
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000
+const PLAN_PAYOUT_MONTHS = 3
 
 /**
  * Returns YYYY-MM-DD in IST (UTC+05:30) for a given Date.
@@ -37,8 +38,60 @@ function addDaysISO(dateISO, days) {
 }
 
 /**
- * Idempotently credits daily payouts to client wallets at/after 9:00 AM IST
- * starting from when BOTH client KYC is verified AND plan payment is success.
+ * Adds N calendar months to an instant in IST (timezone-independent, with month-end clamping).
+ */
+function addMonthsIST(date, months) {
+  const ist = new Date(new Date(date).getTime() + IST_OFFSET_MS)
+  const year = ist.getUTCFullYear()
+  const month = ist.getUTCMonth()
+  const day = ist.getUTCDate()
+  const hh = String(ist.getUTCHours()).padStart(2, '0')
+  const mm = String(ist.getUTCMinutes()).padStart(2, '0')
+  const ss = String(ist.getUTCSeconds()).padStart(2, '0')
+  const ms = String(ist.getUTCMilliseconds()).padStart(3, '0')
+
+  const totalMonths = month + months
+  const targetYear = year + Math.floor(totalMonths / 12)
+  const targetMonth = ((totalMonths % 12) + 12) % 12
+  const maxDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate()
+  const clampedDay = String(Math.min(day, maxDay)).padStart(2, '0')
+  const monthStr = String(targetMonth + 1).padStart(2, '0')
+
+  return new Date(`${targetYear}-${monthStr}-${clampedDay}T${hh}:${mm}:${ss}.${ms}+05:30`)
+}
+
+/**
+ * Returns true only for Monday (1) through Friday (5).
+ * Saturday (6) and Sunday (0) are closed — no wallet payout is credited.
+ */
+function isTradingWeekday(dateISO) {
+  const dow = new Date(`${dateISO}T00:00:00Z`).getUTCDay()
+  return dow >= 1 && dow <= 5
+}
+
+/**
+ * Returns the activation Date (when plan payment was marked success) and the
+ * 3-month expiration Date in IST.
+ */
+function getPlanWindow(planReq) {
+  const activationAt = new Date(
+    planReq.payment_marked_at || planReq.updated_at || planReq.created_at
+  )
+  const expiresAt = addMonthsIST(activationAt, PLAN_PAYOUT_MONTHS)
+  return {
+    activationAt,
+    expiresAt,
+    activationDateISO: toISTDateISO(activationAt),
+    expiresDateISO: toISTDateISO(expiresAt),
+  }
+}
+
+/**
+ * Idempotently credits daily payouts to client wallets at/after 9:00 AM IST:
+ * - Only when BOTH client KYC is verified AND plan payment is success
+ * - Only Monday to Friday (Saturday & Sunday closed)
+ * - Only for 3 months from the date the plan payment was marked success (activated)
+ * - Automatically marks plan status as 'completed' once the 3-month window ends
  *
  * Uses unique credit_key `PAYOUT:<planRequestId>:<YYYY-MM-DD>` to guarantee
  * zero duplicate credits across scheduler ticks, API reads, or server restarts.
@@ -108,29 +161,29 @@ async function syncDailyWalletPayouts({ clientId = null, now = new Date() } = {}
     const kycVerifiedAt = new Date(
       kyc.verified_at || client.reviewed_at || kyc.updated_at || planReq.created_at
     )
-    const paymentSuccessAt = new Date(
-      planReq.payment_marked_at || planReq.updated_at || planReq.created_at
-    )
-    const eligibleAt = new Date(Math.max(kycVerifiedAt.getTime(), paymentSuccessAt.getTime()))
+    const { activationAt, expiresAt, expiresDateISO } = getPlanWindow(planReq)
+    const eligibleAt = new Date(Math.max(kycVerifiedAt.getTime(), activationAt.getTime()))
 
     let startDateISO = toISTDateISO(eligibleAt)
     if (planReq.wallet_start_date && String(planReq.wallet_start_date) > startDateISO) {
       startDateISO = String(planReq.wallet_start_date)
     }
 
+    const endLimitISO = todayISO < expiresDateISO ? todayISO : expiresDateISO
     const dailyPaise = Number(planReq.daily_amount || 0)
     if (dailyPaise <= 0) continue
 
     let cursorISO = startDateISO
-    // Safety cap: prevent runaway loops if corrupted historical dates exist
     let guard = 0
-    while (cursorISO <= todayISO && guard < 1825) {
+    while (cursorISO <= endLimitISO && guard < 1825) {
       guard += 1
       const creditAt = getIST9AMDate(cursorISO)
 
-      if (now < creditAt) break
+      // Stop if 9:00 AM IST for cursorISO hasn't occurred yet or exceeds 3-month plan tenure
+      if (now < creditAt || creditAt > expiresAt) break
 
-      if (creditAt >= eligibleAt) {
+      // Only credit Monday to Friday; Saturday and Sunday are closed
+      if (isTradingWeekday(cursorISO) && creditAt >= eligibleAt) {
         const creditKey = `PAYOUT:${planReq.id}:${cursorISO}`
         const legacyKey = `${planReq.id}::${cursorISO}`
 
@@ -184,6 +237,11 @@ async function syncDailyWalletPayouts({ clientId = null, now = new Date() } = {}
       }
 
       cursorISO = addDaysISO(cursorISO, 1)
+    }
+
+    // Mark plan completed once the 3-month payout period has ended
+    if (now > expiresAt && planReq.status !== 'completed') {
+      await planReq.update({ status: 'completed' })
     }
   }
 
@@ -264,25 +322,38 @@ async function getWalletTotalsByClientIds(clientIds = []) {
 }
 
 /**
- * Computes schedule info for the next automatic 9:00 AM IST wallet credit.
+ * Computes schedule info for the next automatic 9:00 AM IST Mon–Fri wallet credit
+ * within active plans' 3-month windows.
  */
 function getNextWalletScheduleInfo(kycStatus, planRequests = [], now = new Date()) {
   const kycVerified = kycStatus === 'verified'
-  const activePaidPlans = planRequests.filter(
-    p => p.payment_status === 'success' && p.status !== 'cancelled' && p.status !== 'completed' && Number(p.daily_amount || 0) > 0
-  )
+  const activePaidPlans = planRequests.filter(p => {
+    if (p.payment_status !== 'success') return false
+    if (p.status === 'cancelled' || p.status === 'completed') return false
+    if (Number(p.daily_amount || 0) <= 0) return false
+    const { expiresAt } = getPlanWindow(p)
+    return now <= expiresAt
+  })
+
   const dailyEarningPaise = activePaidPlans.reduce((sum, p) => sum + Number(p.daily_amount || 0), 0)
 
   const todayISO = toISTDateISO(now)
   const today9AM = getIST9AMDate(todayISO)
-  const nextCreditDateISO = now < today9AM ? todayISO : addDaysISO(todayISO, 1)
+  let candidateISO = now < today9AM ? todayISO : addDaysISO(todayISO, 1)
+
+  // Skip Saturday & Sunday to find next trading weekday (Mon-Fri)
+  for (let i = 0; i < 7; i++) {
+    if (isTradingWeekday(candidateISO)) break
+    candidateISO = addDaysISO(candidateISO, 1)
+  }
 
   return {
     isEligibleForDailyCredit: kycVerified && activePaidPlans.length > 0 && dailyEarningPaise > 0,
     dailyEarningPaise,
     activeEligiblePlansCount: activePaidPlans.length,
-    nextCreditDateISO,
-    nextCreditTimeLabel: '09:00 AM IST',
+    nextCreditDateISO: candidateISO,
+    nextCreditTimeLabel: '09:00 AM IST (Mon–Fri)',
+    tenureMonths: PLAN_PAYOUT_MONTHS,
   }
 }
 
@@ -291,7 +362,7 @@ let lastSchedulerCreditDate = null
 
 /**
  * Starts a background scheduler that checks every 60 seconds and automatically
- * runs daily wallet credits at 9:00 AM IST (plus catches up on boot).
+ * runs daily wallet credits at 9:00 AM IST (Mon–Fri, plus catches up on boot).
  */
 function startDailyWalletScheduler() {
   if (schedulerHandle) return schedulerHandle
@@ -330,6 +401,9 @@ module.exports = {
   toISTDateISO,
   getIST9AMDate,
   addDaysISO,
+  addMonthsIST,
+  isTradingWeekday,
+  getPlanWindow,
   syncDailyWalletPayouts,
   getReservedAmountsByClientIds,
   getWalletTotalsByClientIds,

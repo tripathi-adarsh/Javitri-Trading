@@ -369,15 +369,11 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole }) {
                   </div>
                 </div>
                 <Row
-                  label="Total Withdrawn"
-                  value={<span className="font-bold text-[#0f172a]">{fmtINR(detail.wallet.totalDebitedPaise)}</span>}
-                />
-                <Row
                   label="Daily 9 AM Auto-Credit"
                   value={
                     detail.wallet.isEligibleForDailyCredit
-                      ? <span className="text-[#059669] font-bold">Active ({fmtINR(detail.wallet.dailyEarningPaise)}/day)</span>
-                      : <span className="text-[#64748b]">Inactive (Requires Verified KYC + Paid Plan)</span>
+                      ? <span className="text-[#059669] font-bold">Active ({fmtINR(detail.wallet.dailyEarningPaise)}/day · Mon–Fri · 3M)</span>
+                      : <span className="text-[#64748b]">Inactive (Requires Verified KYC + Active Paid Plan)</span>
                   }
                 />
                 {detail.wallet.transactions?.length > 0 && (

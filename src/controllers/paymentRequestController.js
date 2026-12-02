@@ -16,6 +16,7 @@ const {
 const { audit } = require('../utils/auditLogger')
 const {
   toISTDateISO,
+  getPlanWindow,
   syncDailyWalletPayouts,
   getReservedAmountsByClientIds,
   getWalletTotalsByClientIds,
@@ -137,6 +138,8 @@ exports.getMyProfile = async (req, res, next) => {
         activePlans += 1
       }
 
+      const windowInfo = pr.payment_status === 'success' ? getPlanWindow(pr) : null
+
       return {
         id: pr.id,
         requestNumber: pr.request_number,
@@ -148,6 +151,8 @@ exports.getMyProfile = async (req, res, next) => {
         paymentAmountPaise: Number(pr.payment_amount || 0),
         transactionId: pr.transaction_id,
         paymentMarkedAt: pr.payment_marked_at,
+        payoutStartDate: windowInfo?.activationDateISO || null,
+        payoutEndDate: windowInfo?.expiresDateISO || null,
         paymentNotes: pr.payment_notes,
         status: pr.status,
         totalPayoutReceivedPaise: planPayoutSum,
