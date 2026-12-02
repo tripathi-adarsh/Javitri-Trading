@@ -258,7 +258,11 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole }) {
   const loadDetail = () => {
     setLoading(true)
     api.admin.clients.get(client.id, token)
-      .then(r => setDetail(r.data.client))
+      .then(r => {
+        const c = r.data.client
+        setDetail(c)
+        setAssignEmpId(c?.originating_employee_id || '')
+      })
       .catch(() => setDetail(null))
       .finally(() => setLoading(false))
   }
@@ -283,10 +287,14 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole }) {
     finally { setUpdating(false) }
   }
 
-  const assignToEmployee = async () => {
+  const assignToEmployee = async (auto = false) => {
     setAssigning(true)
     try {
-      await api.admin.clients.assign(client.id, { employeeId: assignEmpId || null }, token)
+      await api.admin.clients.assign(
+        client.id,
+        auto ? { auto: true } : { employeeId: assignEmpId || null },
+        token
+      )
       onKycUpdate()
       onClose()
     } catch (e) { alert(e.message || 'Assign failed') }
@@ -512,22 +520,39 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole }) {
             {/* Admin Assign / Reassign */}
             {isAdmin && (
               <div className="rounded-2xl p-4 bg-[#f8fafc] border border-[#e2e8f0] space-y-3">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#0f172a]">
-                  Assign Account Manager
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#0f172a]">
+                    Assign Account Manager
+                  </p>
+                  {detail.originating_employee_id ? (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-[#059669] border border-emerald-200">
+                      Auto-Assigned
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-[#b45309] border border-amber-200">
+                      Unassigned
+                    </span>
+                  )}
+                </div>
                 <select value={assignEmpId} onChange={e => setAssignEmpId(e.target.value)}
                   className="w-full rounded-xl px-3.5 py-2.5 text-sm bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]">
-                  <option value="">— Unassign / Direct —</option>
+                  <option value="">— Auto-Assign / Unassigned —</option>
                   {employees.map(emp => (
                     <option key={emp.id} value={emp.id}>
                       {emp.employeeCode} — {emp.fullName}
                     </option>
                   ))}
                 </select>
-                <button onClick={assignToEmployee} disabled={assigning}
-                  className="w-full py-2.5 rounded-xl text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer shadow-xs">
-                  {assigning ? 'Updating Assignment…' : 'Confirm Assignment'}
-                </button>
+                <div className="flex gap-2">
+                  <button onClick={() => assignToEmployee(false)} disabled={assigning}
+                    className="flex-1 py-2.5 rounded-xl text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer shadow-xs">
+                    {assigning ? 'Updating…' : 'Confirm Assignment'}
+                  </button>
+                  <button onClick={() => assignToEmployee(true)} disabled={assigning}
+                    className="px-4 py-2.5 rounded-xl text-xs font-bold transition-all bg-emerald-50 text-[#059669] border border-emerald-200 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer">
+                    Auto-Assign
+                  </button>
+                </div>
               </div>
             )}
 

@@ -72,12 +72,9 @@ export default function DashboardPage() {
 
       {/* ── Page Header ── */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-2xl border border-[#e2e8f0] shadow-xs relative overflow-hidden">
-        <div className="absolute top-0 left-0 right-0 h-1 royal-gold-line" />
+        <div className="absolute top-0 left-0 right-0 h-1" />
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="gold-badge">
-              Live Operations
-            </span>
             <span className="text-xs text-[#64748b] flex items-center gap-1 font-medium">
               <Calendar className="h-3.5 w-3.5 text-[#1d4ed8]" /> {todayFormatted}
             </span>
@@ -305,13 +302,6 @@ export default function DashboardPage() {
               </div>
             </div>
           </div>
-
-          <div className="mt-6 pt-4 border-t border-[#f1f5f9]">
-            <Link to="/admin/audit-logs" className="text-xs font-bold text-[#1d4ed8] hover:text-[#0b1e3f] hover:underline flex items-center justify-between">
-              <span>View Audit Logs</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
         </div>
       </div>
 
@@ -418,7 +408,7 @@ export default function DashboardPage() {
           />
           <QuickAction
             to="/admin/payout-reports"
-            title="Daily Payout Reports"
+            title="Payout Reports"
             desc="Track daily payout disbursements by date, investor, and financial cycle."
             color="emerald"
             icon={Wallet}

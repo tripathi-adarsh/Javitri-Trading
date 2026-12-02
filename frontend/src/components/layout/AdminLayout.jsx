@@ -19,7 +19,6 @@ const NAV_ITEMS = [
   { to: '/admin/payout-reports',   icon: BarChart3,       label: 'Payout Reports',       roles: ['admin','super_admin','employee'] },
   { to: '/admin/contact-messages', icon: MessageSquare,   label: 'Contact Messages',     roles: ['admin','super_admin'] },
   { to: '/admin/plans',            icon: BarChart3,       label: 'Plans Configuration',  roles: ['admin','super_admin'] },
-  { to: '/admin/audit-logs',       icon: FileText,        label: 'Audit Logs',           roles: ['admin','super_admin'] },
 ]
 
 export default function AdminLayout({ children }) {

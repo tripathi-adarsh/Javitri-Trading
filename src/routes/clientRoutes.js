@@ -54,6 +54,7 @@ router.patch('/:id/kyc-status', authenticate, requireAdmin, [
 router.patch('/:id/assign', authenticate, requireAdmin, [
   param('id').isUUID().withMessage('Invalid client ID'),
   body('employeeId').optional({ nullable: true }).isUUID().withMessage('Invalid employee ID'),
+  body('auto').optional().isBoolean(),
 ], validate, ctrl.assignClient)
 
 // PATCH /api/v1/clients/:id/reset-password — admin/super_admin only

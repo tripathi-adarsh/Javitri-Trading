@@ -365,7 +365,7 @@ export default function PaymentRequestsPage() {
         <div>
           <h1 className="text-2xl font-extrabold text-[#0f172a] tracking-tight">Client Payout &amp; Payment Requests</h1>
           <p className="text-sm text-[#64748b] font-medium mt-1">
-            {total} requests · Approve, transfer &amp; mark Paid (automatically syncs Daily Payout Reports)
+            {total} requests · Approve, transfer &amp; mark Paid (automatically syncs Payout Reports)
           </p>
         </div>
         <Button variant="secondary" size="md" onClick={fetchRequests}>

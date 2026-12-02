@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react'
-import { RefreshCw, Wallet, Calendar, User, TrendingUp, FileText, ArrowRight } from 'lucide-react'
+import { RefreshCw, Wallet, Calendar, User, FileText, Search } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
-import Badge from '../../components/ui/Badge.jsx'
 import { api } from '../../utils/api.js'
 import { useTrading } from '../../context/TradingContext.jsx'
 
@@ -12,24 +11,24 @@ function fmt(paise) {
 
 export default function PayoutReportsPage() {
   const { token } = useTrading()
-  const [report,   setReport]   = useState(null)
-  const [loading,  setLoading]  = useState(true)
-  const [error,    setError]    = useState('')
-  const [tab,      setTab]      = useState('overview')
+  const [report, setReport]       = useState(null)
+  const [loading, setLoading]     = useState(true)
+  const [error, setError]         = useState('')
   const [startDate, setStartDate] = useState('')
-  const [endDate,   setEndDate]   = useState('')
+  const [endDate, setEndDate]     = useState('')
+  const [search, setSearch]       = useState('')
 
-  const fetchReport = async () => {
+  const fetchReport = async (s = startDate, e = endDate) => {
     setLoading(true)
     setError('')
     try {
       const qs = new URLSearchParams()
-      if (startDate) qs.set('startDate', startDate)
-      if (endDate)   qs.set('endDate', endDate)
+      if (s) qs.set('startDate', s)
+      if (e) qs.set('endDate', e)
       const res = await api.admin.planRequests.payoutReport(token, qs.toString())
       setReport(res.data)
-    } catch (e) {
-      setError(e.message || 'Failed to load payout report')
+    } catch (err) {
+      setError(err.message || 'Failed to load payout report')
     } finally {
       setLoading(false)
     }
@@ -37,23 +36,51 @@ export default function PayoutReportsPage() {
 
   useEffect(() => { fetchReport() }, [])
 
+  const records = report?.records || report?.recentPayouts || []
+  const filtered = records.filter(r => {
+    if (!search.trim()) return true
+    const q = search.toLowerCase()
+    return (
+      r.clientName?.toLowerCase().includes(q) ||
+      r.registrationId?.toLowerCase().includes(q) ||
+      r.clientMobile?.includes(q) ||
+      r.employeeName?.toLowerCase().includes(q) ||
+      r.employeeCode?.toLowerCase().includes(q) ||
+      r.planName?.toLowerCase().includes(q) ||
+      r.requestNumber?.toLowerCase().includes(q) ||
+      r.transactionRef?.toLowerCase().includes(q)
+    )
+  })
+
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
         <div>
-          <h1 className="text-2xl font-extrabold text-[#0f172a] tracking-tight">Daily Payout Reports</h1>
+          <h1 className="text-2xl font-extrabold text-[#0f172a] tracking-tight">Payout Reports</h1>
           <p className="text-sm text-[#64748b] font-medium mt-1">
-            Audit and track daily investor returns by date, client account, and plan cycle
+            Complete payout records with date, client, employee, plan, and settlement details
           </p>
         </div>
-        <Button variant="secondary" size="md" onClick={fetchReport}>
+        <Button variant="secondary" size="md" onClick={() => fetchReport()}>
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
         </Button>
       </div>
 
-      {/* Date filters */}
-      <div className="flex gap-4 p-4 rounded-2xl bg-white border border-[#e2e8f0] shadow-xs flex-wrap items-end">
+      {/* Filters */}
+      <div className="flex flex-col sm:flex-row gap-3 p-4 rounded-2xl bg-white border border-[#e2e8f0] shadow-xs sm:items-end flex-wrap">
+        <div className="relative flex-1 min-w-[220px]">
+          <label className="block text-xs font-bold text-[#475569] mb-1">Search Records</label>
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#94a3b8]" />
+            <input
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              placeholder="Search client, employee, plan, request #, UTR…"
+              className="w-full pl-9 pr-3.5 py-2 rounded-xl text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]"
+            />
+          </div>
+        </div>
         <div>
           <label className="block text-xs font-bold text-[#475569] mb-1">Start Date</label>
           <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
@@ -64,7 +91,14 @@ export default function PayoutReportsPage() {
           <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)}
             className="rounded-xl px-3.5 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]" />
         </div>
-        <Button size="md" onClick={fetchReport}>Apply Filter</Button>
+        <div className="flex gap-2">
+          <Button size="md" onClick={() => fetchReport()}>Apply Filter</Button>
+          {(startDate || endDate || search) && (
+            <Button variant="secondary" size="md" onClick={() => { setStartDate(''); setEndDate(''); setSearch(''); fetchReport('', '') }}>
+              Clear
+            </Button>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -76,146 +110,101 @@ export default function PayoutReportsPage() {
       {/* Summary stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <StatBox icon={Wallet} label="Total Payout Amount" value={fmt(report?.totalAmount || 0)} color="#059669" />
-        <StatBox icon={FileText} label="Total Disbursals" value={report?.totalEntries || 0} color="#1a3c8f" />
-        <StatBox icon={Calendar} label="Active Cycles" value={report?.byDate?.length || 0} color="#0891b2" />
-        <StatBox icon={User} label="Clients Benefited" value={report?.byClient?.length || 0} color="#7c3aed" />
+        <StatBox icon={FileText} label="Total Payout Records" value={report?.totalEntries || 0} color="#1a3c8f" />
+        <StatBox icon={Calendar} label="Payout Dates" value={report?.activeDatesCount ?? 0} color="#0891b2" />
+        <StatBox icon={User} label="Clients Benefited" value={report?.clientsBenefitedCount ?? 0} color="#7c3aed" />
       </div>
 
-      {/* Tabs */}
-      <div className="flex gap-2 p-2 bg-white rounded-2xl border border-[#e2e8f0] shadow-xs flex-wrap">
-        {[
-          { val: 'overview', label: 'Overview' },
-          { val: 'byDate',   label: 'By Date' },
-          { val: 'byClient', label: 'By Client' },
-          { val: 'byPlan',   label: 'By Plan Request' },
-          { val: 'recent',   label: 'Recent Payout Records' },
-        ].map(({ val, label }) => (
-          <button key={val} onClick={() => setTab(val)}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              tab === val
-                ? 'bg-emerald-50 text-[#059669] border border-emerald-200 shadow-xs'
-                : 'text-[#64748b] hover:text-[#0f172a] hover:bg-[#f8fafc] border border-transparent'
-            }`}>
-            {label}
-          </button>
-        ))}
-      </div>
+      {/* Payout Records Table */}
+      <div className="bg-white border border-[#e2e8f0] rounded-2xl shadow-xs overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#e2e8f0] flex items-center justify-between">
+          <h2 className="text-sm font-extrabold text-[#0f172a] uppercase tracking-wider">Payout Records</h2>
+          <span className="text-xs font-semibold text-[#64748b]">{filtered.length} record{filtered.length === 1 ? '' : 's'}</span>
+        </div>
 
-      {/* Tab content */}
-      <div className="bg-white border border-[#e2e8f0] rounded-2xl shadow-xs p-6">
-        {loading ? (
-          <div className="space-y-3">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="h-14 rounded-xl bg-[#f1f5f9] animate-pulse" />
-            ))}
-          </div>
-        ) : (
-          <>
-            {/* Overview */}
-            {tab === 'overview' && (
-              <div className="space-y-4">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[#64748b] mb-3">Monthly Settlement Aggregate</h3>
-                {report?.byMonth?.length > 0 ? (
-                  <div className="space-y-2">
-                    {report.byMonth.map(m => (
-                      <div key={m.month} className="flex items-center justify-between p-4 rounded-xl bg-[#f8fafc] border border-[#e2e8f0]">
-                        <span className="text-sm font-bold text-[#0f172a]">{m.month}</span>
-                        <span className="text-base font-extrabold text-[#059669]">{fmt(m.amount)}</span>
-                      </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#f8fafc] text-[#475569] font-bold uppercase tracking-wider border-b border-[#e2e8f0]">
+              <tr>
+                <th className="py-3.5 px-6">Date</th>
+                <th className="py-3.5 px-6">Client Info</th>
+                <th className="py-3.5 px-6">Employee</th>
+                <th className="py-3.5 px-6">Plan &amp; Request</th>
+                <th className="py-3.5 px-6">Amount</th>
+                <th className="py-3.5 px-6">Payment / UTR</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#f1f5f9]">
+              {loading ? (
+                Array.from({ length: 5 }).map((_, i) => (
+                  <tr key={i}>
+                    {Array.from({ length: 6 }).map((_, j) => (
+                      <td key={j} className="py-4 px-6">
+                        <div className="h-4 bg-[#f1f5f9] rounded animate-pulse" />
+                      </td>
                     ))}
-                  </div>
-                ) : (
-                  <p className="text-sm text-[#64748b] py-6 text-center">No payout data available for the selected period.</p>
-                )}
-              </div>
-            )}
-
-            {/* By Date */}
-            {tab === 'byDate' && (
-              <div className="space-y-2">
-                {report?.byDate?.length > 0 ? report.byDate.map(d => (
-                  <div key={d.date} className="flex items-center justify-between p-4 rounded-xl bg-[#f8fafc] border border-[#e2e8f0]">
-                    <div className="flex items-center gap-3">
-                      <Calendar size={16} className="text-[#059669]" />
-                      <span className="text-sm font-bold text-[#0f172a]">{d.date}</span>
-                    </div>
-                    <span className="text-sm font-extrabold text-[#059669]">{fmt(d.amount)}</span>
-                  </div>
-                )) : <p className="text-sm text-[#64748b] py-6 text-center">No date records found.</p>}
-              </div>
-            )}
-
-            {/* By Client */}
-            {tab === 'byClient' && (
-              <div className="space-y-2">
-                {report?.byClient?.length > 0 ? report.byClient.map(c => (
-                  <div key={c.clientId} className="flex items-center justify-between p-4 rounded-xl bg-[#f8fafc] border border-[#e2e8f0]">
-                    <div className="flex items-center gap-3">
-                      <User size={16} className="text-[#1a3c8f]" />
+                  </tr>
+                ))
+              ) : filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-14 text-center text-sm text-[#64748b]">
+                    No payout records found for the selected filter.
+                  </td>
+                </tr>
+              ) : filtered.map(p => (
+                <tr key={p.id} className="hover:bg-[#f8fafc] transition-colors">
+                  <td className="py-4 px-6 font-bold text-[#0f172a] whitespace-nowrap">
+                    {p.payoutDate || '—'}
+                  </td>
+                  <td className="py-4 px-6">
+                    <p className="font-bold text-[#0f172a] text-sm">{p.clientName}</p>
+                    <p className="text-[11px] font-mono font-bold text-[#059669]">{p.registrationId}</p>
+                    {(p.clientMobile || p.clientEmail) && (
+                      <p className="text-[11px] text-[#64748b]">
+                        {p.clientMobile}{p.clientMobile && p.clientEmail ? ' · ' : ''}{p.clientEmail}
+                      </p>
+                    )}
+                  </td>
+                  <td className="py-4 px-6">
+                    {p.employeeCode ? (
                       <div>
-                        <p className="text-sm font-bold text-[#0f172a]">{c.clientName}</p>
-                        <p className="text-xs font-mono text-[#059669] font-bold">{c.registrationId}</p>
+                        <p className="font-mono text-xs font-bold text-[#059669]">{p.employeeCode}</p>
+                        <p className="text-[11px] text-[#475569] font-medium">{p.employeeName}</p>
                       </div>
-                    </div>
-                    <div className="text-right">
-                      <p className="text-sm font-extrabold text-[#059669]">{fmt(c.totalAmount)}</p>
-                      <p className="text-xs text-[#64748b] font-medium">{c.count} disbarments</p>
-                    </div>
-                  </div>
-                )) : <p className="text-sm text-[#64748b] py-6 text-center">No client records found.</p>}
-              </div>
-            )}
-
-            {/* By Plan Request */}
-            {tab === 'byPlan' && (
-              <div className="space-y-2">
-                {report?.byPlanRequest?.length > 0 ? report.byPlanRequest.map(p => (
-                  <div key={p.requestNumber} className="flex items-center justify-between p-4 rounded-xl bg-[#f8fafc] border border-[#e2e8f0]">
-                    <div className="flex items-center gap-3">
-                      <TrendingUp size={16} className="text-[#0891b2]" />
-                      <div>
-                        <p className="text-sm font-bold text-[#0f172a]">{p.planName}</p>
-                        <p className="text-xs text-[#64748b] font-medium">{p.clientName} · <span className="font-mono font-bold text-[#059669]">{p.requestNumber}</span></p>
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <p className="text-sm font-extrabold text-[#059669]">{fmt(p.totalAmount)}</p>
-                      <p className="text-xs text-[#64748b] font-medium">{p.count} cycles</p>
-                    </div>
-                  </div>
-                )) : <p className="text-sm text-[#64748b] py-6 text-center">No plan records found.</p>}
-              </div>
-            )}
-
-            {/* Recent Entries */}
-            {tab === 'recent' && (
-              <div className="space-y-2">
-                {report?.recentPayouts?.length > 0 ? report.recentPayouts.map(p => (
-                  <div key={p.id} className="flex items-center justify-between p-4 rounded-xl bg-[#f8fafc] border border-[#e2e8f0]">
-                    <div className="flex items-center gap-3">
-                      <Wallet size={16} className="text-[#059669]" />
-                      <div>
-                        <p className="text-sm font-bold text-[#0f172a]">{p.clientName}</p>
-                        <p className="text-xs text-[#64748b] font-medium">
-                          {p.payoutDate} · {p.planName} · <span className="font-mono font-bold text-[#059669]">{p.requestNumber}</span>
-                        </p>
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <p className="text-sm font-extrabold text-[#059669]">{fmt(p.amount)}</p>
-                      {p.paymentMethod && (
-                        <p className="text-[11px] text-[#64748b] font-semibold">{p.paymentMethod.replace('_', ' ')}</p>
-                      )}
-                      {p.transactionRef && (
-                        <p className="text-[10px] font-mono font-bold text-[#64748b]">{p.transactionRef}</p>
-                      )}
-                    </div>
-                  </div>
-                )) : <p className="text-sm text-[#64748b] py-6 text-center">No recent payouts.</p>}
-              </div>
-            )}
-          </>
-        )}
+                    ) : (
+                      <span className="text-[#94a3b8]">{p.employeeName || 'Direct / Unassigned'}</span>
+                    )}
+                  </td>
+                  <td className="py-4 px-6">
+                    <p className="font-bold text-[#0f172a]">{p.planName || '—'}</p>
+                    <p className="text-[11px] font-mono text-[#1d4ed8] font-semibold">{p.requestNumber || '—'}</p>
+                  </td>
+                  <td className="py-4 px-6 font-extrabold text-sm text-[#059669] whitespace-nowrap">
+                    {fmt(p.amount)}
+                  </td>
+                  <td className="py-4 px-6">
+                    {p.paymentMethod && (
+                      <p className="text-[11px] font-bold uppercase text-[#0f172a]">
+                        {p.paymentMethod.replace('_', ' ')}
+                      </p>
+                    )}
+                    {p.transactionRef && (
+                      <p className="text-[11px] font-mono text-[#64748b]">UTR: {p.transactionRef}</p>
+                    )}
+                    {p.notes && (
+                      <p className="text-[11px] text-[#64748b] truncate max-w-[200px]" title={p.notes}>
+                        {p.notes}
+                      </p>
+                    )}
+                    {!p.paymentMethod && !p.transactionRef && !p.notes && (
+                      <span className="text-[#94a3b8]">—</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   )

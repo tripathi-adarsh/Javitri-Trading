@@ -408,7 +408,7 @@ exports.getClient = async (req, res, next) => {
         { model: ClientBankAccount, as: 'bankAccounts', attributes: { exclude: ['encrypted_account_number'] } },
         {
           model: Employee, as: 'originatingEmployee',
-          attributes: ['employee_code'],
+          attributes: ['id', 'employee_code'],
           include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name', 'email'] }],
         },
       ],
@@ -612,34 +612,52 @@ exports.updateKycStatus = async (req, res, next) => {
 
 exports.assignClient = async (req, res, next) => {
   try {
-    const { employeeId } = req.body
+    const { employeeId, auto } = req.body
     const client = await Client.findByPk(req.params.id)
     if (!client) return res.status(404).json({ success: false, message: 'Client not found' })
 
+    let resolvedEmployeeId = employeeId || null
     let empRecord = null
-    if (employeeId) {
-      empRecord = await Employee.findByPk(employeeId, {
+
+    if (auto === true) {
+      const employees = await Employee.findAll({
+        include: [{ model: User, as: 'user', where: { is_active: true }, attributes: ['id', 'first_name', 'last_name', 'is_active'] }],
+      })
+      if (!employees.length) {
+        return res.status(422).json({ success: false, message: 'No active employees available for auto-assignment' })
+      }
+      const counts = await Promise.all(employees.map(async emp => {
+        const count = await Client.count({ where: { originating_employee_id: emp.id } })
+        return { emp, count }
+      }))
+      counts.sort((a, b) => a.count - b.count)
+      empRecord = counts[0].emp
+      resolvedEmployeeId = empRecord.id
+    } else if (resolvedEmployeeId) {
+      empRecord = await Employee.findByPk(resolvedEmployeeId, {
         include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name', 'is_active'] }],
       })
       if (!empRecord) return res.status(404).json({ success: false, message: 'Employee not found' })
       if (!empRecord.user?.is_active) return res.status(422).json({ success: false, message: 'Employee is inactive' })
     }
 
-    await client.update({ originating_employee_id: employeeId || null })
+    await client.update({ originating_employee_id: resolvedEmployeeId })
 
     await audit({
       actorUserId: req.userId,
       action:      'CLIENT_ASSIGNED',
       entityType:  'client',
       entityId:    client.id,
-      metadata:    { employeeId: employeeId || null },
+      metadata:    { employeeId: resolvedEmployeeId, auto: Boolean(auto) },
       req,
     })
 
     res.json({
       success: true,
-      message: employeeId ? `Client assigned to ${empRecord.user.first_name} ${empRecord.user.last_name}` : 'Client unassigned',
-      data: { employeeId: employeeId || null },
+      message: resolvedEmployeeId
+        ? `Client assigned to ${empRecord.user.first_name} ${empRecord.user.last_name}`
+        : 'Client unassigned',
+      data: { employeeId: resolvedEmployeeId },
     })
   } catch (err) {
     next(err)

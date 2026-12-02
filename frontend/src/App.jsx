@@ -33,7 +33,6 @@ import EmployeesPage         from './pages/admin/EmployeesPage.jsx'
 import ClientsPage           from './pages/admin/ClientsPage.jsx'
 import KycReviewPage         from './pages/admin/KycReviewPage.jsx'
 import AdminPlansPage        from './pages/admin/PlansPage.jsx'
-import AuditLogsPage         from './pages/admin/AuditLogsPage.jsx'
 import PlanRequestsPage      from './pages/admin/PlanRequestsPage.jsx'
 import PaymentRequestsPage   from './pages/admin/PaymentRequestsPage.jsx'
 import PayoutReportsPage     from './pages/admin/PayoutReportsPage.jsx'
@@ -119,7 +118,6 @@ function AppRoutes() {
               <Route path="contact-messages"   element={<ContactMessagesPage />} />
               <Route path="kyc-review"         element={<KycReviewPage />} />
               <Route path="plans"              element={<AdminPlansPage />} />
-              <Route path="audit-logs"         element={<AuditLogsPage />} />
               <Route path="*"                  element={<Navigate to="/admin/dashboard" replace />} />
             </Routes>
           </AdminLayout>

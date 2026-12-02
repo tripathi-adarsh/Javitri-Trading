@@ -15,7 +15,7 @@ router.post('/', [
 // GET /api/v1/plan-requests — employee/admin
 router.get('/', authenticate, requireEmployee, ctrl.listPlanRequests)
 
-// GET /api/v1/plan-requests/reports/payouts — admin/employee (daily payout reports)
+// GET /api/v1/plan-requests/reports/payouts — admin/employee (payout reports)
 router.get('/reports/payouts', authenticate, requireEmployee, ctrl.getPayoutReport)
 
 // GET /api/v1/plan-requests/:id — employee/admin

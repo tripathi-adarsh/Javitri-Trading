@@ -131,7 +131,6 @@ export default function ContactMessagesPage() {
   const { token } = useTrading()
   const [messages, setMessages]   = useState([])
   const [loading, setLoading]     = useState(true)
-  const [filter, setFilter]       = useState('all')
   const [page, setPage]           = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [total, setTotal]         = useState(0)
@@ -142,7 +141,6 @@ export default function ContactMessagesPage() {
     setLoading(true)
     try {
       const params = new URLSearchParams({ page, pageSize: 20 })
-      if (filter !== 'all') params.set('status', filter)
       const res = await api.admin.contact.list(token, params.toString())
       setMessages(res.data.messages || [])
       setTotalPages(res.data.pagination.pages || 1)
@@ -158,7 +156,7 @@ export default function ContactMessagesPage() {
     } catch { /* ignore */ }
   }
 
-  useEffect(() => { fetchMessages(); fetchStats() }, [page, filter])
+  useEffect(() => { fetchMessages(); fetchStats() }, [page])
 
   const openMessage = async (msg) => {
     try {
@@ -201,25 +199,6 @@ export default function ContactMessagesPage() {
           ))}
         </div>
       )}
-
-      {/* Filter tabs */}
-      <div className="flex gap-2 bg-white p-2.5 rounded-2xl border border-[#e2e8f0] shadow-xs flex-wrap">
-        {[
-          { val: 'all',      label: 'All Enquiries' },
-          { val: 'new',      label: '🔔 Unread (New)' },
-          { val: 'read',     label: '✓ Read' },
-          { val: 'archived', label: 'Archived' },
-        ].map(({ val, label }) => (
-          <button key={val} onClick={() => { setFilter(val); setPage(1) }}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              filter === val
-                ? 'bg-emerald-50 text-[#059669] border border-emerald-200 shadow-xs'
-                : 'text-[#64748b] hover:text-[#0f172a] hover:bg-[#f8fafc] border border-transparent'
-            }`}>
-            {label}
-          </button>
-        ))}
-      </div>
 
       {/* Table */}
       <div className="bg-white border border-[#e2e8f0] rounded-2xl shadow-xs overflow-hidden">

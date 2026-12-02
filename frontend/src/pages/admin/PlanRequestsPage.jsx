@@ -336,7 +336,6 @@ export default function PlanRequestsPage() {
   const { token, user } = useTrading()
   const [requests,    setRequests]    = useState([])
   const [loading,     setLoading]     = useState(true)
-  const [filter,      setFilter]      = useState('all')
   const [page,        setPage]        = useState(1)
   const [totalPages,  setTotalPages]  = useState(1)
   const [total,       setTotal]       = useState(0)
@@ -347,7 +346,6 @@ export default function PlanRequestsPage() {
     setLoading(true)
     try {
       const params = new URLSearchParams({ page, pageSize: 20 })
-      if (filter !== 'all') params.set('paymentStatus', filter)
       const res = await api.admin.planRequests.list(token, params.toString())
       setRequests(res.data.requests || [])
       setTotalPages(res.data.pagination.pages || 1)
@@ -356,7 +354,7 @@ export default function PlanRequestsPage() {
     finally { setLoading(false) }
   }
 
-  useEffect(() => { fetchRequests() }, [page, filter])
+  useEffect(() => { fetchRequests() }, [page])
 
   return (
     <div className="space-y-6">
@@ -371,28 +369,6 @@ export default function PlanRequestsPage() {
         <Button variant="secondary" size="md" onClick={fetchRequests}>
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
         </Button>
-      </div>
-
-      {/* Filter tabs */}
-      <div className="flex gap-2 bg-white p-2.5 rounded-2xl border border-[#e2e8f0] shadow-xs flex-wrap">
-        {[
-          { val: 'all',     label: 'All Requests' },
-          { val: 'pending', label: '⏳ Pending Payment' },
-          { val: 'success', label: '✓ Payment Confirmed' },
-          { val: 'failed',  label: '✗ Payment Failed' },
-        ].map(({ val, label }) => (
-          <button
-            key={val}
-            onClick={() => { setFilter(val); setPage(1) }}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              filter === val
-                ? 'bg-emerald-50 text-[#059669] border border-emerald-200 shadow-xs'
-                : 'text-[#64748b] hover:text-[#0f172a] hover:bg-[#f8fafc] border border-transparent'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
       </div>
 
       {/* Content */}
