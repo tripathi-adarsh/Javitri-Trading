@@ -489,7 +489,7 @@ export default function ClientDashboardPage() {
                     <div className="p-2.5 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] text-[11px] text-[#475569]">
                       <span className="font-bold text-[#0b1e3f]">{client.bankAccounts[0].bankName}</span>
                       {' · '}
-                      <span className="font-mono">{client.bankAccounts[0].accountNumberMasked}</span>
+                      <span className="font-mono">{client.bankAccounts[0].accountNumber || client.bankAccounts[0].accountNumberMasked}</span>
                       {' · '}
                       <span className="font-mono text-[#1d4ed8]">{client.bankAccounts[0].ifscCode}</span>
                     </div>
@@ -562,14 +562,14 @@ export default function ClientDashboardPage() {
                     <ProfileRow label="Mobile" value={client.mobile} />
                     <ProfileRow label="Email" value={client.email} />
                     <ProfileRow label="Location" value={`${client.city}, ${client.state} – ${client.postalCode}`} />
-                    {client.panMasked && <ProfileRow label="PAN" value={<span className="font-mono font-bold">{client.panMasked}</span>} />}
+                    {(client.panNumber || client.panMasked) && <ProfileRow label="PAN" value={<span className="font-mono font-bold">{client.panNumber || client.panMasked}</span>} />}
                     {client.nomineeName && (
                       <ProfileRow label="Nominee" value={`${client.nomineeName} (${client.nomineeRelation || 'Nominee'})`} />
                     )}
                     {client.bankAccounts?.[0] && (
                       <>
                         <ProfileRow label="Bank" value={client.bankAccounts[0].bankName} />
-                        <ProfileRow label="Account" value={<span className="font-mono font-bold">{client.bankAccounts[0].accountNumberMasked}</span>} />
+                        <ProfileRow label="Account" value={<span className="font-mono font-bold">{client.bankAccounts[0].accountNumber || client.bankAccounts[0].accountNumberMasked}</span>} />
                         <ProfileRow label="IFSC" value={<span className="font-mono font-bold text-[#1d4ed8]">{client.bankAccounts[0].ifscCode}</span>} />
                       </>
                     )}

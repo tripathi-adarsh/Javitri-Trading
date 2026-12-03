@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   Search, RefreshCw, Eye, EyeOff, X, CreditCard, Building2, User, UserCheck,
   Upload, FileImage, Loader2, AlertCircle, ChevronRight, CheckCircle2,
-  Wallet, KeyRound, Copy, Check
+  Wallet, KeyRound, Copy, Check, Mail, Send
 } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
@@ -16,6 +16,230 @@ const CLIENT_COLOR = { pending_kyc: 'amber', kyc_submitted: 'blue', active: 'eme
 
 function fmtINR(paise) {
   return `₹${(Number(paise || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
+}
+
+function CopyButton({ value, title = 'Copy' }) {
+  const [copied, setCopied] = useState(false)
+  if (!value) return null
+
+  const handleCopy = (e) => {
+    e.stopPropagation()
+    navigator.clipboard?.writeText(String(value)).catch(() => {})
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      title={copied ? 'Copied!' : title}
+      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#f1f5f9] hover:bg-emerald-50 text-[#475569] hover:text-[#059669] border border-[#e2e8f0] text-[10px] font-bold transition-colors cursor-pointer"
+    >
+      {copied ? <><Check className="h-3 w-3 text-[#059669]" /> Copied</> : <><Copy className="h-3 w-3" /> Copy</>}
+    </button>
+  )
+}
+
+function SendWelcomeEmailModal({ client, token, senderEmail, onClose, onSent }) {
+  const initialEmail = client?.loginEmail || client?.email || ''
+  const [clientName, setClientName] = useState(client?.fullName || client?.full_name || '')
+  const [recipientEmail, setRecipientEmail] = useState(initialEmail)
+  const [paymentAmountINR, setPaymentAmountINR] = useState(
+    client?.latestPaymentAmountINR ? String(client.latestPaymentAmountINR) : ''
+  )
+  const [password, setPassword] = useState(client?.portalPassword || '')
+  const [sending, setSending] = useState(false)
+  const [feedback, setFeedback] = useState({ type: '', msg: '' })
+
+  if (!client) return null
+
+  const formattedAmt = Number(paymentAmountINR) > 0
+    ? `₹${Number(paymentAmountINR).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
+    : null
+
+  const previewText = [
+    `Dear ${clientName.trim() || 'Valued Client'},`,
+    '',
+    'Greetings from Javitri Trading Service Pvt. Ltd.!',
+    '',
+    formattedAmt
+      ? `We are pleased to inform you that your KYC verification has been successfully approved, and your payment of ${formattedAmt} has also been successfully received.`
+      : 'We are pleased to inform you that your KYC verification has been successfully approved, and your payment has also been successfully received.',
+    '',
+    'Your account has been processed successfully. Please find your website login credentials below:',
+    '',
+    'Your Login Details:',
+    `Login Email: ${recipientEmail.trim() || initialEmail}`,
+    `Password: ${password.trim() || '(Will be auto-generated & saved upon sending)'}`,
+    '',
+    'How to Access Your Account & Request Daily Payouts:',
+    '1. Visit our official website: https://www.javitritrading.com',
+    '2. Click on the Admin button.',
+    '3. Enter your registered email ID and password.',
+    '4. Access your dashboard to view your account details.',
+    '5. From your dashboard, you can submit a request for your available daily payout.',
+    '',
+    'Once your payout request is submitted, the payment will be processed and credited to your registered bank account within 24 hours, subject to verification and processing.',
+    '',
+    'We request you to keep your login credentials confidential and avoid sharing them with anyone.',
+    '',
+    'Thank you for choosing Javitri Trading Service Pvt. Ltd. We truly appreciate your trust and confidence in our services.',
+    '',
+    'For any assistance, please feel free to contact our support team.',
+    '',
+    'Warm Regards,',
+    'Customer Support Team',
+    'JAVITRI TRADING SERVICE PRIVATE LIMITED',
+    'Website: www.javitritrading.com',
+    'Email: info@javitritrading.com',
+    'Contact: +91 90224 87800',
+  ].join('\n')
+
+  const handleSend = async (e) => {
+    e.preventDefault()
+    if (!recipientEmail.trim()) {
+      setFeedback({ type: 'error', msg: 'Recipient email address is required.' })
+      return
+    }
+    if (password.trim() && password.trim().length < 8) {
+      setFeedback({ type: 'error', msg: 'Password must be at least 8 characters (or leave blank to auto-generate).' })
+      return
+    }
+    setSending(true)
+    setFeedback({ type: '', msg: '' })
+    try {
+      const res = await api.admin.clients.sendWelcomeEmail(
+        client.id,
+        {
+          clientName: clientName.trim() || undefined,
+          recipientEmail: recipientEmail.trim(),
+          paymentAmountINR: paymentAmountINR !== '' && Number(paymentAmountINR) > 0 ? Number(paymentAmountINR) : undefined,
+          password: password.trim() || undefined,
+        },
+        token
+      )
+      if (res.data?.portalPassword) {
+        setPassword(res.data.portalPassword)
+      }
+      setFeedback({ type: 'success', msg: res.message || `Email sent to ${recipientEmail.trim()}.` })
+      onSent?.()
+    } catch (err) {
+      setFeedback({ type: 'error', msg: err.message || 'Failed to send welcome email.' })
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-2xl bg-white border border-[#e2e8f0] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between px-6 py-4 bg-[#0b1e3f] text-white">
+          <div>
+            <h3 className="text-base font-extrabold flex items-center gap-2">
+              <Mail className="h-4 w-4 text-emerald-400" />
+              Send KYC Approval &amp; Login Credentials Email
+            </h3>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Sending from <span className="font-mono font-semibold text-white">{senderEmail || 'info@javitritrading.com'}</span>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-8 w-8 rounded-full flex items-center justify-center bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSend} className="p-6 overflow-y-auto space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-xs font-bold text-[#475569] mb-1">Client Name (Greeting)</label>
+              <input
+                type="text"
+                value={clientName}
+                onChange={e => setClientName(e.target.value)}
+                placeholder="e.g. Mr. Jugraj Singh"
+                className="w-full rounded-xl px-3.5 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#475569] mb-1">Recipient &amp; Login Email *</label>
+              <input
+                type="email"
+                required
+                value={recipientEmail}
+                onChange={e => setRecipientEmail(e.target.value)}
+                placeholder="client@example.com"
+                className="w-full rounded-xl px-3.5 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#475569] mb-1">Payment Received (₹)</label>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={paymentAmountINR}
+                onChange={e => setPaymentAmountINR(e.target.value)}
+                placeholder="e.g. 10000"
+                className="w-full rounded-xl px-3.5 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#475569] mb-1">Portal Password</label>
+              <input
+                type="text"
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                placeholder="Leave blank to auto-generate"
+                className="w-full rounded-xl px-3.5 py-2 text-xs font-mono bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider text-[#64748b] mb-1.5">
+              Email Message Preview
+            </label>
+            <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-[#1e293b] bg-[#f8fafc] border border-[#e2e8f0] rounded-xl p-4 max-h-60 overflow-y-auto">
+              {previewText}
+            </pre>
+          </div>
+
+          {feedback.msg && (
+            <div className={`p-3 rounded-xl text-xs font-semibold border flex items-center gap-2 ${
+              feedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-[#059669]'
+                : 'bg-red-50 border-red-200 text-red-700'
+            }`}>
+              {feedback.type === 'success'
+                ? <CheckCircle2 className="h-4 w-4 shrink-0" />
+                : <AlertCircle className="h-4 w-4 shrink-0" />}
+              <span>{feedback.msg}</span>
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#f1f5f9]">
+            <Button type="button" variant="secondary" size="md" onClick={onClose}>
+              Close
+            </Button>
+            <Button type="submit" size="md" loading={sending}>
+              <Send className="h-4 w-4" /> Send Email
+            </Button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
 }
 
 function PasswordCell({ email, password }) {
@@ -214,7 +438,7 @@ function AdminDocUpload({ clientId, token, onUploaded }) {
 }
 
 /* ── Detail Drawer ─────────────────────────────────────────────────────── */
-function ClientDrawer({ client, onClose, token, onKycUpdate, userRole }) {
+function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSendEmail }) {
   const [detail,   setDetail]   = useState(null)
   const [loading,  setLoading]  = useState(true)
   const [updating, setUpdating] = useState(false)
@@ -436,14 +660,40 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole }) {
                   </div>
                   {pwdMsg && <p className="text-[11px] font-bold text-[#059669]">{pwdMsg}</p>}
                 </div>
+
+                <div className="pt-2 border-t border-[#f1f5f9]">
+                  <button
+                    type="button"
+                    onClick={() => onOpenSendEmail?.({
+                      ...client,
+                      id: detail.id,
+                      fullName: detail.full_name,
+                      email: detail.email,
+                      loginEmail: detail.loginEmail || detail.email,
+                      portalPassword: detail.portalPassword,
+                      latestPaymentAmountINR: detail.latestPaymentAmountINR ?? client.latestPaymentAmountINR,
+                    })}
+                    className="w-full py-2.5 px-3 rounded-xl text-xs font-bold bg-[#059669] hover:bg-[#047857] text-white flex items-center justify-center gap-2 cursor-pointer shadow-xs transition-colors"
+                  >
+                    <Mail className="h-3.5 w-3.5" /> Send KYC Approved &amp; Credentials Email
+                  </button>
+                </div>
               </Section>
             )}
 
             {/* KYC Details */}
             {detail.kyc && (
               <Section icon={CreditCard} title="KYC Verification">
-                {detail.kyc.pan_masked && (
-                  <Row label="PAN Number" value={<span className="font-mono font-bold text-[#0f172a]">{detail.kyc.pan_masked}</span>} />
+                {(detail.kyc.pan_number || detail.kyc.pan_masked) && (
+                  <Row
+                    label="PAN Number"
+                    value={
+                      <span className="inline-flex items-center gap-2">
+                        <span className="font-mono font-bold text-[#0f172a]">{detail.kyc.pan_number || detail.kyc.pan_masked}</span>
+                        <CopyButton value={detail.kyc.pan_number || detail.kyc.pan_masked} title="Copy PAN Number" />
+                      </span>
+                    }
+                  />
                 )}
                 <Row label="KYC Status" value={<span className="capitalize font-bold">{detail.kyc.verification_status?.replace(/_/g, ' ')}</span>} />
                 {detail.kyc.rejection_reason && (
@@ -495,15 +745,34 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole }) {
             {/* Bank Accounts */}
             {detail.bankAccounts?.length > 0 && (
               <Section icon={Building2} title="Bank Account Details">
-                {detail.bankAccounts.map((acc, i) => (
-                  <div key={acc.id} className={i > 0 ? 'pt-3 border-t border-[#f1f5f9]' : ''}>
-                    <Row label="Account Holder" value={acc.account_holder_name} />
-                    <Row label="Bank Name"      value={acc.bank_name} />
-                    <Row label="Account Number" value={<span className="font-mono font-bold">{acc.account_number_masked}</span>} />
-                    <Row label="IFSC Code"       value={<span className="font-mono font-bold text-[#059669]">{acc.ifsc_code}</span>} />
-                    <Row label="Status"          value={<span className="capitalize">{acc.verification_status}</span>} />
-                  </div>
-                ))}
+                {detail.bankAccounts.map((acc, i) => {
+                  const fullAccountNo = acc.account_number || acc.account_number_masked
+                  return (
+                    <div key={acc.id} className={i > 0 ? 'pt-3 border-t border-[#f1f5f9]' : ''}>
+                      <Row label="Account Holder" value={acc.account_holder_name} />
+                      <Row label="Bank Name"      value={acc.bank_name} />
+                      <Row
+                        label="Account Number"
+                        value={
+                          <span className="inline-flex items-center gap-2">
+                            <span className="font-mono font-bold text-[#0f172a]">{fullAccountNo}</span>
+                            <CopyButton value={fullAccountNo} title="Copy Account Number" />
+                          </span>
+                        }
+                      />
+                      <Row
+                        label="IFSC Code"
+                        value={
+                          <span className="inline-flex items-center gap-2">
+                            <span className="font-mono font-bold text-[#059669]">{acc.ifsc_code}</span>
+                            <CopyButton value={acc.ifsc_code} title="Copy IFSC Code" />
+                          </span>
+                        }
+                      />
+                      <Row label="Status"          value={<span className="capitalize">{acc.verification_status}</span>} />
+                    </div>
+                  )
+                })}
               </Section>
             )}
 
@@ -627,6 +896,8 @@ export default function ClientsPage() {
   const [page,       setPage]       = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [selected,   setSelected]   = useState(null)
+  const [emailModalClient, setEmailModalClient] = useState(null)
+  const [senderEmail, setSenderEmail] = useState('info@javitritrading.com')
 
   const fetchClients = async () => {
     setLoading(true)
@@ -636,6 +907,7 @@ export default function ClientsPage() {
       const res = await api.admin.clients.list(token, params.toString())
       setClients(res.data.clients || [])
       setTotalPages(res.data.pagination.pages || 1)
+      if (res.data?.senderEmail) setSenderEmail(res.data.senderEmail)
     } catch { /* handled */ }
     finally { setLoading(false) }
   }
@@ -762,7 +1034,9 @@ export default function ClientsPage() {
                     <Badge color={KYC_COLOR[c.kycStatus] || 'gray'}>
                       {c.kycStatus?.replace(/_/g, ' ') || 'not started'}
                     </Badge>
-                    {c.panMasked && <p className="text-[11px] font-mono text-[#64748b] mt-0.5">{c.panMasked}</p>}
+                    {(c.panNumber || c.panMasked) && (
+                      <p className="text-[11px] font-mono text-[#64748b] mt-0.5">{c.panNumber || c.panMasked}</p>
+                    )}
                   </td>
                   <td className="py-4 px-6">
                     <Badge color={CLIENT_COLOR[c.status] || 'gray'}>{c.status?.replace(/_/g, ' ')}</Badge>
@@ -771,10 +1045,22 @@ export default function ClientsPage() {
                     {c.createdAt ? new Date(c.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
                   </td>
                   <td className="py-4 px-6 text-right">
-                    <button onClick={e => { e.stopPropagation(); setSelected(c) }}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#f8fafc] text-[#059669] border border-[#e2e8f0] hover:bg-emerald-50 hover:border-emerald-200 transition-all cursor-pointer">
-                      <Eye className="h-3.5 w-3.5" /> View Profile
-                    </button>
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={e => { e.stopPropagation(); setEmailModalClient(c) }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-blue-50 text-[#1d4ed8] border border-blue-200 hover:bg-blue-100 transition-all cursor-pointer"
+                          title="Send KYC Approval & Login Credentials Email"
+                        >
+                          <Mail className="h-3.5 w-3.5" /> Send Email
+                        </button>
+                      )}
+                      <button onClick={e => { e.stopPropagation(); setSelected(c) }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#f8fafc] text-[#059669] border border-[#e2e8f0] hover:bg-emerald-50 hover:border-emerald-200 transition-all cursor-pointer">
+                        <Eye className="h-3.5 w-3.5" /> View Profile
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -802,6 +1088,17 @@ export default function ClientsPage() {
           userRole={user?.role}
           onClose={() => setSelected(null)}
           onKycUpdate={fetchClients}
+          onOpenSendEmail={(c) => setEmailModalClient(c)}
+        />
+      )}
+
+      {emailModalClient && (
+        <SendWelcomeEmailModal
+          client={emailModalClient}
+          token={token}
+          senderEmail={senderEmail}
+          onClose={() => setEmailModalClient(null)}
+          onSent={fetchClients}
         />
       )}
     </div>

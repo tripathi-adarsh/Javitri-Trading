@@ -5,7 +5,8 @@ require('dotenv').config();
 
 const validateEnv = require('./utils/validateEnv');
 const app = require('./app');
-const { sequelize, PaymentRequest, KycDocumentFile, WalletTransaction } = require('./models/index');
+const { sequelize, PaymentRequest, KycDocumentFile, WalletTransaction, Invoice, ClientKYC, ClientBankAccount } = require('./models/index');
+const { safeDecrypt } = require('./utils/encryption');
 const { startDailyWalletScheduler, toISTDateISO } = require('./utils/walletService');
 
 // Validate required environment variables
@@ -65,6 +66,44 @@ async function start() {
       type: DataTypes.TEXT,
       allowNull: true,
     });
+    await ensureColumn('client_bank_accounts', 'account_number', {
+      type: DataTypes.STRING(30),
+      allowNull: true,
+    });
+    await ensureColumn('client_kyc', 'pan_number', {
+      type: DataTypes.STRING(15),
+      allowNull: true,
+    });
+
+    // Backfill unmasked PAN and Bank Account numbers from encrypted values for existing records
+    try {
+      const kycRows = await ClientKYC.findAll({
+        where: { encrypted_pan: { [require('sequelize').Op.ne]: null } },
+        attributes: ['id', 'encrypted_pan', 'pan_number', 'pan_masked'],
+      });
+      for (const k of kycRows) {
+        if (!k.pan_number || (k.pan_masked && k.pan_masked.includes('*'))) {
+          const fullPan = safeDecrypt(k.encrypted_pan);
+          if (fullPan) {
+            await k.update({ pan_number: fullPan, pan_masked: fullPan });
+          }
+        }
+      }
+      const bankRows = await ClientBankAccount.findAll({
+        where: { encrypted_account_number: { [require('sequelize').Op.ne]: null } },
+        attributes: ['id', 'encrypted_account_number', 'account_number', 'account_number_masked'],
+      });
+      for (const b of bankRows) {
+        if (!b.account_number || (b.account_number_masked && b.account_number_masked.includes('X'))) {
+          const fullAcc = safeDecrypt(b.encrypted_account_number);
+          if (fullAcc) {
+            await b.update({ account_number: fullAcc, account_number_masked: fullAcc });
+          }
+        }
+      }
+    } catch (backfillErr) {
+      console.warn('⚠ Unmasked KYC/bank backfill skipped:', backfillErr.message);
+    }
     const addedWalletStartDate = await ensureColumn('client_plan_requests', 'wallet_start_date', {
       type: DataTypes.DATEONLY,
       allowNull: true,
@@ -78,6 +117,7 @@ async function start() {
     }
 
     await WalletTransaction.sync();
+    await Invoice.sync();
 
     if (process.env.NODE_ENV === 'development') {
       await sequelize.query('SELECT 1');

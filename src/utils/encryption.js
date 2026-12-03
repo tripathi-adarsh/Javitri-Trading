@@ -105,4 +105,29 @@ function safeDecrypt (encryptedValue) {
   }
 }
 
-module.exports = { encrypt, decrypt, safeEncrypt, safeDecrypt, maskPan, maskAccountNumber }
+function resolveFullPan (kyc) {
+  if (!kyc) return null
+  if (kyc.pan_number) return kyc.pan_number
+  if (kyc.pan_masked && !kyc.pan_masked.includes('*')) return kyc.pan_masked
+  const decrypted = safeDecrypt(kyc.encrypted_pan)
+  return decrypted || kyc.pan_masked || null
+}
+
+function resolveFullAccountNumber (bank) {
+  if (!bank) return null
+  if (bank.account_number) return bank.account_number
+  if (bank.account_number_masked && !bank.account_number_masked.includes('X')) return bank.account_number_masked
+  const decrypted = safeDecrypt(bank.encrypted_account_number)
+  return decrypted || bank.account_number_masked || null
+}
+
+module.exports = {
+  encrypt,
+  decrypt,
+  safeEncrypt,
+  safeDecrypt,
+  maskPan,
+  maskAccountNumber,
+  resolveFullPan,
+  resolveFullAccountNumber,
+}

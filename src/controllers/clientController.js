@@ -4,10 +4,11 @@ const path    = require('path')
 const fs      = require('fs')
 const { Op }  = require('sequelize')
 const { sequelize, Client, ClientKYC, ClientBankAccount, ClientPlanRequest, WalletTransaction, Employee, User } = require('../models/index')
-const { encrypt, safeEncrypt, safeDecrypt, maskPan, maskAccountNumber } = require('../utils/encryption')
+const { encrypt, safeEncrypt, safeDecrypt, resolveFullPan, resolveFullAccountNumber } = require('../utils/encryption')
 const { audit } = require('../utils/auditLogger')
 const { ensureClientUserAccount, generateClientPassword } = require('../utils/clientAccount')
 const { syncDailyWalletPayouts, getReservedAmountsByClientIds, getWalletTotalsByClientIds, getNextWalletScheduleInfo } = require('../utils/walletService')
+const { isEmailConfigured, getEmailConfig, sendClientWelcomeEmail } = require('../utils/emailService')
 
 /**
  * Generate a human-readable registration ID.
@@ -136,16 +137,7 @@ exports.registerClient = async (req, res, next) => {
     // ── 4. KYC record (if PAN provided) ──────────────────────────────────────
     if (pan && pan.trim()) {
       const cleanPan = pan.trim().toUpperCase()
-      let encryptedPan = null
-      let panMasked    = maskPan(cleanPan)
-
-      // Only encrypt if KYC_ENCRYPTION_KEY is configured
-      if (process.env.KYC_ENCRYPTION_KEY && process.env.KYC_ENCRYPTION_KEY.length === 64) {
-        try {
-          const { encrypt: enc } = require('../utils/encryption')
-          encryptedPan = enc(cleanPan)
-        } catch { /* will store null */ }
-      }
+      const encryptedPan = safeEncrypt(cleanPan)
 
       // Build nominee fields from request body
       const nomineeName     = req.body.nomineeName || null
@@ -155,7 +147,8 @@ exports.registerClient = async (req, res, next) => {
       await ClientKYC.create({
         client_id:           client.id,
         encrypted_pan:       encryptedPan,
-        pan_masked:          panMasked,
+        pan_number:          cleanPan,
+        pan_masked:          cleanPan,
         verification_status: 'submitted',
         nominee_name:        nomineeName,
         nominee_relation:    nomineeRelation,
@@ -185,28 +178,20 @@ exports.registerClient = async (req, res, next) => {
         return res.status(422).json({ success: false, message: 'Account numbers do not match' })
       }
 
-      const cleanAccNum = accountNumber.replace(/\s/g, '')
-      let encryptedAcc  = null
+      const cleanAccNum  = accountNumber.replace(/\s/g, '')
+      const encryptedAcc = safeEncrypt(cleanAccNum)
 
-      if (process.env.KYC_ENCRYPTION_KEY && process.env.KYC_ENCRYPTION_KEY.length === 64) {
-        try {
-          const { encrypt: enc } = require('../utils/encryption')
-          encryptedAcc = enc(cleanAccNum)
-        } catch { /* skip if encryption not configured */ }
-      }
-
-      if (encryptedAcc) {
-        await ClientBankAccount.create({
-          client_id:                client.id,
-          account_holder_name:      accountHolderName?.trim() || fullName.trim(),
-          bank_name:                bankName.trim(),
-          encrypted_account_number: encryptedAcc,
-          account_number_masked:    maskAccountNumber(cleanAccNum),
-          ifsc_code:                ifscCode.trim().toUpperCase(),
-          is_primary:               true,
-          verification_status:      'unverified',
-        }, { transaction: t })
-      }
+      await ClientBankAccount.create({
+        client_id:                client.id,
+        account_holder_name:      accountHolderName?.trim() || fullName.trim(),
+        bank_name:                bankName.trim(),
+        encrypted_account_number: encryptedAcc,
+        account_number:           cleanAccNum,
+        account_number_masked:    cleanAccNum,
+        ifsc_code:                ifscCode.trim().toUpperCase(),
+        is_primary:               true,
+        verification_status:      'unverified',
+      }, { transaction: t })
     }
 
     // ── 6. Auto-create plan request if plan slug is provided ───────────────
@@ -299,7 +284,7 @@ exports.listClients = async (req, res, next) => {
     const { count, rows } = await Client.findAndCountAll({
       where,
       include: [
-        { model: ClientKYC, as: 'kyc', attributes: ['verification_status', 'pan_masked'] },
+        { model: ClientKYC, as: 'kyc', attributes: ['verification_status', 'pan_number', 'pan_masked', 'encrypted_pan'] },
         {
           model: Employee, as: 'originatingEmployee',
           attributes: ['employee_code'],
@@ -313,10 +298,36 @@ exports.listClients = async (req, res, next) => {
     })
 
     const clientIds = rows.map(c => c.id)
-    const [reservedMap, totalsMap] = await Promise.all([
+    const [reservedMap, totalsMap, planRequestsList] = await Promise.all([
       getReservedAmountsByClientIds(clientIds),
       getWalletTotalsByClientIds(clientIds),
+      clientIds.length
+        ? ClientPlanRequest.findAll({
+            where: { client_id: { [Op.in]: clientIds } },
+            attributes: ['client_id', 'plan_name', 'payment_status', 'payment_amount', 'deal_amount', 'created_at'],
+            order: [['created_at', 'DESC']],
+          })
+        : [],
     ])
+
+    const latestPaymentByClient = new Map()
+    for (const pr of planRequestsList) {
+      const existing = latestPaymentByClient.get(pr.client_id)
+      const amtPaise = Number(pr.payment_amount || pr.deal_amount || 0)
+      if (!existing) {
+        latestPaymentByClient.set(pr.client_id, {
+          isPaid: pr.payment_status === 'success',
+          amountPaise: amtPaise,
+          planName: pr.plan_name,
+        })
+      } else if (!existing.isPaid && pr.payment_status === 'success') {
+        latestPaymentByClient.set(pr.client_id, {
+          isPaid: true,
+          amountPaise: amtPaise,
+          planName: pr.plan_name,
+        })
+      }
+    }
 
     const isAdmin = ['admin', 'super_admin'].includes(req.user.role)
     const userByEmail = new Map()
@@ -340,9 +351,13 @@ exports.listClients = async (req, res, next) => {
       }
     }
 
+    const emailCfg = getEmailConfig()
+
     res.json({
       success: true,
       data: {
+        emailConfigured: isEmailConfigured(),
+        senderEmail: emailCfg.fromEmail,
         clients: rows.map(c => {
           const walletBal = Number(c.wallet_balance_paise || 0)
           const reservedBal = Number(reservedMap[c.id] || 0)
@@ -352,6 +367,9 @@ exports.listClients = async (req, res, next) => {
           const portalPassword = isAdmin && matchedUser?.encrypted_login_password
             ? safeDecrypt(matchedUser.encrypted_login_password)
             : null
+          const fullPan = resolveFullPan(c.kyc)
+          const payInfo = latestPaymentByClient.get(c.id)
+          const latestPaymentAmountINR = payInfo?.amountPaise ? Math.round(payInfo.amountPaise / 100) : null
 
           return {
             id:                   c.id,
@@ -364,16 +382,19 @@ exports.listClients = async (req, res, next) => {
             clientType:           c.client_type,
             status:               c.status,
             kycStatus:            c.kyc?.verification_status || 'not_started',
-            panMasked:            c.kyc?.pan_masked || null,
+            panNumber:            fullPan,
+            panMasked:            fullPan,
             walletBalancePaise:   walletBal,
             reservedWalletPaise:  reservedBal,
             availableWalletPaise: Math.max(0, walletBal - reservedBal),
             totalEarningPaise:    Number(totalsMap[c.id]?.totalEarningPaise || 0),
             totalWithdrawnPaise:  Number(totalsMap[c.id]?.totalDebitedPaise || 0),
             ...(isAdmin ? {
-              loginEmail:     matchedUser?.email || c.email,
+              loginEmail:             matchedUser?.email || c.email,
               portalPassword,
-              hasUserAccount: Boolean(matchedUser),
+              hasUserAccount:         Boolean(matchedUser),
+              latestPaymentAmountINR,
+              latestPlanName:         payInfo?.planName || null,
             } : {}),
             employeeCode:    c.originatingEmployee?.employee_code || null,
             employeeName:    c.originatingEmployee?.user
@@ -409,8 +430,8 @@ exports.getClient = async (req, res, next) => {
 
     client = await Client.findByPk(req.params.id, {
       include: [
-        { model: ClientKYC, as: 'kyc', attributes: { exclude: ['encrypted_pan', 'encrypted_identity_reference'] } },
-        { model: ClientBankAccount, as: 'bankAccounts', attributes: { exclude: ['encrypted_account_number'] } },
+        { model: ClientKYC, as: 'kyc', attributes: { exclude: ['encrypted_identity_reference'] } },
+        { model: ClientBankAccount, as: 'bankAccounts' },
         {
           model: Employee, as: 'originatingEmployee',
           attributes: ['id', 'employee_code'],
@@ -433,19 +454,34 @@ exports.getClient = async (req, res, next) => {
       getWalletTotalsByClientIds([client.id]),
     ])
 
-    // Build safe client object — image paths are NOT included in the response;
+    // Build safe client object — image paths and encrypted ciphertexts are NOT included in the response;
     // the admin fetches images via the dedicated /kyc-documents/:docType route.
     const clientData = client.toJSON()
     if (clientData.kyc) {
+      const fullPan = resolveFullPan(client.kyc)
+      clientData.kyc.pan_number          = fullPan
+      clientData.kyc.pan_masked          = fullPan
       clientData.kyc.hasAadhaarImage     = !!client.kyc?.aadhaar_image_path
       clientData.kyc.hasAadhaarBackImage = !!client.kyc?.aadhaar_back_image_path
       clientData.kyc.hasPanImage         = !!client.kyc?.pan_image_path
       clientData.kyc.hasPassbookImage    = !!client.kyc?.passbook_image_path
-      // Remove raw file paths from response
+      // Remove raw file paths & ciphertext from response
+      delete clientData.kyc.encrypted_pan
       delete clientData.kyc.aadhaar_image_path
       delete clientData.kyc.aadhaar_back_image_path
       delete clientData.kyc.pan_image_path
       delete clientData.kyc.passbook_image_path
+    }
+    if (Array.isArray(clientData.bankAccounts)) {
+      clientData.bankAccounts = clientData.bankAccounts.map((acc, idx) => {
+        const rawModel = client.bankAccounts?.[idx] || acc
+        const fullAcc = resolveFullAccountNumber(rawModel)
+        const cleanAcc = { ...acc }
+        cleanAcc.account_number = fullAcc
+        cleanAcc.account_number_masked = fullAcc
+        delete cleanAcc.encrypted_account_number
+        return cleanAcc
+      })
     }
 
     const walletBalancePaise = Number(client.wallet_balance_paise || 0)
@@ -494,6 +530,11 @@ exports.getClient = async (req, res, next) => {
       clientData.portalPassword = matchedUser?.encrypted_login_password
         ? safeDecrypt(matchedUser.encrypted_login_password)
         : null
+      const paidPlan = planRequests.find(pr => pr.payment_status === 'success') || planRequests[0] || null
+      const amtPaise = paidPlan ? Number(paidPlan.payment_amount || paidPlan.deal_amount || 0) : 0
+      clientData.latestPaymentAmountINR = amtPaise > 0 ? Math.round(amtPaise / 100) : null
+      clientData.latestPlanName = paidPlan?.plan_name || null
+      clientData.emailConfigured = isEmailConfigured()
     }
 
     res.json({ success: true, data: { client: clientData } })
@@ -559,6 +600,124 @@ exports.resetClientPassword = async (req, res, next) => {
     })
   } catch (err) {
     await t.rollback()
+    next(err)
+  }
+}
+
+// ── Admin: Send KYC approval & login credentials welcome email to client ──────
+
+exports.sendWelcomeEmail = async (req, res, next) => {
+  const t = await sequelize.transaction()
+  try {
+    const client = await Client.findByPk(req.params.id, {
+      include: [{ model: ClientKYC, as: 'kyc', attributes: ['pan_number', 'pan_masked', 'encrypted_pan'] }],
+      transaction: t,
+    })
+    if (!client) {
+      await t.rollback()
+      return res.status(404).json({ success: false, message: 'Client not found' })
+    }
+
+    const cleanEmail = client.email?.toLowerCase().trim()
+    const cleanPhone = client.mobile?.trim()
+    const conds = []
+    if (cleanEmail) conds.push({ email: cleanEmail })
+    if (cleanPhone) conds.push({ phone: cleanPhone })
+
+    let user = conds.length
+      ? await User.findOne({ where: { [Op.or]: conds }, transaction: t })
+      : null
+
+    let newlyGeneratedPwd = null
+    if (!user) {
+      const fullPan = resolveFullPan(client.kyc)
+      const ensured = await ensureClientUserAccount(client, { pan: fullPan, transaction: t })
+      user = ensured.user
+      newlyGeneratedPwd = ensured.password
+    }
+
+    const requestedPwd = req.body?.password?.trim()
+    const storedPwd = user.encrypted_login_password ? safeDecrypt(user.encrypted_login_password) : null
+    let passwordToSend = requestedPwd || storedPwd || newlyGeneratedPwd
+
+    if (!passwordToSend) {
+      passwordToSend = generateClientPassword()
+    }
+
+    // Keep User login password synchronized with the emailed credentials
+    if (requestedPwd && requestedPwd !== storedPwd) {
+      user.password_hash = requestedPwd
+      user.encrypted_login_password = safeEncrypt(requestedPwd)
+      await user.save({ transaction: t })
+    } else if (!storedPwd && !newlyGeneratedPwd) {
+      user.password_hash = passwordToSend
+      user.encrypted_login_password = safeEncrypt(passwordToSend)
+      await user.save({ transaction: t })
+    }
+
+    const planRequests = await ClientPlanRequest.findAll({
+      where: { client_id: client.id },
+      order: [['created_at', 'DESC']],
+      transaction: t,
+    })
+
+    await t.commit()
+
+    const recipientEmail = (req.body?.recipientEmail || user.email || client.email || '').trim().toLowerCase()
+    if (!recipientEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+      return res.status(422).json({
+        success: false,
+        message: 'A valid client email address is required to send the welcome email.',
+      })
+    }
+
+    let paymentAmountINR = req.body?.paymentAmountINR
+    if (paymentAmountINR === undefined || paymentAmountINR === null || paymentAmountINR === '') {
+      const paidPlan = planRequests.find(pr => pr.payment_status === 'success') || planRequests[0] || null
+      const paise = paidPlan ? Number(paidPlan.payment_amount || paidPlan.deal_amount || 0) : 0
+      paymentAmountINR = paise > 0 ? Math.round(paise / 100) : null
+    }
+
+    const clientDisplayName = req.body?.clientName?.trim() || client.full_name
+    const loginEmail = user.email || recipientEmail
+
+    const emailResult = await sendClientWelcomeEmail({
+      to: recipientEmail,
+      clientName: clientDisplayName,
+      paymentAmountINR,
+      loginEmail,
+      password: passwordToSend,
+    })
+
+    await audit({
+      actorUserId: req.userId,
+      action:      'CLIENT_WELCOME_EMAIL_SENT',
+      entityType:  'client',
+      entityId:    client.id,
+      metadata:    {
+        registrationId: client.registration_id,
+        from: emailResult.from,
+        to: recipientEmail,
+        loginEmail,
+        paymentAmountINR: paymentAmountINR || null,
+        messageId: emailResult.messageId,
+      },
+      req,
+    })
+
+    res.json({
+      success: true,
+      message: `Credentials & approval email sent to ${recipientEmail} from ${emailResult.from}.`,
+      data: {
+        emailResult,
+        loginEmail,
+        portalPassword: passwordToSend,
+      },
+    })
+  } catch (err) {
+    if (t && !t.finished) {
+      try { await t.rollback() } catch { /* ignore */ }
+    }
     next(err)
   }
 }

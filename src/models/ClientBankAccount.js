@@ -37,11 +37,15 @@ const ClientBankAccount = sequelize.define('ClientBankAccount', {
   // Encrypted account number — format: <iv_hex>:<auth_tag_hex>:<ciphertext_base64>
   encrypted_account_number: {
     type:      DataTypes.TEXT,
-    allowNull: false,
+    allowNull: true,
+  },
+  account_number: {
+    type:      DataTypes.STRING(30),
+    allowNull: true,
   },
   account_number_masked: {
-    // e.g. "XXXX XXXX 1234" — safe to display
-    type:      DataTypes.STRING(25),
+    // Stores full account number so admin can view & copy it
+    type:      DataTypes.STRING(30),
     allowNull: false,
   },
   ifsc_code: {

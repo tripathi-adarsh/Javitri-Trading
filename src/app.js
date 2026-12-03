@@ -26,6 +26,7 @@ const planRequestRoutes       = require('./routes/planRequestRoutes')
 const contactRoutes           = require('./routes/contactRoutes')
 const paymentRequestRoutes    = require('./routes/paymentRequestRoutes')
 const marketRoutes            = require('./routes/marketRoutes')
+const invoiceRoutes           = require('./routes/invoiceRoutes')
 
 const app = express()
 // Trust first reverse-proxy hop (Hostinger LiteSpeed / Nginx) so req.ip and express-rate-limit read X-Forwarded-For safely
@@ -133,6 +134,7 @@ app.use('/api/v1/users',             userRoutes)
 app.use('/api/v1/plan-requests',     planRequestRoutes)
 app.use('/api/v1/contact',           contactRoutes)
 app.use('/api/v1/payment-requests',  paymentRequestRoutes)
+app.use('/api/v1/invoices',          invoiceRoutes)
 
 // ── Health check ──────────────────────────────────────────────────────────────
 app.get('/api/health', (_req, res) => {

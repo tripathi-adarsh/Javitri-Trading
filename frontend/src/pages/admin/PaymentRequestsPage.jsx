@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { RefreshCw, ChevronDown, ChevronUp, CheckCircle2, XCircle, Clock, Wallet, MessageSquareWarning, Send } from 'lucide-react'
+import { RefreshCw, ChevronDown, ChevronUp, CheckCircle2, XCircle, Clock, Wallet, MessageSquareWarning, Send, Copy, Check } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import { api } from '../../utils/api.js'
@@ -24,6 +24,26 @@ function fmtDate(iso) {
   } catch {
     return iso
   }
+}
+
+function CopyChip({ value, label = 'Copy' }) {
+  const [copied, setCopied] = useState(false)
+  if (!value) return null
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation()
+        navigator.clipboard?.writeText(String(value)).catch(() => {})
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1500)
+      }}
+      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white hover:bg-emerald-50 text-[#1d4ed8] hover:text-[#059669] border border-blue-200 text-[10px] font-bold cursor-pointer"
+      title={`Copy ${label}`}
+    >
+      {copied ? <><Check size={10} className="text-[#059669]" /> Copied</> : <><Copy size={10} /> {label}</>}
+    </button>
+  )
 }
 
 function PaymentRequestCard({ r, token, onUpdate }) {
@@ -162,12 +182,15 @@ function PaymentRequestCard({ r, token, onUpdate }) {
               </span>
             </div>
             {r.bankInfo && (
-              <div className="col-span-1 sm:col-span-2 flex flex-wrap justify-between gap-2 py-2 px-3 rounded-lg bg-blue-50/70 border border-blue-200 mt-1">
+              <div className="col-span-1 sm:col-span-2 flex flex-wrap items-center justify-between gap-2 py-2 px-3 rounded-lg bg-blue-50/70 border border-blue-200 mt-1">
                 <span className="font-bold text-[#0b1e3f]">
                   Bank: {r.bankInfo.bankName} ({r.bankInfo.accountHolderName})
                 </span>
-                <span className="font-mono font-bold text-[#1d4ed8]">
-                  A/C: {r.bankInfo.accountNumberMasked} · IFSC: {r.bankInfo.ifscCode}
+                <span className="font-mono font-bold text-[#1d4ed8] inline-flex flex-wrap items-center gap-2">
+                  <span>A/C: {r.bankInfo.accountNumber || r.bankInfo.accountNumberMasked}</span>
+                  <CopyChip value={r.bankInfo.accountNumber || r.bankInfo.accountNumberMasked} label="A/C" />
+                  <span>· IFSC: {r.bankInfo.ifscCode}</span>
+                  <CopyChip value={r.bankInfo.ifscCode} label="IFSC" />
                 </span>
               </div>
             )}

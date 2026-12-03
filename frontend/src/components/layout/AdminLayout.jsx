@@ -17,6 +17,7 @@ const NAV_ITEMS = [
   { to: '/admin/plan-requests',    icon: TrendingUp,      label: 'Plan Requests',        roles: ['admin','super_admin','employee'] },
   { to: '/admin/payment-requests', icon: Wallet,          label: 'Payment Requests',     roles: ['admin','super_admin','employee'] },
   { to: '/admin/payout-reports',   icon: BarChart3,       label: 'Payout Reports',       roles: ['admin','super_admin','employee'] },
+  { to: '/admin/invoices',         icon: FileText,        label: 'Invoices (GST)',       roles: ['admin','super_admin'] },
   { to: '/admin/contact-messages', icon: MessageSquare,   label: 'Contact Messages',     roles: ['admin','super_admin'] },
   { to: '/admin/plans',            icon: BarChart3,       label: 'Plans Configuration',  roles: ['admin','super_admin'] },
 ]

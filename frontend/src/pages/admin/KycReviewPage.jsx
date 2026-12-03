@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { RefreshCw, Eye, CheckCircle2, AlertCircle, FileSearch, ShieldCheck } from 'lucide-react'
+import { RefreshCw, Eye, CheckCircle2, AlertCircle, FileSearch, ShieldCheck, Copy, Check } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import { api } from '../../utils/api.js'
@@ -168,7 +168,7 @@ export default function KycReviewPage() {
                     <p className="text-[11px] text-[#64748b]">{c.email}</p>
                   </td>
                   <td className="py-4 px-6 font-mono text-xs font-bold text-[#059669]">{c.registrationId}</td>
-                  <td className="py-4 px-6 font-mono text-xs text-[#334155] font-semibold">{c.panMasked || '—'}</td>
+                  <td className="py-4 px-6 font-mono text-xs text-[#334155] font-semibold">{c.panNumber || c.panMasked || '—'}</td>
                   <td className="py-4 px-6">
                     <Badge color={c.kycStatus === 'submitted' ? 'amber' : c.kycStatus === 'in_review' ? 'blue' : 'gray'}>
                       {c.kycStatus?.replace(/_/g, ' ')}
@@ -214,7 +214,24 @@ export default function KycReviewPage() {
               <InfoRow label="Full Name"       value={selected.fullName} />
               <InfoRow label="Mobile Phone"    value={selected.mobile} />
               <InfoRow label="City & State"    value={`${selected.city || ''}, ${selected.state || ''}`} />
-              <InfoRow label="PAN Card"        value={<span className="font-mono font-bold text-[#0f172a]">{selected.panMasked || '—'}</span>} />
+              <InfoRow
+                label="PAN Card"
+                value={
+                  <span className="inline-flex items-center gap-2">
+                    <span className="font-mono font-bold text-[#0f172a]">{selected.panNumber || selected.panMasked || '—'}</span>
+                    {(selected.panNumber || selected.panMasked) && (
+                      <button
+                        type="button"
+                        onClick={() => navigator.clipboard?.writeText(selected.panNumber || selected.panMasked).catch(() => {})}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white hover:bg-emerald-50 border border-[#cbd5e1] text-[10px] font-bold text-[#475569] cursor-pointer"
+                        title="Copy PAN"
+                      >
+                        <Copy className="h-3 w-3" /> Copy
+                      </button>
+                    )}
+                  </span>
+                }
+              />
               {detail?.kyc?.nominee_name && (
                 <InfoRow label="Nominee Info"  value={`${detail.kyc.nominee_name}${detail.kyc.nominee_relation ? ` (${detail.kyc.nominee_relation})` : ''}`} />
               )}

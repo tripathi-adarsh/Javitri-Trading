@@ -120,6 +120,7 @@ export const api = {
       updateKyc:     (id, body, token)=> request(`/clients/${id}/kyc-status`,     { method: 'PATCH', body, headers: authHeader(token) }),
       assign:        (id, body, token)=> request(`/clients/${id}/assign`,         { method: 'PATCH', body, headers: authHeader(token) }),
       resetPassword: (id, body, token)=> request(`/clients/${id}/reset-password`, { method: 'PATCH', body, headers: authHeader(token) }),
+      sendWelcomeEmail: (id, body, token) => request(`/clients/${id}/send-welcome-email`, { method: 'POST', body, headers: authHeader(token) }),
       uploadDocuments: (id, formData, token) => {
         // FormData — do NOT set Content-Type (browser sets multipart boundary)
         return fetch(`${BASE}/clients/${id}/kyc-documents`, {
@@ -186,6 +187,14 @@ export const api = {
     paymentRequests: {
       list:         (token, qs = '')    => request(`/payment-requests?${qs}`,            { headers: authHeader(token) }),
       updateStatus: (id, body, token)   => request(`/payment-requests/${id}/status`,     { method: 'PATCH', body, headers: authHeader(token) }),
+    },
+
+    invoices: {
+      sources:     (token)             => request('/invoices/sources',                   { headers: authHeader(token) }),
+      list:        (token, qs = '')    => request(`/invoices?${qs}`,                     { headers: authHeader(token) }),
+      create:      (body, token)       => request('/invoices',                           { method: 'POST', body, headers: authHeader(token) }),
+      sendEmail:   (id, body, token)   => request(`/invoices/${id}/send-email`,          { method: 'POST', body, headers: authHeader(token) }),
+      pdfUrl:      (id, token)         => `${BASE}/invoices/${id}/pdf?token=${encodeURIComponent(token || '')}`,
     },
   },
 

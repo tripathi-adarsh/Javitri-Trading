@@ -63,6 +63,15 @@ router.patch('/:id/reset-password', authenticate, requireAdmin, [
   body('newPassword').optional({ nullable: true, checkFalsy: true }).isLength({ min: 8 }).withMessage('Password must be at least 8 characters'),
 ], validate, ctrl.resetClientPassword)
 
+// POST /api/v1/clients/:id/send-welcome-email — admin/super_admin only
+router.post('/:id/send-welcome-email', authenticate, requireAdmin, [
+  param('id').isUUID().withMessage('Invalid client ID'),
+  body('recipientEmail').optional({ nullable: true, checkFalsy: true }).isEmail().withMessage('Valid recipient email required'),
+  body('clientName').optional({ nullable: true, checkFalsy: true }).trim().isLength({ min: 2, max: 200 }),
+  body('paymentAmountINR').optional({ nullable: true, checkFalsy: true }).isFloat({ gt: 0 }).withMessage('Payment amount must be greater than 0'),
+  body('password').optional({ nullable: true, checkFalsy: true }).isLength({ min: 8 }).withMessage('Password must be at least 8 characters'),
+], validate, ctrl.sendWelcomeEmail)
+
 // POST /api/v1/clients/:id/kyc-documents — public (client uploads their own docs after registration)
 // Also accepts authenticated admin/employee uploads
 const kycDocRateLimit = rateLimit({

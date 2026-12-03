@@ -30,8 +30,12 @@ const ClientKYC = sequelize.define('ClientKYC', {
     type:      DataTypes.TEXT,
     allowNull: true,   // may be collected later
   },
+  pan_number: {
+    type:      DataTypes.STRING(15),
+    allowNull: true,
+  },
   pan_masked: {
-    // e.g. "ABCDE****F" — safe to display in UI
+    // Stores full PAN number for admin & client display
     type:      DataTypes.STRING(15),
     allowNull: true,
   },

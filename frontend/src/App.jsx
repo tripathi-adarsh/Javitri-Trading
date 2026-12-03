@@ -37,6 +37,7 @@ import PlanRequestsPage      from './pages/admin/PlanRequestsPage.jsx'
 import PaymentRequestsPage   from './pages/admin/PaymentRequestsPage.jsx'
 import PayoutReportsPage     from './pages/admin/PayoutReportsPage.jsx'
 import ContactMessagesPage   from './pages/admin/ContactMessagesPage.jsx'
+import InvoicesPage          from './pages/admin/InvoicesPage.jsx'
 
 // ── Guards & stubs ────────────────────────────────────────────────────────────
 function AuthLoadingScreen() {
@@ -115,6 +116,7 @@ function AppRoutes() {
               <Route path="plan-requests"      element={<PlanRequestsPage />} />
               <Route path="payment-requests"   element={<PaymentRequestsPage />} />
               <Route path="payout-reports"     element={<PayoutReportsPage />} />
+              <Route path="invoices"           element={<AdminRoute allowedRoles={['admin', 'super_admin']}><InvoicesPage /></AdminRoute>} />
               <Route path="contact-messages"   element={<ContactMessagesPage />} />
               <Route path="kyc-review"         element={<KycReviewPage />} />
               <Route path="plans"              element={<AdminPlansPage />} />

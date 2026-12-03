@@ -14,6 +14,7 @@ const {
   User,
 } = require('../models/index')
 const { audit } = require('../utils/auditLogger')
+const { resolveFullPan, resolveFullAccountNumber } = require('../utils/encryption')
 const {
   toISTDateISO,
   getPlanWindow,
@@ -58,8 +59,8 @@ async function findClientForUser(user) {
   return Client.findOne({
     where: { [Op.or]: conditions },
     include: [
-      { model: ClientKYC, as: 'kyc', attributes: ['verification_status', 'verified_at', 'pan_masked', 'nominee_name', 'nominee_relation', 'nominee_mobile', 'rejection_reason'] },
-      { model: ClientBankAccount, as: 'bankAccounts', attributes: ['id', 'account_holder_name', 'bank_name', 'account_number_masked', 'ifsc_code', 'verification_status', 'is_primary'] },
+      { model: ClientKYC, as: 'kyc', attributes: ['verification_status', 'verified_at', 'pan_number', 'pan_masked', 'encrypted_pan', 'nominee_name', 'nominee_relation', 'nominee_mobile', 'rejection_reason'] },
+      { model: ClientBankAccount, as: 'bankAccounts', attributes: ['id', 'account_holder_name', 'bank_name', 'account_number', 'account_number_masked', 'encrypted_account_number', 'ifsc_code', 'verification_status', 'is_primary'] },
       {
         model: Employee,
         as: 'originatingEmployee',
@@ -281,19 +282,24 @@ exports.getMyProfile = async (req, res, next) => {
           status: client.status,
           kycStatus,
           kycRejectionReason: client.kyc?.rejection_reason || null,
-          panMasked: client.kyc?.pan_masked || null,
+          panNumber: resolveFullPan(client.kyc),
+          panMasked: resolveFullPan(client.kyc),
           nomineeName: client.kyc?.nominee_name || null,
           nomineeRelation: client.kyc?.nominee_relation || null,
           nomineeMobile: client.kyc?.nominee_mobile || null,
-          bankAccounts: (client.bankAccounts || []).map(b => ({
-            id: b.id,
-            accountHolderName: b.account_holder_name,
-            bankName: b.bank_name,
-            accountNumberMasked: b.account_number_masked,
-            ifscCode: b.ifsc_code,
-            verificationStatus: b.verification_status,
-            isPrimary: b.is_primary,
-          })),
+          bankAccounts: (client.bankAccounts || []).map(b => {
+            const fullAcc = resolveFullAccountNumber(b)
+            return {
+              id: b.id,
+              accountHolderName: b.account_holder_name,
+              bankName: b.bank_name,
+              accountNumber: fullAcc,
+              accountNumberMasked: fullAcc,
+              ifscCode: b.ifsc_code,
+              verificationStatus: b.verification_status,
+              isPrimary: b.is_primary,
+            }
+          }),
           accountManager: client.originatingEmployee?.user
             ? {
                 code: client.originatingEmployee.employee_code,
@@ -605,7 +611,7 @@ exports.listPaymentRequests = async (req, res, next) => {
       attributes: ['id', 'registration_id', 'full_name', 'mobile', 'email', 'originating_employee_id', 'wallet_balance_paise'],
       include: [
         { model: ClientKYC, as: 'kyc', attributes: ['verification_status'] },
-        { model: ClientBankAccount, as: 'bankAccounts', attributes: ['account_holder_name', 'bank_name', 'account_number_masked', 'ifsc_code', 'is_primary'] },
+        { model: ClientBankAccount, as: 'bankAccounts', attributes: ['account_holder_name', 'bank_name', 'account_number', 'account_number_masked', 'encrypted_account_number', 'ifsc_code', 'is_primary'] },
       ],
     }
 
@@ -657,7 +663,8 @@ exports.listPaymentRequests = async (req, res, next) => {
             bankInfo: bank ? {
               accountHolderName: bank.account_holder_name,
               bankName: bank.bank_name,
-              accountNumberMasked: bank.account_number_masked,
+              accountNumber: resolveFullAccountNumber(bank),
+              accountNumberMasked: resolveFullAccountNumber(bank),
               ifscCode: bank.ifsc_code,
             } : null,
             planRequestId: r.plan_request_id,
