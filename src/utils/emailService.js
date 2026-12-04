@@ -1,6 +1,8 @@
 'use strict'
 const nodemailer = require('nodemailer')
+const MailComposer = require('nodemailer/lib/mail-composer')
 const { COMPANY, fmtRs, amountInWordsPaise } = require('./invoicePdf')
+const { appendToSentFolder } = require('./imapSentSaver')
 
 function escHtml(str) {
   return String(str ?? '')
@@ -25,9 +27,39 @@ function getEmailConfig() {
   return { host, port, secure, user, pass, fromEmail, fromName }
 }
 
+function getImapConfig() {
+  const smtpCfg = getEmailConfig()
+  const saveSentRaw = process.env.IMAP_SAVE_SENT?.trim().toLowerCase()
+  const enabled = saveSentRaw === undefined
+    ? true
+    : !['false', '0', 'no', 'off'].includes(saveSentRaw)
+
+  let host = process.env.IMAP_HOST?.trim()
+  if (!host && smtpCfg.host && /^smtp\./i.test(smtpCfg.host)) {
+    host = smtpCfg.host.replace(/^smtp\./i, 'imap.')
+  }
+
+  const port = parseInt(process.env.IMAP_PORT || '993', 10)
+  const secure = process.env.IMAP_SECURE !== undefined
+    ? process.env.IMAP_SECURE === 'true'
+    : port === 993
+  const user = process.env.IMAP_USER?.trim() || smtpCfg.user
+  const pass = process.env.IMAP_PASS !== undefined && process.env.IMAP_PASS !== ''
+    ? process.env.IMAP_PASS
+    : smtpCfg.pass
+  const sentFolder = process.env.IMAP_SENT_FOLDER?.trim() || ''
+
+  return { enabled, host, port, secure, user, pass, sentFolder }
+}
+
 function isEmailConfigured() {
   const cfg = getEmailConfig()
   return Boolean(cfg.host && cfg.user && cfg.pass)
+}
+
+function isImapConfigured() {
+  const cfg = getImapConfig()
+  return Boolean(cfg.enabled && cfg.host && cfg.user && cfg.pass)
 }
 
 function createTransporter() {
@@ -51,9 +83,58 @@ function createTransporter() {
   })
 }
 
+function buildRawEmailBuffer(mailOptions) {
+  return new Promise((resolve, reject) => {
+    const composer = new MailComposer(mailOptions)
+    composer.compile().build((err, message) => {
+      if (err) return reject(err)
+      resolve(message)
+    })
+  })
+}
+
+async function saveCopyToSentFolder(mailOptions) {
+  const imapCfg = getImapConfig()
+  if (!imapCfg.enabled || !imapCfg.host || !imapCfg.user || !imapCfg.pass) {
+    return { sentFolderSaved: false, sentFolder: null }
+  }
+
+  try {
+    const rawBuffer = await buildRawEmailBuffer(mailOptions)
+    const { sentFolder } = await appendToSentFolder(rawBuffer, imapCfg)
+    return { sentFolderSaved: true, sentFolder }
+  } catch (err) {
+    console.warn(`[emailService] Email delivered via SMTP, but failed to save copy to IMAP Sent folder: ${err.message}`)
+    return {
+      sentFolderSaved: false,
+      sentFolder: null,
+      sentFolderError: err.message,
+    }
+  }
+}
+
+async function sendAndArchiveEmail(mailOptions, cfg) {
+  const transporter = createTransporter()
+  const datedOptions = {
+    ...mailOptions,
+    date: mailOptions.date || new Date(),
+  }
+  const info = await transporter.sendMail(datedOptions)
+  const sentMeta = await saveCopyToSentFolder({
+    ...datedOptions,
+    ...(info?.messageId ? { messageId: info.messageId } : {}),
+  })
+
+  return {
+    messageId: info?.messageId,
+    from: cfg.fromEmail,
+    to: datedOptions.to,
+    ...sentMeta,
+  }
+}
+
 async function sendInvoiceEmail({ to, invoice, pdfBuffer, filename }) {
   const cfg = getEmailConfig()
-  const transporter = createTransporter()
 
   const isGst = invoice.invoice_type === 'gst'
   const invoiceLabel = isGst ? 'Tax Invoice' : 'Payment Invoice'
@@ -166,7 +247,7 @@ async function sendInvoiceEmail({ to, invoice, pdfBuffer, filename }) {
     </div>
   `
 
-  const info = await transporter.sendMail({
+  return sendAndArchiveEmail({
     from: `"${cfg.fromName}" <${cfg.fromEmail}>`,
     replyTo: COMPANY.email,
     to,
@@ -180,13 +261,7 @@ async function sendInvoiceEmail({ to, invoice, pdfBuffer, filename }) {
         contentType: 'application/pdf',
       },
     ],
-  })
-
-  return {
-    messageId: info.messageId,
-    from: cfg.fromEmail,
-    to,
-  }
+  }, cfg)
 }
 
 function buildClientWelcomeEmailContent({
@@ -311,7 +386,6 @@ async function sendClientWelcomeEmail({
   websiteUrl = 'https://www.javitritrading.com',
 }) {
   const cfg = getEmailConfig()
-  const transporter = createTransporter()
   const { subject, text, html } = buildClientWelcomeEmailContent({
     clientName,
     paymentAmountINR,
@@ -320,25 +394,22 @@ async function sendClientWelcomeEmail({
     websiteUrl,
   })
 
-  const info = await transporter.sendMail({
+  return sendAndArchiveEmail({
     from: `"${cfg.fromName}" <${cfg.fromEmail}>`,
     replyTo: COMPANY.email,
     to,
     subject,
     text,
     html,
-  })
-
-  return {
-    messageId: info.messageId,
-    from: cfg.fromEmail,
-    to,
-  }
+  }, cfg)
 }
 
 module.exports = {
   getEmailConfig,
+  getImapConfig,
   isEmailConfigured,
+  isImapConfigured,
+  saveCopyToSentFolder,
   sendInvoiceEmail,
   buildClientWelcomeEmailContent,
   sendClientWelcomeEmail,
