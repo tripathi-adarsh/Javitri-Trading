@@ -101,6 +101,9 @@ async function saveCopyToSentFolder(mailOptions) {
 
   try {
     const rawBuffer = await buildRawEmailBuffer(mailOptions)
+    if (!Buffer.isBuffer(rawBuffer) || rawBuffer.length === 0) {
+      throw new Error('MailComposer produced an empty MIME buffer')
+    }
     const { sentFolder } = await appendToSentFolder(rawBuffer, imapCfg)
     return { sentFolderSaved: true, sentFolder }
   } catch (err) {

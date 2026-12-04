@@ -87,7 +87,8 @@ function selectSentMailbox(listEntries, preferredFolder) {
     const exactOrCaseMatch = selectable.find(
       e => e.name.toLowerCase() === target.toLowerCase()
     )
-    return exactOrCaseMatch ? exactOrCaseMatch.name : target
+    if (exactOrCaseMatch) return exactOrCaseMatch.name
+    if (selectable.length === 0) return target
   }
 
   const specialUseSent = selectable.find(
@@ -102,6 +103,10 @@ function selectSentMailbox(listEntries, preferredFolder) {
     if (found) return found.name
   }
 
+  if (preferredFolder && preferredFolder.trim()) {
+    return preferredFolder.trim()
+  }
+
   const usesInboxPrefix = entries.some(
     e => /^INBOX\./i.test(e.name) || e.delimiter === '.'
   )
@@ -110,7 +115,6 @@ function selectSentMailbox(listEntries, preferredFolder) {
 
 function normalizeCrlf(rawBuffer) {
   const buf = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(rawBuffer)
-  // Check if any bare LF exists before doing extra allocations
   let hasBareLf = false
   for (let i = 0; i < buf.length; i += 1) {
     if (buf[i] === 0x0a && (i === 0 || buf[i - 1] !== 0x0d)) {
@@ -133,6 +137,22 @@ function normalizeCrlf(rawBuffer) {
   return Buffer.concat(chunks)
 }
 
+function validateMimeMessage(rawBuffer) {
+  if (!Buffer.isBuffer(rawBuffer) || rawBuffer.length === 0) {
+    throw new Error('Cannot append empty email content to IMAP Sent folder.')
+  }
+  const sepIdx = rawBuffer.indexOf('\r\n\r\n')
+  if (sepIdx <= 0) {
+    throw new Error('Invalid RFC-2822 MIME message: missing header/body separator.')
+  }
+  const headersText = rawBuffer.subarray(0, sepIdx).toString('utf8')
+  const hasFrom = /^From:/im.test(headersText)
+  const hasSubjectOrTo = /^(Subject|To):/im.test(headersText)
+  if (!hasFrom || !hasSubjectOrTo) {
+    throw new Error('Invalid RFC-2822 MIME message: missing required From/Subject/To headers.')
+  }
+}
+
 /**
  * Minimal RFC 3501 IMAP client focused on LOGIN -> LIST -> APPEND (\Seen) -> LOGOUT.
  */
@@ -146,6 +166,7 @@ class ImapSession {
     this.lineQueue = []
     this.lineWaiter = null
     this.closedError = null
+    this.loggedOut = false
     this.tagSeq = 0
 
     if (typeof socket.setTimeout === 'function') {
@@ -167,7 +188,9 @@ class ImapSession {
     })
 
     socket.on('close', () => {
-      this._fail(new Error('IMAP connection closed unexpectedly'))
+      if (!this.loggedOut) {
+        this._fail(new Error('IMAP connection closed unexpectedly'))
+      }
     })
   }
 
@@ -249,8 +272,7 @@ class ImapSession {
     const tag = `A${String(this.tagSeq).padStart(4, '0')}`
     const untagged = []
 
-    // Build initial chunk up to the first literal (if any)
-    let firstLiteralIdx = segments.findIndex(s => s.type === 'literal')
+    const firstLiteralIdx = segments.findIndex(s => s.type === 'literal')
     let header = `${tag} `
     const endBeforeLiteral = firstLiteralIdx === -1 ? segments.length : firstLiteralIdx
     for (let i = 0; i < endBeforeLiteral; i += 1) {
@@ -330,6 +352,8 @@ async function appendToSentFolder(rawMessageBuffer, imapConfig, options = {}) {
   }
 
   const normalizedBuffer = normalizeCrlf(rawMessageBuffer)
+  validateMimeMessage(normalizedBuffer)
+
   const createSocket = options.createSocket || defaultCreateSocket
   const socket = createSocket({ host, port, secure })
   const session = new ImapSession(socket, timeoutMs)
@@ -374,6 +398,7 @@ async function appendToSentFolder(rawMessageBuffer, imapConfig, options = {}) {
       }
     }
 
+    session.loggedOut = true
     try {
       await session.runCommand([{ type: 'text', text: 'LOGOUT' }])
     } catch {
@@ -391,6 +416,7 @@ module.exports = {
   parseListLine,
   selectSentMailbox,
   normalizeCrlf,
+  validateMimeMessage,
   quoteImapString,
   toImapArg,
   ImapSession,
