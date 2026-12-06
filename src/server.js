@@ -5,9 +5,9 @@ require('dotenv').config();
 
 const validateEnv = require('./utils/validateEnv');
 const app = require('./app');
-const { sequelize, PaymentRequest, KycDocumentFile, WalletTransaction, Invoice, ClientKYC, ClientBankAccount } = require('./models/index');
+const { sequelize, PaymentRequest, KycDocumentFile, WalletTransaction, Invoice, ClientKYC, ClientBankAccount, ClientPlanRequest } = require('./models/index');
 const { safeDecrypt } = require('./utils/encryption');
-const { startDailyWalletScheduler, toISTDateISO } = require('./utils/walletService');
+const { startDailyWalletScheduler, toISTDateISO, resolvePlanForPaymentRequest } = require('./utils/walletService');
 
 // Validate required environment variables
 validateEnv();
@@ -138,6 +138,38 @@ async function start() {
 
     await WalletTransaction.sync();
     await Invoice.sync();
+
+    // Backfill legacy payment_requests where plan_request_id is NULL
+    try {
+      const orphanReqs = await PaymentRequest.findAll({
+        where: { plan_request_id: null },
+        attributes: ['id', 'client_id', 'plan_request_id', 'payout_date', 'created_at'],
+      });
+      if (orphanReqs.length > 0) {
+        const clientIds = [...new Set(orphanReqs.map(r => r.client_id).filter(Boolean))];
+        const planReqs = await ClientPlanRequest.findAll({
+          where: { client_id: clientIds, payment_status: 'success' },
+        });
+        const plansByClient = new Map();
+        for (const pr of planReqs) {
+          if (!plansByClient.has(pr.client_id)) plansByClient.set(pr.client_id, []);
+          plansByClient.get(pr.client_id).push(pr);
+        }
+        let backfilledCount = 0;
+        for (const reqRow of orphanReqs) {
+          const matched = resolvePlanForPaymentRequest(plansByClient.get(reqRow.client_id) || [], reqRow);
+          if (matched) {
+            await reqRow.update({ plan_request_id: matched.id });
+            backfilledCount += 1;
+          }
+        }
+        if (backfilledCount > 0) {
+          console.log(`✓ Backfilled plan_request_id for ${backfilledCount} legacy payment request(s)`);
+        }
+      }
+    } catch (prBackfillErr) {
+      console.warn('⚠ PaymentRequest plan_request_id backfill skipped:', prBackfillErr.message);
+    }
 
     if (process.env.NODE_ENV === 'development') {
       await sequelize.query('SELECT 1');

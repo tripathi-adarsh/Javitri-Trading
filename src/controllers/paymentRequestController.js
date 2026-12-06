@@ -22,6 +22,7 @@ const {
   getReservedAmountsByClientIds,
   getWalletTotalsByClientIds,
   getNextWalletScheduleInfo,
+  resolvePlanForPaymentRequest,
 } = require('../utils/walletService')
 
 function todayISO() {
@@ -243,12 +244,14 @@ exports.getMyProfile = async (req, res, next) => {
 
       if (reqItem.has_open_issue) openIssuesCount += 1
 
+      const matchedPlan = reqItem.planRequest || resolvePlanForPaymentRequest(planRequests, reqItem)
+
       return {
         id: reqItem.id,
         requestNumber: reqItem.request_number,
-        planRequestId: reqItem.plan_request_id,
-        planName: reqItem.planRequest?.plan_name || 'Wallet Withdrawal',
-        planRequestNumber: reqItem.planRequest?.request_number || null,
+        planRequestId: reqItem.plan_request_id || matchedPlan?.id || null,
+        planName: matchedPlan?.plan_name || 'Wallet Withdrawal',
+        planRequestNumber: matchedPlan?.request_number || null,
         requestType: reqItem.request_type,
         payoutDate: pDate,
         amountPaise: amt,
@@ -442,15 +445,22 @@ exports.createMyPaymentRequest = async (req, res, next) => {
       })
     }
 
-    // Optional planRequestId validation if provided
+    // Resolve planRequestId: use validated selected plan, or automatically link client's active paid plan
     let resolvedPlanRequestId = null
     if (planRequestId) {
-      const matchedPlan = planRequests.find(p => p.id === planRequestId)
+      const matchedPlan = activePaidPlans.find(p => p.id === planRequestId)
       if (!matchedPlan) {
         await t.rollback()
-        return res.status(404).json({ success: false, message: 'Selected plan was not found on your profile.' })
+        return res.status(404).json({ success: false, message: 'Selected active plan was not found on your profile.' })
       }
       resolvedPlanRequestId = matchedPlan.id
+    } else {
+      const sortedActive = [...activePaidPlans]
+        .filter(p => p.status === 'active' && !p.upgraded_to_request_id)
+        .sort((a, b) => new Date(b.payment_marked_at || b.created_at || 0) - new Date(a.payment_marked_at || a.created_at || 0))
+      const fallbackSorted = [...activePaidPlans]
+        .sort((a, b) => new Date(b.payment_marked_at || b.created_at || 0) - new Date(a.payment_marked_at || a.created_at || 0))
+      resolvedPlanRequestId = (sortedActive[0] || fallbackSorted[0])?.id || null
     }
 
     // Strict Daily Limit: maximum 1 payout request per client per calendar day (IST)
@@ -552,6 +562,7 @@ exports.createMyPaymentRequest = async (req, res, next) => {
         paymentRequest: {
           id: created.id,
           requestNumber: created.request_number,
+          planRequestId: created.plan_request_id,
           payoutDate: created.payout_date,
           status: created.status,
           amountPaise: Number(created.amount_paise),
@@ -679,6 +690,7 @@ exports.listPaymentRequests = async (req, res, next) => {
       include: [
         { model: ClientKYC, as: 'kyc', attributes: ['verification_status'] },
         { model: ClientBankAccount, as: 'bankAccounts', attributes: ['account_holder_name', 'bank_name', 'account_number', 'account_number_masked', 'encrypted_account_number', 'ifsc_code', 'is_primary'] },
+        { model: ClientPlanRequest, as: 'planRequests', attributes: ['id', 'request_number', 'plan_name', 'deal_amount', 'daily_amount', 'status', 'payment_status', 'payment_marked_at', 'upgraded_at', 'wallet_end_date', 'upgraded_to_request_id', 'created_at'] },
       ],
     }
 
@@ -736,6 +748,7 @@ exports.listPaymentRequests = async (req, res, next) => {
           const bank = r.client?.bankAccounts?.find(b => b.is_primary) || r.client?.bankAccounts?.[0] || null
           const walletBal = Number(r.client?.wallet_balance_paise || 0)
           const reservedBal = Number(reservedMap[r.client_id] || 0)
+          const matchedPlan = r.planRequest || resolvePlanForPaymentRequest(r.client?.planRequests || [], r)
           return {
             id: r.id,
             requestNumber: r.request_number,
@@ -755,10 +768,10 @@ exports.listPaymentRequests = async (req, res, next) => {
               accountNumberMasked: resolveFullAccountNumber(bank),
               ifscCode: bank.ifsc_code,
             } : null,
-            planRequestId: r.plan_request_id,
-            planName: r.planRequest?.plan_name || 'Wallet Withdrawal',
-            planRequestNumber: r.planRequest?.request_number || null,
-            planDealAmountPaise: r.planRequest?.deal_amount ? Number(r.planRequest.deal_amount) : null,
+            planRequestId: r.plan_request_id || matchedPlan?.id || null,
+            planName: matchedPlan?.plan_name || 'Wallet Withdrawal',
+            planRequestNumber: matchedPlan?.request_number || null,
+            planDealAmountPaise: matchedPlan?.deal_amount ? Number(matchedPlan.deal_amount) : null,
             requestType: r.request_type,
             payoutDate: r.payout_date || (r.created_at ? toISTDateISO(new Date(r.created_at)) : null),
             amountPaise: Number(r.amount_paise),

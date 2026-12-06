@@ -4,7 +4,7 @@ const { Op }  = require('sequelize')
 const { sequelize, Client, ClientKYC, ClientBankAccount, ClientPlanRequest, DailyPayout, PaymentRequest, Plan, Employee, User } = require('../models/index')
 const { audit } = require('../utils/auditLogger')
 const { ensureClientUserAccount } = require('../utils/clientAccount')
-const { syncDailyWalletPayouts, getWalletTotalsByClientIds, toISTDateISO, getIST9AMDate, addDaysISO } = require('../utils/walletService')
+const { syncDailyWalletPayouts, getWalletTotalsByClientIds, resolvePlanForPaymentRequest, toISTDateISO, getIST9AMDate, addDaysISO } = require('../utils/walletService')
 const { resolveFullAccountNumber } = require('../utils/encryption')
 const { buildPayoutLedgerPdfBuffer } = require('../utils/payoutLedgerPdf')
 
@@ -900,7 +900,7 @@ async function buildPayoutReportData({ startDate, endDate, clientId, search, use
           attributes: ['id', 'full_name', 'registration_id', 'mobile', 'email', 'originating_employee_id'],
           include: [{
             model: ClientPlanRequest, as: 'planRequests',
-            attributes: ['plan_name', 'payment_status', 'status', 'upgraded_to_request_id'],
+            attributes: ['id', 'request_number', 'plan_name', 'status', 'payment_status', 'payment_marked_at', 'upgraded_at', 'wallet_end_date', 'upgraded_to_request_id', 'created_at'],
             where: { payment_status: 'success' },
             required: false,
           }],
@@ -975,10 +975,7 @@ async function buildPayoutReportData({ startDate, endDate, clientId, search, use
     const c = pr.client
     const empId = pr.planRequest?.assigned_employee_id || c?.originating_employee_id
     const emp = empId ? empMap.get(empId) : null
-    const activePlanNames = (c?.planRequests || [])
-      .filter(pl => pl.status === 'active' && !pl.upgraded_to_request_id)
-      .map(pl => pl.plan_name)
-      .filter(Boolean)
+    const resolvedPlan = pr.planRequest || resolvePlanForPaymentRequest(c?.planRequests || [], pr)
 
     records.push({
       id:             pr.id,
@@ -988,7 +985,7 @@ async function buildPayoutReportData({ startDate, endDate, clientId, search, use
       transactionRef: pr.admin_transaction_ref || null,
       paymentMethod:  pr.payment_mode || null,
       requestNumber:  pr.request_number || '—',
-      planName:       pr.planRequest?.plan_name || (activePlanNames.length ? activePlanNames.join(', ') : 'Wallet Payout'),
+      planName:       resolvedPlan?.plan_name || 'Wallet Payout',
       clientId:       c?.id || pr.client_id,
       clientName:     c?.full_name || 'Unknown',
       registrationId: c?.registration_id || '—',

@@ -57,6 +57,7 @@ export default function ClientDashboardPage() {
   const [showProfile, setShowProfile]   = useState(false)
 
   // Payout Request Form State
+  const [selectedPlanRequestId, setSelectedPlanRequestId] = useState('')
   const [amountINR, setAmountINR]             = useState('')
   const [paymentMode, setPaymentMode]         = useState('bank_transfer')
   const [clientReference, setClientReference] = useState('')
@@ -106,8 +107,15 @@ export default function ClientDashboardPage() {
   const eligibility = data?.eligibility || {}
   const summary = data?.summary || {}
   const plans = data?.plans || []
+  const activePaidPlans = plans.filter(p => p.status === 'active' && p.paymentStatus === 'success' && !p.upgradedToRequestId)
   const paymentRequests = data?.paymentRequests || []
   const walletTransactions = wallet.transactions || []
+
+  useEffect(() => {
+    if (activePaidPlans.length > 0 && !activePaidPlans.some(p => p.id === selectedPlanRequestId)) {
+      setSelectedPlanRequestId(activePaidPlans[0].id)
+    }
+  }, [plans, selectedPlanRequestId])
 
   const walletBalancePaise = Number(wallet.balancePaise || 0)
   const reservedPaise = Number(wallet.reservedPaise || 0)
@@ -169,6 +177,7 @@ export default function ClientDashboardPage() {
     try {
       const res = await api.clientPortal.createPaymentRequest({
         requestType: 'payout_request',
+        planRequestId: selectedPlanRequestId || activePaidPlans[0]?.id || undefined,
         amountINR: parsedAmountINR,
         paymentMode,
         clientReference: clientReference.trim() || undefined,
@@ -461,6 +470,23 @@ export default function ClientDashboardPage() {
                 </div>
               ) : (
                 <form onSubmit={handlePaymentRequestSubmit} className="space-y-3">
+                  {activePaidPlans.length > 1 && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#475569] uppercase mb-1">Active Plan</label>
+                      <select
+                        value={selectedPlanRequestId}
+                        disabled={!isEligibleToRequest}
+                        onChange={e => setSelectedPlanRequestId(e.target.value)}
+                        className="w-full rounded-xl px-3.5 py-2.5 text-xs font-semibold disabled:opacity-60 disabled:cursor-not-allowed"
+                      >
+                        {activePaidPlans.map(p => (
+                          <option key={p.id} value={p.id}>
+                            {p.planName} ({p.requestNumber})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-[11px] font-bold text-[#475569] uppercase">Amount (₹)</label>

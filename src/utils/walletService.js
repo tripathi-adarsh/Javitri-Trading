@@ -405,6 +405,60 @@ function startDailyWalletScheduler() {
   return schedulerHandle
 }
 
+/**
+ * Resolves which ClientPlanRequest was active at the time of a PaymentRequest.
+ * Used both to backfill legacy NULL plan_request_id rows and to display the
+ * accurate historical plan even after a client upgrades to a higher plan.
+ */
+function resolvePlanForPaymentRequest(planRequests = [], paymentReq = {}) {
+  if (!Array.isArray(planRequests) || planRequests.length === 0) return null
+  if (paymentReq.plan_request_id) {
+    const exact = planRequests.find(p => p.id === paymentReq.plan_request_id)
+    if (exact) return exact
+  }
+
+  const paidPlans = planRequests
+    .filter(p => p.payment_status === 'success' && p.status !== 'cancelled')
+    .sort((a, b) => {
+      const aTime = new Date(a.payment_marked_at || a.created_at || 0).getTime()
+      const bTime = new Date(b.payment_marked_at || b.created_at || 0).getTime()
+      return aTime - bTime
+    })
+
+  if (paidPlans.length === 0) return null
+
+  const reqTime = paymentReq.created_at
+    ? new Date(paymentReq.created_at).getTime()
+    : (paymentReq.payout_date ? new Date(`${paymentReq.payout_date}T12:00:00+05:30`).getTime() : Date.now())
+
+  // 1. Exact window match: activated on/before reqTime and not yet upgraded at reqTime
+  const windowMatch = paidPlans.find(p => {
+    const startAt = new Date(p.payment_marked_at || p.created_at || 0).getTime()
+    const endAt = p.upgraded_at ? new Date(p.upgraded_at).getTime() : Infinity
+    return reqTime >= startAt && reqTime <= endAt
+  })
+  if (windowMatch) return windowMatch
+
+  // 2. Date-only fallback when payout_date is present
+  if (paymentReq.payout_date) {
+    const pDate = String(paymentReq.payout_date)
+    const dateMatch = paidPlans.find(p => {
+      const startISO = toISTDateISO(new Date(p.payment_marked_at || p.created_at || 0))
+      const endISO = p.wallet_end_date
+        ? String(p.wallet_end_date)
+        : (p.upgraded_at ? toISTDateISO(new Date(p.upgraded_at)) : '9999-12-31')
+      return pDate >= startISO && pDate <= endISO
+    })
+    if (dateMatch) return dateMatch
+  }
+
+  // 3. Latest plan started on or before reqTime, else earliest paid plan
+  const startedBefore = paidPlans.filter(p => new Date(p.payment_marked_at || p.created_at || 0).getTime() <= reqTime)
+  if (startedBefore.length > 0) return startedBefore[startedBefore.length - 1]
+
+  return paidPlans[0]
+}
+
 module.exports = {
   toISTDateISO,
   getIST9AMDate,
@@ -417,4 +471,5 @@ module.exports = {
   getWalletTotalsByClientIds,
   getNextWalletScheduleInfo,
   startDailyWalletScheduler,
+  resolvePlanForPaymentRequest,
 }
