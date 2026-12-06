@@ -33,6 +33,7 @@ router.post('/', registrationLimiter, [
   body('pan').optional().matches(/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/).withMessage('Invalid PAN format'),
   body('ifscCode').optional().matches(/^[A-Za-z]{4}0[A-Za-z0-9]{6}$/i).withMessage('Invalid IFSC format'),
   body('clientType').optional().isIn(['individual', 'business']),
+  body('transactionId').optional({ nullable: true, checkFalsy: true }).trim().isLength({ max: 200 }).withMessage('Transaction ID too long'),
 ], validate, ctrl.registerClient)
 
 // GET /api/v1/clients — admin or employee (employee sees own clients)

@@ -36,11 +36,11 @@ All figures termed "proposed daily figures", "illustrative calculations", or "as
   {
     id: 'plan-duration',
     title: '3. Plan Duration & Trading Day Mechanics',
-    content: `Where legally executed and agreed in writing, a standard plan cycle spans a term of 90 active trading days.
+    content: `Where legally executed and agreed in writing, a standard plan cycle spans a 3-month active tenure.
 
-The official commencement date, schedule milestones, and maturity settlement date are clearly defined in each customer's signed contract before onboarding.
+The official commencement date, schedule milestones, and cycle completion date are clearly defined in each customer's signed contract before onboarding.
 
-The 90-day term pertains exclusively to official exchange trading sessions (Monday through Friday), excluding weekends, exchange clearing holidays, and official national holidays as codified in the agreement.`,
+The tenure pertains exclusively to official exchange trading sessions (Monday through Friday), excluding weekends, exchange clearing holidays, and official national holidays as codified in the agreement.`,
   },
   {
     id: 'payout-schedule',
@@ -66,16 +66,12 @@ Any adjustment of prior disbursements against principal is computed transparentl
   },
   {
     id: 'maturity-settlement',
-    title: '6. Maturity Settlement & Principal Resolution',
-    content: `The definitive maturity date and conditions governing the final return or reinvestment of principal are specified in the executed agreement.
+    title: '6. Tenure Completion & Plan Upgrades',
+    content: `Upon completion of the 3-month plan tenure, scheduled Monday-to-Friday daily payouts conclude. The base amount paid for the plan is not returned separately after completion of the 3-month tenure; the daily payouts credited during the active cycle constitute the plan payout.
 
-The contract outlines:
-• Net settlement calculation
-• Electronic bank transfer procedures (NEFT/RTGS/IMPS)
-• Statutory tax deductions if applicable (TDS/GST)
-• Dispute escalation protocol
+Clients wishing to move to a higher tier or continue participation may opt to upgrade their active plan or subscribe to a new plan through official corporate channels.
 
-All statements regarding capital return comply strictly with Indian contractual law.`,
+All payout records and electronic bank transfers (NEFT/RTGS/IMPS), along with any statutory tax deductions (TDS/GST) where applicable, comply strictly with Indian contractual law.`,
   },
   {
     id: 'risk-disclosure',

@@ -115,6 +115,26 @@ async function start() {
         { replacements: { today: toISTDateISO() } }
       );
     }
+    await ensureColumn('client_plan_requests', 'wallet_end_date', {
+      type: DataTypes.DATEONLY,
+      allowNull: true,
+    });
+    await ensureColumn('client_plan_requests', 'upgraded_from_request_id', {
+      type: DataTypes.UUID,
+      allowNull: true,
+    });
+    await ensureColumn('client_plan_requests', 'upgraded_to_request_id', {
+      type: DataTypes.UUID,
+      allowNull: true,
+    });
+    await ensureColumn('client_plan_requests', 'upgraded_at', {
+      type: DataTypes.DATE,
+      allowNull: true,
+    });
+    await ensureColumn('client_plan_requests', 'upgrade_difference_amount', {
+      type: DataTypes.BIGINT.UNSIGNED,
+      allowNull: true,
+    });
 
     await WalletTransaction.sync();
     await Invoice.sync();

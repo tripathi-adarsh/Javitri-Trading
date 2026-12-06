@@ -97,6 +97,16 @@ exports.getMyProfile = async (req, res, next) => {
             attributes: ['id', 'employee_code'],
             include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name', 'phone'] }],
           },
+          {
+            model: ClientPlanRequest,
+            as: 'upgradedFrom',
+            attributes: ['id', 'request_number', 'plan_name', 'plan_slug', 'deal_amount', 'daily_amount'],
+          },
+          {
+            model: ClientPlanRequest,
+            as: 'upgradedTo',
+            attributes: ['id', 'request_number', 'plan_name', 'plan_slug', 'deal_amount', 'daily_amount', 'status', 'payment_status', 'upgraded_at'],
+          },
         ],
         order: [['created_at', 'DESC']],
       }),
@@ -135,7 +145,7 @@ exports.getMyProfile = async (req, res, next) => {
       if (pr.payment_status === 'success') {
         totalPlanPaidPaise += Number(pr.payment_amount || pr.deal_amount || 0)
       }
-      if (pr.status === 'active' || pr.payment_status === 'success') {
+      if (pr.status === 'active' && pr.payment_status === 'success' && !pr.upgraded_to_request_id) {
         activePlans += 1
       }
 
@@ -156,6 +166,29 @@ exports.getMyProfile = async (req, res, next) => {
         payoutEndDate: windowInfo?.expiresDateISO || null,
         paymentNotes: pr.payment_notes,
         status: pr.status,
+        upgradedFromRequestId: pr.upgraded_from_request_id || null,
+        upgradedToRequestId: pr.upgraded_to_request_id || null,
+        upgradedAt: pr.upgraded_at || null,
+        walletEndDate: pr.wallet_end_date || null,
+        upgradeDifferencePaise: pr.upgrade_difference_amount ? Number(pr.upgrade_difference_amount) : null,
+        upgradedFrom: pr.upgradedFrom ? {
+          id: pr.upgradedFrom.id,
+          requestNumber: pr.upgradedFrom.request_number,
+          planSlug: pr.upgradedFrom.plan_slug,
+          planName: pr.upgradedFrom.plan_name,
+          dealAmountPaise: Number(pr.upgradedFrom.deal_amount || 0),
+          dailyAmountPaise: Number(pr.upgradedFrom.daily_amount || 0),
+        } : null,
+        upgradedTo: pr.upgradedTo ? {
+          id: pr.upgradedTo.id,
+          requestNumber: pr.upgradedTo.request_number,
+          planSlug: pr.upgradedTo.plan_slug,
+          planName: pr.upgradedTo.plan_name,
+          dealAmountPaise: Number(pr.upgradedTo.deal_amount || 0),
+          dailyAmountPaise: Number(pr.upgradedTo.daily_amount || 0),
+          status: pr.upgradedTo.status,
+          paymentStatus: pr.upgradedTo.payment_status,
+        } : null,
         totalPayoutReceivedPaise: planPayoutSum,
         payoutCount: payouts.length,
         payouts: payouts.map(p => ({

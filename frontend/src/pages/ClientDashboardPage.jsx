@@ -3,9 +3,10 @@ import { useNavigate, Link } from 'react-router-dom'
 import {
   User, Wallet, TrendingUp, RefreshCw, LogOut, Send, KeyRound,
   AlertCircle, Plus, MessageSquareWarning, ArrowDownLeft, ArrowUpRight,
-  Lock, Clock, CheckCircle2, XCircle, ChevronDown, ChevronUp
+  Lock, Clock, CheckCircle2, XCircle, ChevronDown, ChevronUp, ArrowUpCircle, X
 } from 'lucide-react'
 import Badge from '../components/ui/Badge.jsx'
+import CompanyBankCard from '../components/CompanyBankCard.jsx'
 import { api } from '../utils/api.js'
 import { useTrading } from '../context/TradingContext.jsx'
 
@@ -74,6 +75,13 @@ export default function ClientDashboardPage() {
   const [newPassword, setNewPassword]         = useState('')
   const [pwdBusy, setPwdBusy]                 = useState(false)
   const [pwdFeedback, setPwdFeedback]         = useState({ type: '', msg: '' })
+
+  // Plan Upgrade & Pending Payment UTR State
+  const [upgradePlanTarget, setUpgradePlanTarget] = useState(null)
+  const [utrEditPlanId, setUtrEditPlanId]         = useState(null)
+  const [utrDraft, setUtrDraft]                   = useState('')
+  const [utrSaving, setUtrSaving]                 = useState(false)
+  const [utrMsg, setUtrMsg]                       = useState('')
 
   const loadProfile = useCallback(async () => {
     if (!token) return
@@ -257,6 +265,24 @@ export default function ClientDashboardPage() {
   }
 
   const lockMessage = getLockMessage()
+
+  const handleSavePendingUtr = async (e, planId) => {
+    e.preventDefault()
+    if (!utrDraft.trim()) return
+    setUtrSaving(true)
+    setUtrMsg('')
+    try {
+      await api.clientPortal.updatePlanTransaction(planId, { transactionId: utrDraft.trim() }, token)
+      setUtrEditPlanId(null)
+      setUtrDraft('')
+      setUtrMsg('Transaction / UTR ID saved.')
+      loadProfile()
+    } catch (err) {
+      alert(err.message || 'Could not save Transaction / UTR ID')
+    } finally {
+      setUtrSaving(false)
+    }
+  }
 
   return (
     <div className="min-h-screen bg-[#f8fafc] py-4 sm:py-8 px-3 sm:px-6 lg:px-8">
@@ -769,37 +795,129 @@ export default function ClientDashboardPage() {
                         <Plus className="h-3.5 w-3.5" /> Add Plan
                       </Link>
                     </div>
-                    {plans.map(plan => (
-                      <div key={plan.id} className="rounded-xl border border-[#e2e8f0] p-3.5 bg-white space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-extrabold text-[#0b1e3f]">{plan.planName}</span>
-                              {plan.requestNumber && (
-                                <span className="font-mono text-[11px] text-[#64748b]">{plan.requestNumber}</span>
+                    {plans.map(plan => {
+                      const pendingUpgrade = plans.find(
+                        p => p.upgradedFromRequestId === plan.id && p.status === 'pending'
+                      )
+                      const canUpgrade = plan.status === 'active' && plan.paymentStatus === 'success' && !plan.upgradedToRequestId && !pendingUpgrade
+
+                      return (
+                        <div key={plan.id} className="rounded-xl border border-[#e2e8f0] p-3.5 bg-white space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-extrabold text-[#0b1e3f]">{plan.planName}</span>
+                                {plan.requestNumber && (
+                                  <span className="font-mono text-[11px] text-[#64748b]">{plan.requestNumber}</span>
+                                )}
+                                {plan.upgradedFrom && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-[#1d4ed8] border border-blue-200">
+                                    Upgraded from {plan.upgradedFrom.planName}
+                                  </span>
+                                )}
+                                {plan.upgradedTo && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200">
+                                    Upgraded → {plan.upgradedTo.planName}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-[#475569] mt-1">
+                                Deal: <strong className="text-[#0b1e3f]">{fmtINR(plan.dealAmountPaise)}</strong>
+                                {' · '}Daily: <strong className="text-[#059669]">{fmtINR(plan.dailyAmountPaise)}</strong>
+                                {' (Mon–Fri)'}
+                              </p>
+                              {plan.upgradeDifferencePaise > 0 && (
+                                <p className="text-[11px] text-[#1d4ed8] font-semibold mt-0.5">
+                                  Upgrade Difference: {fmtINR(plan.upgradeDifferencePaise)}
+                                </p>
+                              )}
+                              {plan.payoutStartDate && plan.payoutEndDate && (
+                                <p className="text-[11px] text-[#64748b] mt-0.5">
+                                  Cycle: {fmtDate(plan.payoutStartDate)} – {fmtDate(plan.payoutEndDate)}
+                                  {plan.upgradedTo ? ' · Preserved Historical Record' : plan.status === 'completed' ? ' · Completed' : ''}
+                                </p>
                               )}
                             </div>
-                            <p className="text-xs text-[#475569] mt-1">
-                              Deal: <strong className="text-[#0b1e3f]">{fmtINR(plan.dealAmountPaise)}</strong>
-                              {' · '}Daily: <strong className="text-[#059669]">{fmtINR(plan.dailyAmountPaise)}</strong>
-                              {' (Mon–Fri)'}
-                            </p>
-                            {plan.payoutStartDate && plan.payoutEndDate && (
-                              <p className="text-[11px] text-[#64748b] mt-0.5">
-                                3-Month Cycle: {fmtDate(plan.payoutStartDate)} – {fmtDate(plan.payoutEndDate)}
-                                {plan.status === 'completed' ? ' · Completed' : ''}
-                              </p>
-                            )}
+                            <Badge color={PAY_BADGE[plan.paymentStatus] || 'gray'}>
+                              {plan.paymentStatus}
+                            </Badge>
                           </div>
-                          <Badge color={PAY_BADGE[plan.paymentStatus] || 'gray'}>
-                            {plan.paymentStatus}
-                          </Badge>
+
+                          {plan.transactionId && (
+                            <p className="text-[11px] text-[#64748b] font-mono">UTR / Ref: {plan.transactionId}</p>
+                          )}
+
+                          {pendingUpgrade && (
+                            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-[#92400e] font-semibold">
+                              Upgrade to <strong>{pendingUpgrade.planName}</strong> ({pendingUpgrade.requestNumber}) is pending payment verification.
+                            </div>
+                          )}
+
+                          {plan.paymentStatus === 'pending' && (
+                            <div className="pt-1 border-t border-[#f1f5f9] space-y-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (utrEditPlanId === plan.id) {
+                                    setUtrEditPlanId(null)
+                                  } else {
+                                    setUtrEditPlanId(plan.id)
+                                    setUtrDraft(plan.transactionId || '')
+                                  }
+                                }}
+                                className="text-[11px] font-bold text-[#1d4ed8] hover:underline cursor-pointer"
+                              >
+                                {utrEditPlanId === plan.id
+                                  ? 'Hide Bank & UTR Details'
+                                  : (plan.transactionId ? 'Update Payment UTR / View Bank Details' : 'Pay & Enter Transaction / UTR ID')}
+                              </button>
+
+                              {utrEditPlanId === plan.id && (
+                                <div className="space-y-3 pt-1">
+                                  <CompanyBankCard
+                                    amountLabel={fmtINR(plan.upgradeDifferencePaise || plan.dealAmountPaise)}
+                                    planName={plan.planName}
+                                    clientName={client?.fullName}
+                                  />
+                                  <form onSubmit={(e) => handleSavePendingUtr(e, plan.id)} className="flex gap-2">
+                                    <input
+                                      type="text"
+                                      required
+                                      value={utrDraft}
+                                      onChange={e => setUtrDraft(e.target.value)}
+                                      placeholder="Enter Transaction / UTR ID"
+                                      className="flex-1 rounded-xl px-3 py-2 text-xs font-mono border border-[#cbd5e1]"
+                                    />
+                                    <button
+                                      type="submit"
+                                      disabled={utrSaving}
+                                      className="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#0b1e3f] hover:bg-[#1d4ed8] !text-white cursor-pointer disabled:opacity-50"
+                                    >
+                                      {utrSaving ? 'Saving…' : 'Save UTR'}
+                                    </button>
+                                  </form>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {canUpgrade && (
+                            <div className="pt-2 border-t border-[#f1f5f9] flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() => setUpgradePlanTarget(plan)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#eff6ff] text-[#1d4ed8] border border-[#bfdbfe] hover:bg-[#dbeafe] cursor-pointer transition-colors"
+                              >
+                                <ArrowUpCircle className="h-3.5 w-3.5" /> Upgrade Plan
+                              </button>
+                            </div>
+                          )}
                         </div>
-                        {plan.transactionId && (
-                          <p className="text-[11px] text-[#64748b] font-mono">Ref: {plan.transactionId}</p>
-                        )}
-                      </div>
-                    ))}
+                      )
+                    })}
+                    {utrMsg && (
+                      <p className="text-xs font-semibold text-emerald-700">{utrMsg}</p>
+                    )}
                   </div>
                 )
               )}
@@ -807,6 +925,199 @@ export default function ClientDashboardPage() {
           </div>
 
         </div>
+      </div>
+
+      {upgradePlanTarget && (
+        <ClientUpgradeModal
+          currentPlan={upgradePlanTarget}
+          clientName={client?.fullName}
+          token={token}
+          onClose={() => setUpgradePlanTarget(null)}
+          onUpgraded={() => {
+            setUpgradePlanTarget(null)
+            loadProfile()
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+function ClientUpgradeModal({ currentPlan, clientName, token, onClose, onUpgraded }) {
+  const [plans, setPlans]           = useState([])
+  const [loading, setLoading]       = useState(true)
+  const [targetSlug, setTargetSlug] = useState('')
+  const [txId, setTxId]             = useState('')
+  const [notes, setNotes]           = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [err, setErr]               = useState('')
+
+  const currentDealPaise = Number(currentPlan?.dealAmountPaise || 0)
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    api.plans.list()
+      .then(res => {
+        if (!active) return
+        const raw = res?.data?.plans || []
+        const higher = raw
+          .map(p => ({
+            slug: p.slug,
+            name: p.name,
+            dealPaise: Math.round(Number(p.dealAmountINR || 0) * 100),
+            dailyPaise: Math.round(Number(p.associatedValueINR || p.dailyReturn || 0) * 100),
+          }))
+          .filter(p => p.dealPaise > currentDealPaise)
+          .sort((a, b) => a.dealPaise - b.dealPaise)
+        setPlans(higher)
+        if (higher.length > 0) setTargetSlug(higher[0].slug)
+      })
+      .catch(() => setErr('Unable to load available plans.'))
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [currentDealPaise])
+
+  const selectedTarget = plans.find(p => p.slug === targetSlug) || null
+  const diffPaise = selectedTarget ? Math.max(0, selectedTarget.dealPaise - currentDealPaise) : 0
+
+  const handleSubmit = async (e) => {
+    e.preventDefault()
+    if (!targetSlug) { setErr('Please choose a plan to upgrade.'); return }
+    setSubmitting(true)
+    setErr('')
+    try {
+      await api.clientPortal.upgradePlan(currentPlan.id, {
+        targetPlanSlug: targetSlug,
+        transactionId: txId.trim() || undefined,
+        notes: notes.trim() || undefined,
+      }, token)
+      onUpgraded()
+    } catch (e2) {
+      setErr(e2.message || 'Could not submit upgrade request.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" onClick={onClose}>
+      <div className="relative w-full max-w-lg rounded-3xl bg-white border border-[#e2e8f0] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[#e2e8f0] bg-white shrink-0">
+          <div>
+            <h3 className="text-base font-black text-[#0b1e3f] flex items-center gap-2">
+              <ArrowUpCircle className="h-4 w-4 text-[#1d4ed8]" /> Upgrade Plan
+            </h3>
+            <p className="text-xs text-[#64748b]">Current: {currentPlan.planName} ({currentPlan.requestNumber})</p>
+          </div>
+          <button type="button" onClick={onClose} className="h-8 w-8 rounded-full flex items-center justify-center text-[#64748b] hover:bg-[#f1f5f9] cursor-pointer">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
+          <div className="rounded-xl p-3.5 bg-[#f8fafc] border border-[#e2e8f0] text-xs space-y-1">
+            <div className="flex justify-between">
+              <span className="text-[#64748b]">Current Plan</span>
+              <span className="font-bold text-[#0b1e3f]">{currentPlan.planName} ({fmtINR(currentDealPaise)})</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#64748b]">Current Daily Payout</span>
+              <span className="font-bold text-[#059669]">{fmtINR(currentPlan.dailyAmountPaise)} / day</span>
+            </div>
+            <p className="text-[11px] text-[#475569] pt-1.5 border-t border-[#e2e8f0]">
+              Your existing {currentPlan.planName} record and all past payouts will remain unchanged for complete tracking. You can upgrade again to a higher plan anytime, but downgrading to a lower plan is not permitted.
+            </p>
+          </div>
+
+          {loading ? (
+            <p className="text-xs text-[#64748b] text-center py-4">Loading upgrade options…</p>
+          ) : plans.length === 0 ? (
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3 font-semibold">
+              You are already on the highest available plan.
+            </p>
+          ) : (
+            <>
+              <div>
+                <label className="block text-xs font-bold text-[#0b1e3f] uppercase mb-1.5">Select New Plan</label>
+                <select
+                  value={targetSlug}
+                  onChange={e => setTargetSlug(e.target.value)}
+                  className="w-full rounded-xl px-3.5 py-2.5 text-xs font-bold bg-white border border-[#cbd5e1]"
+                >
+                  {plans.map(p => (
+                    <option key={p.slug} value={p.slug}>
+                      {p.name} — Deal: {fmtINR(p.dealPaise)} · Daily: {fmtINR(p.dailyPaise)}/day
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {selectedTarget && (
+                <div className="rounded-xl p-3.5 bg-blue-50 border border-blue-200 text-xs space-y-1">
+                  <div className="flex justify-between">
+                    <span className="text-[#475569]">New Daily Payout (Mon–Fri)</span>
+                    <span className="font-extrabold text-[#059669]">{fmtINR(selectedTarget.dailyPaise)} / day</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#1d4ed8] font-bold">Upgrade Balance Payable</span>
+                    <span className="font-black text-[#1d4ed8]">{fmtINR(diffPaise)}</span>
+                  </div>
+                </div>
+              )}
+
+              <CompanyBankCard
+                amountLabel={fmtINR(diffPaise)}
+                planName={`${selectedTarget?.name || ''} (Upgrade from ${currentPlan.planName})`}
+                clientName={clientName}
+              />
+
+              <div>
+                <label className="block text-xs font-bold text-[#0b1e3f] uppercase mb-1">Transaction / UTR ID</label>
+                <input
+                  type="text"
+                  maxLength={200}
+                  value={txId}
+                  onChange={e => setTxId(e.target.value)}
+                  placeholder="Enter Transaction / UTR ID after payment"
+                  className="w-full rounded-xl px-3.5 py-2.5 text-xs font-mono border border-[#cbd5e1]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#0b1e3f] uppercase mb-1">Note (Optional)</label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={e => setNotes(e.target.value)}
+                  placeholder="Optional remark"
+                  className="w-full rounded-xl px-3.5 py-2 text-xs border border-[#cbd5e1]"
+                />
+              </div>
+
+              {err && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">{err}</div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-white border border-[#cbd5e1] text-[#475569] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-5 py-2 rounded-xl text-xs font-bold bg-[#1d4ed8] hover:bg-[#1e40af] !text-white cursor-pointer disabled:opacity-50"
+                >
+                  {submitting ? 'Submitting…' : 'Submit Upgrade Request'}
+                </button>
+              </div>
+            </>
+          )}
+        </form>
       </div>
     </div>
   )

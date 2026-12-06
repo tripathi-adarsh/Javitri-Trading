@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   Search, RefreshCw, Eye, EyeOff, X, CreditCard, Building2, User, UserCheck,
   Upload, FileImage, Loader2, AlertCircle, ChevronRight, CheckCircle2,
-  Wallet, KeyRound, Copy, Check, Mail, Send
+  Wallet, KeyRound, Copy, Check, Mail, Send, TrendingUp
 } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
@@ -738,6 +738,41 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
                       />
                     </div>
                   )}
+                </div>
+              </Section>
+            )}
+
+            {/* Plan History & Upgrades */}
+            {detail.planRequests?.length > 0 && (
+              <Section icon={TrendingUp} title="Plan History & Upgrades">
+                <div className="space-y-2.5">
+                  {detail.planRequests.map(pr => (
+                    <div key={pr.id} className="rounded-xl p-3 bg-[#f8fafc] border border-[#e2e8f0] text-xs space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-extrabold text-[#0f172a]">{pr.planName}</span>
+                          <span className="font-mono text-[10px] text-[#64748b]">{pr.requestNumber}</span>
+                        </div>
+                        <Badge color={pr.paymentStatus === 'success' ? 'emerald' : pr.paymentStatus === 'failed' ? 'red' : 'amber'}>
+                          {pr.status} · {pr.paymentStatus}
+                        </Badge>
+                      </div>
+                      <div className="flex flex-wrap justify-between gap-2 text-[11px] text-[#475569]">
+                        <span>Deal: <strong className="text-[#0f172a]">{fmtINR(pr.dealAmountPaise)}</strong> · Daily: <strong className="text-[#059669]">{fmtINR(pr.dailyAmountPaise)}</strong></span>
+                        {pr.transactionId && <span className="font-mono text-[#1d4ed8]">UTR: {pr.transactionId}</span>}
+                      </div>
+                      {pr.upgradedFrom && (
+                        <p className="text-[10px] font-bold text-[#1d4ed8]">
+                          ↑ Upgraded from {pr.upgradedFrom.planName} ({pr.upgradedFrom.requestNumber})
+                        </p>
+                      )}
+                      {pr.upgradedTo && (
+                        <p className="text-[10px] font-bold text-purple-700">
+                          → Upgraded to {pr.upgradedTo.planName} ({pr.upgradedTo.requestNumber})
+                        </p>
+                      )}
+                    </div>
+                  ))}
                 </div>
               </Section>
             )}

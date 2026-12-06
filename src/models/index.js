@@ -98,6 +98,8 @@ AuditLog.belongsTo(User,  { foreignKey: 'actor_user_id', as: 'actor' })
 // ── Client ↔ ClientPlanRequest ────────────────────────────────────────────────
 Client.hasMany(ClientPlanRequest,       { foreignKey: 'client_id', as: 'planRequests' })
 ClientPlanRequest.belongsTo(Client,     { foreignKey: 'client_id', as: 'client' })
+ClientPlanRequest.belongsTo(ClientPlanRequest, { foreignKey: 'upgraded_from_request_id', as: 'upgradedFrom' })
+ClientPlanRequest.belongsTo(ClientPlanRequest, { foreignKey: 'upgraded_to_request_id',   as: 'upgradedTo' })
 
 // ── Employee ↔ ClientPlanRequest ──────────────────────────────────────────────
 Employee.hasMany(ClientPlanRequest,     { foreignKey: 'assigned_employee_id', as: 'planRequests' })

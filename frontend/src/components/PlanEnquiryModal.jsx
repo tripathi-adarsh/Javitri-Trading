@@ -6,6 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { api } from '../utils/api.js'
 import { PlanRequestPdf, generatePlanRequestPdfBlob } from './PlanRequestPdf.jsx'
+import CompanyBankCard from './CompanyBankCard.jsx'
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api/v1'
 
@@ -80,7 +81,7 @@ function TextInput({ register, name, placeholder, type = 'text', error, classNam
   )
 }
 
-const STEPS = ['Plan', 'Personal', 'Nominee', 'Bank', 'Documents', 'Submit']
+const STEPS = ['Plan', 'Personal', 'Nominee', 'Bank', 'Documents', 'Payment & Submit']
 
 export default function PlanEnquiryModal({ isOpen, onClose, initialPlan = null }) {
   const [step, setStep]               = useState(0)
@@ -93,6 +94,7 @@ export default function PlanEnquiryModal({ isOpen, onClose, initialPlan = null }
   const [checkingClient, setCheckingClient] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [regId, setRegId]             = useState('')
+  const [transactionId, setTransactionId] = useState('')
   const [submittedSummary, setSubmittedSummary] = useState(null)
   const [pdfBusy, setPdfBusy]         = useState(false)
   const [copiedCreds, setCopiedCreds] = useState(false)
@@ -142,6 +144,7 @@ export default function PlanEnquiryModal({ isOpen, onClose, initialPlan = null }
       setCheckingClient(false)
       setSubmitError('')
       setRegId('')
+      setTransactionId('')
       setSubmittedSummary(null)
       setPdfBusy(false)
       setCopiedCreds(false)
@@ -256,16 +259,19 @@ export default function PlanEnquiryModal({ isOpen, onClose, initialPlan = null }
     setSubmitError('')
     try {
       if (isExisting && existingClientId) {
+        const cleanTxId = transactionId.trim() || undefined
         const reqRes = await api.planRequests.create({
-          clientId:    existingClientId,
-          planSlug:    selectedPlan.slug,
-          planName:    selectedPlan.name,
-          dealAmount:  selectedPlan.dealAmountINR * 100,
-          dailyAmount: selectedPlan.proposedDailyINR ? selectedPlan.proposedDailyINR * 100 : null,
+          clientId:      existingClientId,
+          planSlug:      selectedPlan.slug,
+          planName:      selectedPlan.name,
+          dealAmount:    selectedPlan.dealAmountINR * 100,
+          dailyAmount:   selectedPlan.proposedDailyINR ? selectedPlan.proposedDailyINR * 100 : null,
+          transactionId: cleanTxId,
         })
         setSubmittedSummary({
           regId,
           requestNumber: reqRes?.data?.requestNumber || '',
+          transactionId: reqRes?.data?.transactionId || cleanTxId || '',
           plan: selectedPlan,
           clientName: data.fullName,
           mobile: data.mobile,
@@ -299,6 +305,8 @@ export default function PlanEnquiryModal({ isOpen, onClose, initialPlan = null }
         return
       }
 
+      const cleanTxId = transactionId.trim() || undefined
+
       const payload = {
         fullName:             data.fullName,
         mobile:               data.mobile,
@@ -318,6 +326,7 @@ export default function PlanEnquiryModal({ isOpen, onClose, initialPlan = null }
         selectedPlanName:     selectedPlan.name,
         intendedDealAmount:   selectedPlan.dealAmountINR,
         intendedDailyAmount:  selectedPlan.proposedDailyINR || null,
+        transactionId:        cleanTxId,
         nomineeName:          data.nomineeName || undefined,
         nomineeRelation:      data.nomineeRelation || undefined,
         nomineeMobile:        data.nomineeMobile || undefined,
@@ -328,6 +337,7 @@ export default function PlanEnquiryModal({ isOpen, onClose, initialPlan = null }
       const clientId = res.data?.clientId
       const finalRegId = res.data?.registrationId || ''
       let requestNumber = res.data?.requestNumber || ''
+      let savedTransactionId = res.data?.transactionId || cleanTxId || ''
       let credentials = res.data?.credentials || { email: data.email, password: null, isNewAccount: false }
       setRegId(finalRegId)
 
@@ -349,18 +359,21 @@ export default function PlanEnquiryModal({ isOpen, onClose, initialPlan = null }
       if (clientId && !requestNumber) {
         const reqRes = await api.planRequests.create({
           clientId,
-          planSlug:    selectedPlan.slug,
-          planName:    selectedPlan.name,
-          dealAmount:  selectedPlan.dealAmountINR * 100,
-          dailyAmount: selectedPlan.proposedDailyINR ? selectedPlan.proposedDailyINR * 100 : null,
+          planSlug:      selectedPlan.slug,
+          planName:      selectedPlan.name,
+          dealAmount:    selectedPlan.dealAmountINR * 100,
+          dailyAmount:   selectedPlan.proposedDailyINR ? selectedPlan.proposedDailyINR * 100 : null,
+          transactionId: cleanTxId,
         })
         requestNumber = reqRes?.data?.requestNumber || requestNumber
+        savedTransactionId = reqRes?.data?.transactionId || savedTransactionId
         if (reqRes?.data?.credentials) credentials = reqRes.data.credentials
       }
 
       setSubmittedSummary({
         regId: finalRegId,
         requestNumber,
+        transactionId: savedTransactionId,
         plan: selectedPlan,
         clientName: data.fullName,
         mobile: data.mobile,
@@ -421,6 +434,7 @@ export default function PlanEnquiryModal({ isOpen, onClose, initialPlan = null }
         submittedSummary.requestNumber ? `*Request No:* ${submittedSummary.requestNumber}` : null,
         `*Selected Plan:* ${submittedSummary.plan?.name} (${submittedSummary.plan?.deal})`,
         `*Daily Estimate:* ${submittedSummary.plan?.daily} / day (Mon-Fri)`,
+        submittedSummary.transactionId ? `*Transaction / UTR ID:* ${submittedSummary.transactionId}` : null,
         ``,
         `*Client Portal Login:* ${loginUrl}`,
         `*Email:* ${creds?.email || submittedSummary.email}`,
@@ -510,6 +524,14 @@ export default function PlanEnquiryModal({ isOpen, onClose, initialPlan = null }
                   <p className="text-[10px] uppercase tracking-wider text-[#1d4ed8] font-bold">Requested Plan</p>
                   <p className="text-sm font-black text-[#0b1e3f]">
                     {submittedSummary.plan.name} · {submittedSummary.plan.deal}
+                  </p>
+                </div>
+              )}
+              {submittedSummary?.transactionId && (
+                <div className="sm:col-span-2 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <p className="text-[10px] uppercase tracking-wider text-[#059669] font-bold">Saved Transaction / UTR ID</p>
+                  <p className="text-sm font-mono font-black text-[#0b1e3f] break-all">
+                    {submittedSummary.transactionId}
                   </p>
                 </div>
               )}
@@ -765,7 +787,7 @@ export default function PlanEnquiryModal({ isOpen, onClose, initialPlan = null }
                 </Field>
               </div>
               <div className="rounded-xl p-3.5 bg-[#f8fafc] border border-[#e2e8f0] text-xs text-[#475569] leading-relaxed">
-                ℹ The designated nominee will be authorized to receive any maturity or settlement benefits in accordance with the signed agreement and legal framework.
+                ℹ The designated nominee will be authorized to receive any pending payout or settlement benefits in accordance with the signed agreement and legal framework.
               </div>
             </div>
           )}
@@ -885,10 +907,10 @@ export default function PlanEnquiryModal({ isOpen, onClose, initialPlan = null }
             </div>
           )}
 
-          {/* STEP 5: Review & Submit */}
+          {/* STEP 5: Payment & Submit */}
           {step === 5 && (
             <div className="space-y-4">
-              <p className="text-sm font-extrabold text-[#0f172a]">Review &amp; Confirm Application</p>
+              <p className="text-sm font-extrabold text-[#0f172a]">Payment Details, Review &amp; Submit</p>
 
               <div className="rounded-2xl p-4 bg-[#f8fafc] border border-[#e2e8f0] space-y-2.5 text-xs">
                 {isExisting && (
@@ -932,6 +954,32 @@ export default function PlanEnquiryModal({ isOpen, onClose, initialPlan = null }
                 )}
               </div>
 
+              {/* Company Bank Details & Payment Instructions */}
+              <CompanyBankCard
+                amountLabel={selectedPlan?.deal || ''}
+                planName={selectedPlan?.name || ''}
+                clientName={watch('fullName') || ''}
+              />
+
+              {/* Transaction / UTR ID Input */}
+              <div className="rounded-2xl p-4 bg-[#f8fafc] border border-[#e2e8f0] space-y-2">
+                <label htmlFor="plan-transaction-id" className="block text-xs font-extrabold text-[#0b1e3f] uppercase tracking-wide">
+                  Transaction / UTR ID
+                </label>
+                <input
+                  id="plan-transaction-id"
+                  type="text"
+                  maxLength={200}
+                  value={transactionId}
+                  onChange={e => setTransactionId(e.target.value)}
+                  placeholder="Enter Transaction / UTR Reference ID after payment"
+                  className="w-full rounded-xl px-4 py-2.5 text-sm bg-white border border-[#cbd5e1] text-[#0f172a] placeholder-[#94a3b8] font-mono focus:border-[#2563eb] focus:ring-3 focus:ring-[#2563eb]/10 focus:outline-none transition-all"
+                />
+                <p className="text-[11px] text-[#64748b]">
+                  Your entered Transaction / UTR ID will be saved with your plan application for faster payment verification.
+                </p>
+              </div>
+
               {/* Consent checkbox */}
               <div className="flex items-start gap-3 p-3.5 rounded-2xl bg-white border border-[#e2e8f0]">
                 <input
@@ -942,7 +990,7 @@ export default function PlanEnquiryModal({ isOpen, onClose, initialPlan = null }
                   className="mt-0.5 h-4 w-4 rounded accent-[#2563eb] cursor-pointer shrink-0"
                 />
                 <label htmlFor="consent" className="text-xs text-[#334155] cursor-pointer leading-relaxed">
-                  I confirm that all personal and financial details provided are accurate and true. I understand and agree that all plan operations follow a Monday to Friday operational cycle (~22 sessions/month) in compliance with corporate guidelines of Javitri Trading Service Pvt. Ltd.
+                  I confirm that all personal and financial details provided are accurate and true. I understand and agree that all plan operations follow a Monday to Friday operational cycle (~22 sessions/month) over the 3-month tenure, and that my plan returns are received as daily payouts (the base amount paid is not returned separately after 3 months) in compliance with corporate guidelines of Javitri Trading Service Pvt. Ltd.
                 </label>
               </div>
 

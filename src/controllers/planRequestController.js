@@ -1,9 +1,10 @@
 'use strict'
 const crypto  = require('crypto')
 const { Op }  = require('sequelize')
-const { sequelize, Client, ClientKYC, ClientPlanRequest, DailyPayout, PaymentRequest, Employee, User } = require('../models/index')
+const { sequelize, Client, ClientKYC, ClientPlanRequest, DailyPayout, PaymentRequest, Plan, Employee, User } = require('../models/index')
 const { audit } = require('../utils/auditLogger')
 const { ensureClientUserAccount } = require('../utils/clientAccount')
+const { syncDailyWalletPayouts, toISTDateISO, getIST9AMDate, addDaysISO } = require('../utils/walletService')
 
 // ── Generate a unique request number (REQ-YYYYMMDD-XXXXXX) ───────────────────
 function generateRequestNumber() {
@@ -47,6 +48,7 @@ exports.createPlanRequest = async (req, res, next) => {
       planName,
       dealAmount,    // in paise
       dailyAmount,   // in paise
+      transactionId,
       // Nominee details (for existing clients, stored to ClientKYC)
       nomineeName,
       nomineeRelation,
@@ -64,9 +66,13 @@ exports.createPlanRequest = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Client not found' })
     }
 
-    // Prevent duplicate: same client cannot request the same plan more than once
+    // Prevent duplicate: same client cannot request the same plan more than once (unless previous was cancelled)
     const duplicate = await ClientPlanRequest.findOne({
-      where: { client_id: clientId, plan_slug: planSlug },
+      where: {
+        client_id: clientId,
+        plan_slug: planSlug,
+        status: { [Op.ne]: 'cancelled' },
+      },
       transaction: t,
     })
     if (duplicate) {
@@ -88,6 +94,8 @@ exports.createPlanRequest = async (req, res, next) => {
       existing = await ClientPlanRequest.findOne({ where: { request_number: requestNumber }, transaction: t })
     }
 
+    const cleanTxId = transactionId?.trim() || null
+
     const planRequest = await ClientPlanRequest.create({
       request_number:       requestNumber,
       client_id:            clientId,
@@ -96,6 +104,7 @@ exports.createPlanRequest = async (req, res, next) => {
       plan_name:            planName,
       deal_amount:          dealAmount || null,
       daily_amount:         dailyAmount || null,
+      transaction_id:       cleanTxId,
       payment_status:       'pending',
       status:               'pending',
     }, { transaction: t })
@@ -130,7 +139,7 @@ exports.createPlanRequest = async (req, res, next) => {
       action:      'PLAN_REQUEST_CREATED',
       entityType:  'client_plan_request',
       entityId:    planRequest.id,
-      metadata:    { clientId, planSlug, requestNumber, assignedEmployeeId: employee?.id || null },
+      metadata:    { clientId, planSlug, requestNumber, transactionId: cleanTxId, assignedEmployeeId: employee?.id || null },
       req,
     })
 
@@ -140,6 +149,7 @@ exports.createPlanRequest = async (req, res, next) => {
       data: {
         requestId:          planRequest.id,
         requestNumber:      planRequest.request_number,
+        transactionId:      planRequest.transaction_id,
         assignedEmployeeId: employee?.id || null,
         credentials: {
           email:        credentials.email,
@@ -190,6 +200,14 @@ exports.listPlanRequests = async (req, res, next) => {
           attributes: ['id', 'employee_code'],
           include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name'] }],
         },
+        {
+          model: ClientPlanRequest, as: 'upgradedFrom',
+          attributes: ['id', 'request_number', 'plan_name', 'plan_slug', 'deal_amount', 'daily_amount'],
+        },
+        {
+          model: ClientPlanRequest, as: 'upgradedTo',
+          attributes: ['id', 'request_number', 'plan_name', 'plan_slug', 'deal_amount', 'daily_amount', 'status', 'payment_status', 'upgraded_at'],
+        },
       ],
       limit:   pageSize,
       offset,
@@ -229,6 +247,30 @@ exports.listPlanRequests = async (req, res, next) => {
             paymentMarkedAt:   r.payment_marked_at,
             paymentNotes:      r.payment_notes,
             status:            r.status,
+            upgradedFromRequestId:   r.upgraded_from_request_id || null,
+            upgradedToRequestId:     r.upgraded_to_request_id || null,
+            upgradedAt:              r.upgraded_at || null,
+            walletEndDate:           r.wallet_end_date || null,
+            upgradeDifferenceAmount: r.upgrade_difference_amount ? Number(r.upgrade_difference_amount) : null,
+            upgradedFrom: r.upgradedFrom ? {
+              id:            r.upgradedFrom.id,
+              requestNumber: r.upgradedFrom.request_number,
+              planName:      r.upgradedFrom.plan_name,
+              planSlug:      r.upgradedFrom.plan_slug,
+              dealAmount:    r.upgradedFrom.deal_amount,
+              dailyAmount:   r.upgradedFrom.daily_amount,
+            } : null,
+            upgradedTo: r.upgradedTo ? {
+              id:            r.upgradedTo.id,
+              requestNumber: r.upgradedTo.request_number,
+              planName:      r.upgradedTo.plan_name,
+              planSlug:      r.upgradedTo.plan_slug,
+              dealAmount:    r.upgradedTo.deal_amount,
+              dailyAmount:   r.upgradedTo.daily_amount,
+              status:        r.upgradedTo.status,
+              paymentStatus: r.upgradedTo.payment_status,
+              upgradedAt:    r.upgradedTo.upgraded_at,
+            } : null,
             assignedEmployeeId:   r.assigned_employee_id,
             assignedEmployeeCode: r.assignedEmployee?.employee_code,
             assignedEmployeeName: r.assignedEmployee?.user
@@ -273,6 +315,194 @@ exports.getPlanRequest = async (req, res, next) => {
   } catch (err) { next(err) }
 }
 
+// ── Finalize old plan transition when upgrade becomes active ──────────────────
+async function finalizeUpgradeTransition(oldReq, newReq, now, t) {
+  if (!oldReq || oldReq.upgraded_to_request_id) return
+  const todayIST = toISTDateISO(now)
+  const today9AM = getIST9AMDate(todayIST)
+  const walletEndDate = now >= today9AM ? todayIST : addDaysISO(todayIST, -1)
+
+  await oldReq.update({
+    upgraded_to_request_id: newReq.id,
+    upgraded_at:            now,
+    wallet_end_date:        walletEndDate,
+    status:                 'completed',
+  }, { transaction: t })
+}
+
+// ── Shared helper to create (and optionally activate) a plan upgrade ──────────
+async function performPlanUpgrade({
+  oldRequestId,
+  targetPlanSlug,
+  transactionId,
+  paymentAmountPaise,
+  markPaymentSuccess = false,
+  actorUserId = null,
+  notes = '',
+  checkEmployeeId = null,
+  checkClientId = null,
+  req,
+}) {
+  const previewOld = await ClientPlanRequest.findByPk(oldRequestId)
+  if (!previewOld) {
+    const err = new Error('Plan request not found')
+    err.statusCode = 404
+    throw err
+  }
+  if (checkEmployeeId && previewOld.assigned_employee_id !== checkEmployeeId) {
+    const err = new Error('Access denied')
+    err.statusCode = 403
+    throw err
+  }
+  if (checkClientId && previewOld.client_id !== checkClientId) {
+    const err = new Error('Access denied')
+    err.statusCode = 403
+    throw err
+  }
+
+  const now = new Date()
+  if (markPaymentSuccess) {
+    await syncDailyWalletPayouts({ clientId: previewOld.client_id, now })
+  }
+
+  const t = await sequelize.transaction()
+  try {
+    const oldReq = await ClientPlanRequest.findByPk(oldRequestId, {
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    })
+    if (!oldReq) {
+      const err = new Error('Plan request not found')
+      err.statusCode = 404
+      throw err
+    }
+
+    if (oldReq.payment_status !== 'success' || oldReq.status !== 'active') {
+      const err = new Error('Only an active paid plan can be upgraded.')
+      err.statusCode = 422
+      throw err
+    }
+    if (oldReq.upgraded_to_request_id) {
+      const err = new Error('This plan has already been upgraded.')
+      err.statusCode = 409
+      throw err
+    }
+
+    const pendingUpgrade = await ClientPlanRequest.findOne({
+      where: {
+        upgraded_from_request_id: oldReq.id,
+        status: { [Op.ne]: 'cancelled' },
+      },
+      transaction: t,
+    })
+    if (pendingUpgrade) {
+      const err = new Error(`An upgrade request (${pendingUpgrade.request_number}) for this plan is already in progress.`)
+      err.statusCode = 409
+      throw err
+    }
+
+    const targetPlan = await Plan.findOne({
+      where: { slug: targetPlanSlug, is_active: true },
+      transaction: t,
+    })
+    if (!targetPlan) {
+      const err = new Error('Selected upgrade plan not found or inactive.')
+      err.statusCode = 404
+      throw err
+    }
+
+    const oldDeal = Number(oldReq.deal_amount || 0)
+    const newDeal = Number(targetPlan.deal_amount_paise || 0)
+    if (newDeal <= oldDeal) {
+      const err = new Error(`Please select a higher plan than ${oldReq.plan_name} to upgrade.`)
+      err.statusCode = 422
+      throw err
+    }
+
+    const existingTarget = await ClientPlanRequest.findOne({
+      where: {
+        client_id: oldReq.client_id,
+        plan_slug: targetPlan.slug,
+        status: { [Op.in]: ['pending', 'active'] },
+      },
+      transaction: t,
+    })
+    if (existingTarget) {
+      const err = new Error(`Client already has an active or pending request for ${targetPlan.name}.`)
+      err.statusCode = 409
+      throw err
+    }
+
+    let requestNumber = generateRequestNumber()
+    let dupNum = await ClientPlanRequest.findOne({ where: { request_number: requestNumber }, transaction: t })
+    while (dupNum) {
+      requestNumber = generateRequestNumber()
+      dupNum = await ClientPlanRequest.findOne({ where: { request_number: requestNumber }, transaction: t })
+    }
+
+    let assignedEmpId = oldReq.assigned_employee_id
+    if (!assignedEmpId) {
+      const emp = await getNextEmployee(t)
+      assignedEmpId = emp?.id || null
+    }
+
+    const diffPaise = Math.max(0, newDeal - oldDeal)
+    const cleanTxId = transactionId?.trim() || null
+    const resolvedPaymentAmount = paymentAmountPaise !== undefined && paymentAmountPaise !== null
+      ? Number(paymentAmountPaise)
+      : (markPaymentSuccess ? diffPaise : null)
+
+    const newReq = await ClientPlanRequest.create({
+      request_number:            requestNumber,
+      client_id:                 oldReq.client_id,
+      assigned_employee_id:      assignedEmpId,
+      plan_slug:                 targetPlan.slug,
+      plan_name:                 targetPlan.name,
+      deal_amount:               newDeal,
+      daily_amount:              Number(targetPlan.associated_value_paise || 0) || null,
+      upgraded_from_request_id:  oldReq.id,
+      upgrade_difference_amount: diffPaise,
+      transaction_id:            cleanTxId,
+      payment_amount:            resolvedPaymentAmount,
+      payment_notes:             notes?.trim() || `Upgraded from ${oldReq.plan_name} (${oldReq.request_number})`,
+      payment_status:            markPaymentSuccess ? 'success' : 'pending',
+      status:                    markPaymentSuccess ? 'active' : 'pending',
+      payment_marked_at:         markPaymentSuccess ? now : null,
+      payment_marked_by:         markPaymentSuccess ? actorUserId : null,
+    }, { transaction: t })
+
+    if (markPaymentSuccess) {
+      await finalizeUpgradeTransition(oldReq, newReq, now, t)
+    }
+
+    await t.commit()
+
+    await audit({
+      actorUserId,
+      action:      markPaymentSuccess ? 'PLAN_UPGRADED' : 'PLAN_UPGRADE_REQUESTED',
+      entityType:  'client_plan_request',
+      entityId:    newReq.id,
+      metadata: {
+        clientId:      oldReq.client_id,
+        fromRequestId: oldReq.id,
+        fromPlanSlug:  oldReq.plan_slug,
+        toRequestId:   newReq.id,
+        toPlanSlug:    targetPlan.slug,
+        requestNumber,
+        transactionId: cleanTxId,
+        diffPaise,
+        markPaymentSuccess,
+      },
+      req,
+    })
+
+    return { oldReq, newReq }
+  } catch (err) {
+    if (!t.finished) await t.rollback()
+    throw err
+  }
+}
+
 // ── Mark payment status (employee/admin) ──────────────────────────────────────
 exports.markPayment = async (req, res, next) => {
   try {
@@ -281,41 +511,214 @@ exports.markPayment = async (req, res, next) => {
       return res.status(422).json({ success: false, message: 'paymentStatus must be success, failed, or pending' })
     }
 
-    const r = await ClientPlanRequest.findByPk(req.params.id)
-    if (!r) return res.status(404).json({ success: false, message: 'Plan request not found' })
+    const rPreview = await ClientPlanRequest.findByPk(req.params.id)
+    if (!rPreview) return res.status(404).json({ success: false, message: 'Plan request not found' })
 
     // Employee can only update their own requests
     if (req.user.role === 'employee') {
       const emp = await Employee.findOne({ where: { user_id: req.userId } })
-      if (!emp || r.assigned_employee_id !== emp.id) {
+      if (!emp || rPreview.assigned_employee_id !== emp.id) {
         return res.status(403).json({ success: false, message: 'Access denied' })
       }
     }
 
-    const updateData = {
-      payment_status:    paymentStatus,
-      payment_marked_at: new Date(),
-      payment_marked_by: req.userId,
-      payment_notes:     notes || null,
-      status:            paymentStatus === 'success' ? 'active' : paymentStatus === 'failed' ? 'cancelled' : 'pending',
+    const now = new Date()
+    if (paymentStatus === 'success' && rPreview.upgraded_from_request_id) {
+      await syncDailyWalletPayouts({ clientId: rPreview.client_id, now })
     }
 
-    // Store payment amount and transaction ID if provided
-    if (paymentAmount !== undefined) updateData.payment_amount = paymentAmount
-    if (transactionId !== undefined) updateData.transaction_id = transactionId || null
+    const t = await sequelize.transaction()
+    try {
+      const r = await ClientPlanRequest.findByPk(req.params.id, { transaction: t, lock: t.LOCK.UPDATE })
+      if (!r) {
+        await t.rollback()
+        return res.status(404).json({ success: false, message: 'Plan request not found' })
+      }
 
-    await r.update(updateData)
+      const updateData = {
+        payment_status:    paymentStatus,
+        payment_marked_at: now,
+        payment_marked_by: req.userId,
+        payment_notes:     notes || null,
+        status:            paymentStatus === 'success' ? 'active' : paymentStatus === 'failed' ? 'cancelled' : 'pending',
+      }
 
-    await audit({
-      actorUserId: req.userId,
-      action:      `PLAN_PAYMENT_${paymentStatus.toUpperCase()}`,
-      entityType:  'client_plan_request',
-      entityId:    r.id,
-      metadata:    { planSlug: r.plan_slug, clientId: r.client_id, notes, paymentAmount, transactionId },
+      // Store payment amount and transaction ID if provided
+      if (paymentAmount !== undefined) updateData.payment_amount = paymentAmount
+      if (transactionId !== undefined) updateData.transaction_id = transactionId || null
+
+      await r.update(updateData, { transaction: t })
+
+      // If this plan request is an upgrade and payment just succeeded, finalize old plan transition cleanly
+      if (paymentStatus === 'success' && r.upgraded_from_request_id) {
+        const oldReq = await ClientPlanRequest.findByPk(r.upgraded_from_request_id, {
+          transaction: t,
+          lock: t.LOCK.UPDATE,
+        })
+        if (oldReq) {
+          await finalizeUpgradeTransition(oldReq, r, now, t)
+        }
+      }
+
+      await t.commit()
+
+      await audit({
+        actorUserId: req.userId,
+        action:      `PLAN_PAYMENT_${paymentStatus.toUpperCase()}`,
+        entityType:  'client_plan_request',
+        entityId:    r.id,
+        metadata:    { planSlug: r.plan_slug, clientId: r.client_id, notes, paymentAmount, transactionId },
+        req,
+      })
+
+      res.json({ success: true, message: `Payment marked as ${paymentStatus}`, data: { paymentStatus } })
+    } catch (innerErr) {
+      if (!t.finished) await t.rollback()
+      throw innerErr
+    }
+  } catch (err) { next(err) }
+}
+
+// ── Upgrade plan request (employee/admin) ─────────────────────────────────────
+exports.upgradePlanRequest = async (req, res, next) => {
+  try {
+    const { targetPlanSlug, transactionId, paymentAmount, markPaymentSuccess, notes } = req.body
+    if (!targetPlanSlug) {
+      return res.status(422).json({ success: false, message: 'targetPlanSlug is required' })
+    }
+
+    let checkEmployeeId = null
+    if (req.user.role === 'employee') {
+      const emp = await Employee.findOne({ where: { user_id: req.userId } })
+      if (!emp) return res.status(403).json({ success: false, message: 'No employee profile found' })
+      checkEmployeeId = emp.id
+    }
+
+    const { newReq } = await performPlanUpgrade({
+      oldRequestId:       req.params.id,
+      targetPlanSlug,
+      transactionId,
+      paymentAmountPaise: paymentAmount !== undefined && paymentAmount !== null ? Number(paymentAmount) : undefined,
+      markPaymentSuccess: Boolean(markPaymentSuccess),
+      actorUserId:        req.userId,
+      notes,
+      checkEmployeeId,
       req,
     })
 
-    res.json({ success: true, message: `Payment marked as ${paymentStatus}`, data: { paymentStatus } })
+    res.status(201).json({
+      success: true,
+      message: markPaymentSuccess
+        ? `Plan upgraded to ${newReq.plan_name} and activated. Previous plan record remains preserved.`
+        : `Upgrade request (${newReq.request_number}) created for ${newReq.plan_name}.`,
+      data: {
+        requestId:     newReq.id,
+        requestNumber: newReq.request_number,
+        planSlug:      newReq.plan_slug,
+        planName:      newReq.plan_name,
+        status:        newReq.status,
+        paymentStatus: newReq.payment_status,
+      },
+    })
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ success: false, message: err.message })
+    }
+    next(err)
+  }
+}
+
+// ── Client helper: find client linked to req.user ─────────────────────────────
+async function findClientByUser(user) {
+  const email = user?.email?.toLowerCase().trim()
+  const phone = user?.phone?.trim()
+  const conds = []
+  if (email) conds.push({ email })
+  if (phone) conds.push({ mobile: phone })
+  if (!conds.length) return null
+  return Client.findOne({ where: { [Op.or]: conds } })
+}
+
+// ── Client: Request upgrade of own active plan ────────────────────────────────
+exports.clientUpgradePlanRequest = async (req, res, next) => {
+  try {
+    const client = await findClientByUser(req.user)
+    if (!client) {
+      return res.status(404).json({ success: false, message: 'Client profile not found' })
+    }
+
+    const { targetPlanSlug, transactionId, notes } = req.body
+    if (!targetPlanSlug) {
+      return res.status(422).json({ success: false, message: 'targetPlanSlug is required' })
+    }
+
+    const { newReq } = await performPlanUpgrade({
+      oldRequestId:       req.params.id,
+      targetPlanSlug,
+      transactionId,
+      markPaymentSuccess: false,
+      actorUserId:        req.userId,
+      notes,
+      checkClientId:      client.id,
+      req,
+    })
+
+    res.status(201).json({
+      success: true,
+      message: `Upgrade request ${newReq.request_number} submitted for ${newReq.plan_name}. It will activate once payment is verified.`,
+      data: {
+        requestId:     newReq.id,
+        requestNumber: newReq.request_number,
+        planSlug:      newReq.plan_slug,
+        planName:      newReq.plan_name,
+        transactionId: newReq.transaction_id,
+      },
+    })
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ success: false, message: err.message })
+    }
+    next(err)
+  }
+}
+
+// ── Client: Save/update Transaction / UTR ID on own pending plan request ──────
+exports.clientUpdateTransactionId = async (req, res, next) => {
+  try {
+    const client = await findClientByUser(req.user)
+    if (!client) {
+      return res.status(404).json({ success: false, message: 'Client profile not found' })
+    }
+
+    const txId = req.body?.transactionId?.trim()
+    if (!txId) {
+      return res.status(422).json({ success: false, message: 'Transaction / UTR ID is required' })
+    }
+
+    const planReq = await ClientPlanRequest.findByPk(req.params.id)
+    if (!planReq || planReq.client_id !== client.id) {
+      return res.status(404).json({ success: false, message: 'Plan request not found' })
+    }
+    if (planReq.payment_status === 'success') {
+      return res.status(422).json({ success: false, message: 'Payment is already verified for this plan.' })
+    }
+
+    await planReq.update({ transaction_id: txId })
+
+    await audit({
+      actorUserId: req.userId,
+      action:      'CLIENT_TRANSACTION_ID_SAVED',
+      entityType:  'client_plan_request',
+      entityId:    planReq.id,
+      metadata:    { clientId: client.id, requestNumber: planReq.request_number, transactionId: txId },
+      req,
+    })
+
+    res.json({
+      success: true,
+      message: 'Transaction / UTR ID saved successfully.',
+      data: { transactionId: txId },
+    })
   } catch (err) { next(err) }
 }
 

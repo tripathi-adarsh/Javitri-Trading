@@ -71,13 +71,17 @@ function isTradingWeekday(dateISO) {
 
 /**
  * Returns the activation Date (when plan payment was marked success) and the
- * 3-month expiration Date in IST.
+ * 3-month expiration Date in IST (capped at upgraded_at if upgraded early).
  */
 function getPlanWindow(planReq) {
   const activationAt = new Date(
     planReq.payment_marked_at || planReq.updated_at || planReq.created_at
   )
-  const expiresAt = addMonthsIST(activationAt, PLAN_PAYOUT_MONTHS)
+  let expiresAt = addMonthsIST(activationAt, PLAN_PAYOUT_MONTHS)
+  if (planReq.upgraded_at) {
+    const upgAt = new Date(planReq.upgraded_at)
+    if (upgAt < expiresAt) expiresAt = upgAt
+  }
   return {
     activationAt,
     expiresAt,
@@ -169,7 +173,10 @@ async function syncDailyWalletPayouts({ clientId = null, now = new Date() } = {}
       startDateISO = String(planReq.wallet_start_date)
     }
 
-    const endLimitISO = todayISO < expiresDateISO ? todayISO : expiresDateISO
+    let endLimitISO = todayISO < expiresDateISO ? todayISO : expiresDateISO
+    if (planReq.wallet_end_date && String(planReq.wallet_end_date) < endLimitISO) {
+      endLimitISO = String(planReq.wallet_end_date)
+    }
     const dailyPaise = Number(planReq.daily_amount || 0)
     if (dailyPaise <= 0) continue
 
@@ -330,6 +337,7 @@ function getNextWalletScheduleInfo(kycStatus, planRequests = [], now = new Date(
   const activePaidPlans = planRequests.filter(p => {
     if (p.payment_status !== 'success') return false
     if (p.status === 'cancelled' || p.status === 'completed') return false
+    if (p.upgraded_to_request_id) return false
     if (Number(p.daily_amount || 0) <= 0) return false
     const { expiresAt } = getPlanWindow(p)
     return now <= expiresAt

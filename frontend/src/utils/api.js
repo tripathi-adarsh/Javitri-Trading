@@ -164,6 +164,7 @@ export const api = {
       list:         (token, qs = '')    => request(`/plan-requests?${qs}`, { headers: authHeader(token) }),
       get:          (id, token)         => request(`/plan-requests/${id}`,  { headers: authHeader(token) }),
       markPayment:  (id, body, token)   => request(`/plan-requests/${id}/payment`, { method: 'PATCH', body, headers: authHeader(token) }),
+      upgrade:      (id, body, token)   => request(`/plan-requests/${id}/upgrade`, { method: 'POST', body, headers: authHeader(token) }),
       assign:       (id, body, token)   => request(`/plan-requests/${id}/assign`,  { method: 'PATCH', body, headers: authHeader(token) }),
       addPayout:    (id, body, token)   => request(`/plan-requests/${id}/daily-payouts`, { method: 'POST', body, headers: authHeader(token) }),
       getPayouts:   (id, token)         => request(`/plan-requests/${id}/daily-payouts`, { headers: authHeader(token) }),
@@ -200,9 +201,11 @@ export const api = {
 
   // ── Client portal routes (authenticated client) ───────────────────────────
   clientPortal: {
-    profile:              (token)           => request('/payment-requests/my-profile',     { headers: authHeader(token) }),
-    createPaymentRequest: (body, token)     => request('/payment-requests/my',             { method: 'POST', body, headers: authHeader(token) }),
-    reportIssue:          (id, body, token) => request(`/payment-requests/my/${id}/issue`, { method: 'POST', body, headers: authHeader(token) }),
+    profile:               (token)           => request('/payment-requests/my-profile',     { headers: authHeader(token) }),
+    createPaymentRequest:  (body, token)     => request('/payment-requests/my',             { method: 'POST', body, headers: authHeader(token) }),
+    reportIssue:           (id, body, token) => request(`/payment-requests/my/${id}/issue`, { method: 'POST', body, headers: authHeader(token) }),
+    upgradePlan:           (id, body, token) => request(`/plan-requests/my/${id}/upgrade`,     { method: 'POST', body, headers: authHeader(token) }),
+    updatePlanTransaction: (id, body, token) => request(`/plan-requests/my/${id}/transaction`, { method: 'PATCH', body, headers: authHeader(token) }),
   },
 
   // ── Public plan request creation (no auth — called from public registration flow) ──

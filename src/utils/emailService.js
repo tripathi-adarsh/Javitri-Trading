@@ -189,7 +189,7 @@ async function sendInvoiceEmail({ to, invoice, pdfBuffer, filename }) {
     '2. 15-Day Exit Policy: Early discontinuation is allowed only within 15 days of investment (paid payouts will be deducted and remaining balance refunded).',
     '3. Lock-In After 15 Days: No discontinuation after 15 days; plan runs for the complete 3-month tenure.',
     '4. Payout Schedule: Daily payouts are credited Monday to Friday only (Saturday & Sunday closed).',
-    '5. Maturity / Upgrade: Principal is returned after 3 months, or you can upgrade to the next plan.',
+    '5. Plan Completion / Upgrade: Daily payouts conclude after 3 months (the base plan amount paid is not returned separately after 3 months; your returns are the daily payouts received). You may opt to upgrade or renew into another plan.',
     '',
     `For any assistance, reply to ${COMPANY.email} or call ${COMPANY.phone}.`,
     '',
@@ -237,7 +237,7 @@ async function sendInvoiceEmail({ to, invoice, pdfBuffer, filename }) {
           <p style="margin: 0 0 3px;">2. Early discontinuation allowed only within 15 days of investment (paid payouts deducted from principal refund).</p>
           <p style="margin: 0 0 3px;">3. No discontinuation after 15 days; full 3-month tenure applies.</p>
           <p style="margin: 0 0 3px;">4. Payouts credited Monday to Friday only (Saturday &amp; Sunday closed).</p>
-          <p style="margin: 0;">5. Invested amount returned after 3 months, or you can upgrade to the next plan.</p>
+          <p style="margin: 0;">5. Daily payouts conclude after 3 months (the base plan amount paid is not returned separately after 3 months; your returns are the daily payouts received). You may opt to upgrade or renew into another plan.</p>
         </div>
 
         <p style="font-size: 12px; color: #64748b; line-height: 1.5; margin: 0;">

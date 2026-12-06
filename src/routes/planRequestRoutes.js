@@ -10,7 +10,22 @@ router.post('/', [
   body('clientId').isUUID().withMessage('clientId required'),
   body('planSlug').notEmpty().withMessage('planSlug required'),
   body('planName').notEmpty().withMessage('planName required'),
+  body('transactionId').optional({ nullable: true, checkFalsy: true }).trim().isLength({ max: 200 }),
 ], validate, ctrl.createPlanRequest)
+
+// POST /api/v1/plan-requests/my/:id/upgrade — client requests upgrade of own active plan
+router.post('/my/:id/upgrade', authenticate, [
+  param('id').isUUID(),
+  body('targetPlanSlug').notEmpty().withMessage('targetPlanSlug required'),
+  body('transactionId').optional({ nullable: true, checkFalsy: true }).trim().isLength({ max: 200 }),
+  body('notes').optional({ nullable: true, checkFalsy: true }).trim().isLength({ max: 1000 }),
+], validate, ctrl.clientUpgradePlanRequest)
+
+// PATCH /api/v1/plan-requests/my/:id/transaction — client saves UTR / Transaction ID on own pending plan
+router.patch('/my/:id/transaction', authenticate, [
+  param('id').isUUID(),
+  body('transactionId').trim().notEmpty().withMessage('Transaction / UTR ID required').isLength({ max: 200 }),
+], validate, ctrl.clientUpdateTransactionId)
 
 // GET /api/v1/plan-requests — employee/admin
 router.get('/', authenticate, requireEmployee, ctrl.listPlanRequests)
@@ -30,6 +45,16 @@ router.patch('/:id/payment', authenticate, requireEmployee, [
   body('paymentAmount').optional().isInt({ min: 0 }),
   body('transactionId').optional().trim().isLength({ max: 200 }),
 ], validate, ctrl.markPayment)
+
+// POST /api/v1/plan-requests/:id/upgrade — employee/admin creates or activates plan upgrade
+router.post('/:id/upgrade', authenticate, requireEmployee, [
+  param('id').isUUID(),
+  body('targetPlanSlug').notEmpty().withMessage('targetPlanSlug required'),
+  body('transactionId').optional({ nullable: true, checkFalsy: true }).trim().isLength({ max: 200 }),
+  body('paymentAmount').optional({ nullable: true, checkFalsy: true }).isInt({ min: 0 }),
+  body('markPaymentSuccess').optional().isBoolean(),
+  body('notes').optional({ nullable: true, checkFalsy: true }).trim().isLength({ max: 1000 }),
+], validate, ctrl.upgradePlanRequest)
 
 // POST /api/v1/plan-requests/:id/daily-payouts — add daily payout
 router.post('/:id/daily-payouts', authenticate, requireEmployee, [

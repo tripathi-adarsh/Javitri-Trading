@@ -215,6 +215,7 @@ exports.registerClient = async (req, res, next) => {
         plan_name:            req.body.selectedPlanName || req.body.selectedPlanSlug,
         deal_amount:          req.body.intendedDealAmount ? Math.round(Number(req.body.intendedDealAmount) * 100) : null,
         daily_amount:         req.body.intendedDailyAmount ? Math.round(Number(req.body.intendedDailyAmount) * 100) : null,
+        transaction_id:       req.body.transactionId?.trim() || null,
         payment_status:       'pending',
         status:               'pending',
       }, { transaction: t })
@@ -230,7 +231,12 @@ exports.registerClient = async (req, res, next) => {
       action:      'CLIENT_REGISTERED',
       entityType:  'client',
       entityId:    client.id,
-      metadata:    { registrationId, employeeId, requestNumber: createdPlanRequest?.request_number || null },
+      metadata:    {
+        registrationId,
+        employeeId,
+        requestNumber: createdPlanRequest?.request_number || null,
+        transactionId: createdPlanRequest?.transaction_id || null,
+      },
       req,
     })
 
@@ -243,6 +249,7 @@ exports.registerClient = async (req, res, next) => {
         status:          client.status,
         requestId:       createdPlanRequest?.id || null,
         requestNumber:   createdPlanRequest?.request_number || null,
+        transactionId:   createdPlanRequest?.transaction_id || null,
         credentials: {
           email:        credentials.email,
           password:     credentials.password,
@@ -443,6 +450,10 @@ exports.getClient = async (req, res, next) => {
     const [planRequests, walletTransactions, reservedMap, totalsMap] = await Promise.all([
       ClientPlanRequest.findAll({
         where: { client_id: client.id },
+        include: [
+          { model: ClientPlanRequest, as: 'upgradedFrom', attributes: ['id', 'request_number', 'plan_name', 'plan_slug', 'deal_amount'] },
+          { model: ClientPlanRequest, as: 'upgradedTo',   attributes: ['id', 'request_number', 'plan_name', 'plan_slug', 'deal_amount', 'status', 'payment_status', 'upgraded_at'] },
+        ],
         order: [['created_at', 'DESC']],
       }),
       WalletTransaction.findAll({
@@ -536,6 +547,37 @@ exports.getClient = async (req, res, next) => {
       clientData.latestPlanName = paidPlan?.plan_name || null
       clientData.emailConfigured = isEmailConfigured()
     }
+
+    clientData.planRequests = planRequests.map(pr => ({
+      id:                      pr.id,
+      requestNumber:           pr.request_number,
+      planSlug:                pr.plan_slug,
+      planName:                pr.plan_name,
+      dealAmountPaise:         Number(pr.deal_amount || 0),
+      dailyAmountPaise:        Number(pr.daily_amount || 0),
+      paymentStatus:           pr.payment_status,
+      paymentAmountPaise:      Number(pr.payment_amount || 0),
+      transactionId:           pr.transaction_id,
+      paymentMarkedAt:         pr.payment_marked_at,
+      status:                  pr.status,
+      upgradedFromRequestId:   pr.upgraded_from_request_id || null,
+      upgradedToRequestId:     pr.upgraded_to_request_id || null,
+      upgradedAt:              pr.upgraded_at || null,
+      upgradeDifferencePaise:  pr.upgrade_difference_amount ? Number(pr.upgrade_difference_amount) : null,
+      upgradedFrom: pr.upgradedFrom ? {
+        id: pr.upgradedFrom.id,
+        requestNumber: pr.upgradedFrom.request_number,
+        planName: pr.upgradedFrom.plan_name,
+      } : null,
+      upgradedTo: pr.upgradedTo ? {
+        id: pr.upgradedTo.id,
+        requestNumber: pr.upgradedTo.request_number,
+        planName: pr.upgradedTo.plan_name,
+        status: pr.upgradedTo.status,
+        paymentStatus: pr.upgradedTo.payment_status,
+      } : null,
+      createdAt: pr.created_at,
+    }))
 
     res.json({ success: true, data: { client: clientData } })
   } catch (err) {

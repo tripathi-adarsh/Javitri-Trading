@@ -157,6 +157,7 @@ export function PlanRequestPdf({ data }) {
           {[
             ['Registration ID', data.regId || '—'],
             ['Plan Request No.', data.requestNumber || 'Pending Assignment'],
+            ['Transaction / UTR', data.transactionId || 'Pending'],
             ['Nominee', data.nomineeName ? `${data.nomineeName}${data.nomineeRelation ? ` (${data.nomineeRelation})` : ''}` : 'On Record'],
             ['Settlement Bank', data.bankName || 'On Record'],
           ].map(([k, v]) => (

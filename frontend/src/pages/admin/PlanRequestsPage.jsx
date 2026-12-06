@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react'
-import { RefreshCw, ChevronDown, ChevronUp, Plus, CheckCircle2, XCircle, Clock, TrendingUp, Wallet, User, Calendar, CreditCard } from 'lucide-react'
+import { RefreshCw, ChevronDown, ChevronUp, Plus, CheckCircle2, XCircle, Clock, TrendingUp, Wallet, User, Calendar, CreditCard, ArrowUpCircle, X, ArrowRight } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
+import CompanyBankCard from '../../components/CompanyBankCard.jsx'
 import { api } from '../../utils/api.js'
 import { useTrading } from '../../context/TradingContext.jsx'
 
@@ -131,16 +132,247 @@ function PayoutPanel({ requestId, dailyAmount, token }) {
   )
 }
 
+/* ── Upgrade Plan Modal (Employee / Admin) ── */
+function UpgradePlanModal({ request, token, onClose, onUpgraded }) {
+  const [plans, setPlans]               = useState([])
+  const [loadingPlans, setLoadingPlans] = useState(true)
+  const [targetSlug, setTargetSlug]     = useState('')
+  const [txId, setTxId]                 = useState('')
+  const [payAmountINR, setPayAmountINR] = useState('')
+  const [notes, setNotes]               = useState('')
+  const [activateNow, setActivateNow]   = useState(true)
+  const [showBank, setShowBank]         = useState(false)
+  const [submitting, setSubmitting]     = useState(false)
+  const [err, setErr]                   = useState('')
+
+  const currentDealPaise = Number(request?.dealAmount || 0)
+
+  useEffect(() => {
+    let active = true
+    setLoadingPlans(true)
+    api.plans.list()
+      .then(res => {
+        if (!active) return
+        const raw = res?.data?.plans || []
+        const higher = raw
+          .map(p => ({
+            slug: p.slug,
+            name: p.name,
+            dealPaise: Math.round(Number(p.dealAmountINR || 0) * 100),
+            dailyPaise: Math.round(Number(p.associatedValueINR || p.dailyReturn || 0) * 100),
+          }))
+          .filter(p => p.dealPaise > currentDealPaise)
+          .sort((a, b) => a.dealPaise - b.dealPaise)
+        setPlans(higher)
+        if (higher.length > 0) {
+          setTargetSlug(higher[0].slug)
+          const diffINR = Math.round((higher[0].dealPaise - currentDealPaise) / 100)
+          setPayAmountINR(String(diffINR))
+        }
+      })
+      .catch(() => setErr('Failed to load plans'))
+      .finally(() => { if (active) setLoadingPlans(false) })
+    return () => { active = false }
+  }, [currentDealPaise])
+
+  const selectedTarget = plans.find(p => p.slug === targetSlug) || null
+  const diffPaise = selectedTarget ? Math.max(0, selectedTarget.dealPaise - currentDealPaise) : 0
+
+  const handlePlanChange = (slug) => {
+    setTargetSlug(slug)
+    const found = plans.find(p => p.slug === slug)
+    if (found) {
+      setPayAmountINR(String(Math.round((found.dealPaise - currentDealPaise) / 100)))
+    }
+  }
+
+  const handleSubmit = async (e) => {
+    e.preventDefault()
+    if (!targetSlug) { setErr('Please select a higher plan to upgrade.'); return }
+    setSubmitting(true)
+    setErr('')
+    try {
+      await api.admin.planRequests.upgrade(request.id, {
+        targetPlanSlug: targetSlug,
+        transactionId: txId.trim() || undefined,
+        paymentAmount: payAmountINR !== '' && Number(payAmountINR) >= 0 ? Math.round(Number(payAmountINR) * 100) : undefined,
+        markPaymentSuccess: activateNow,
+        notes: notes.trim() || undefined,
+      }, token)
+      onUpgraded()
+      onClose()
+    } catch (e2) {
+      setErr(e2.message || 'Plan upgrade failed')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" onClick={onClose}>
+      <div className="relative w-full max-w-lg rounded-3xl bg-white border border-[#e2e8f0] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[#e2e8f0] bg-white shrink-0">
+          <div>
+            <h3 className="text-base font-black text-[#0b1e3f] flex items-center gap-2">
+              <ArrowUpCircle className="h-4 w-4 text-[#1d4ed8]" /> Upgrade Client Plan
+            </h3>
+            <p className="text-xs text-[#64748b]">{request.clientName} · {request.requestNumber}</p>
+          </div>
+          <button type="button" onClick={onClose} className="h-8 w-8 rounded-full flex items-center justify-center text-[#64748b] hover:bg-[#f1f5f9] cursor-pointer">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
+          <div className="rounded-xl p-3.5 bg-[#f8fafc] border border-[#e2e8f0] text-xs space-y-1">
+            <div className="flex justify-between">
+              <span className="text-[#64748b] font-semibold">Current Active Plan</span>
+              <span className="font-extrabold text-[#0b1e3f]">{request.planName} ({fmt(request.dealAmount)})</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#64748b] font-semibold">Current Daily Payout</span>
+              <span className="font-bold text-[#059669]">{fmt(request.dailyAmount)} / day</span>
+            </div>
+            <p className="text-[11px] text-[#475569] pt-1.5 border-t border-[#e2e8f0]">
+              ℹ Previous plan record ({request.requestNumber}) and its payout history will remain completely preserved for full audit tracking. You can upgrade further anytime, but downgrades are not allowed.
+            </p>
+          </div>
+
+          {loadingPlans ? (
+            <p className="text-xs text-[#64748b] text-center py-4">Loading higher plans…</p>
+          ) : plans.length === 0 ? (
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3 font-semibold">
+              This client is already on the highest available plan.
+            </p>
+          ) : (
+            <>
+              <div>
+                <label className="block text-xs font-bold text-[#0f172a] uppercase mb-1.5">Select Upgrade Plan</label>
+                <select
+                  value={targetSlug}
+                  onChange={e => handlePlanChange(e.target.value)}
+                  className="w-full rounded-xl px-3.5 py-2.5 text-xs font-bold bg-white border border-[#cbd5e1] text-[#0f172a]"
+                >
+                  {plans.map(p => (
+                    <option key={p.slug} value={p.slug}>
+                      {p.name} — Deal: {fmt(p.dealPaise)} · Daily: {fmt(p.dailyPaise)}/day
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {selectedTarget && (
+                <div className="rounded-xl p-3.5 bg-blue-50/70 border border-blue-200 text-xs space-y-1">
+                  <div className="flex justify-between">
+                    <span className="text-[#475569] font-semibold">New Plan Value</span>
+                    <span className="font-extrabold text-[#0b1e3f]">{fmt(selectedTarget.dealPaise)} ({fmt(selectedTarget.dailyPaise)}/day)</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#1d4ed8] font-bold">Upgrade Difference</span>
+                    <span className="font-black text-[#1d4ed8]">{fmt(diffPaise)}</span>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowBank(v => !v)}
+                  className="text-xs font-bold text-[#1d4ed8] hover:underline cursor-pointer"
+                >
+                  {showBank ? 'Hide Company Bank Details' : 'Show Company Bank Details & WhatsApp Note'}
+                </button>
+                {showBank && (
+                  <div className="mt-2">
+                    <CompanyBankCard
+                      amountLabel={fmt(diffPaise)}
+                      planName={`${selectedTarget?.name || ''} (Upgrade)`}
+                      clientName={request.clientName}
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-[#475569] uppercase mb-1">Received Amount (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={payAmountINR}
+                    onChange={e => setPayAmountINR(e.target.value)}
+                    placeholder="Difference or paid amount"
+                    className="w-full rounded-xl px-3 py-2 text-xs bg-white border border-[#cbd5e1]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#475569] uppercase mb-1">Transaction / UTR ID</label>
+                  <input
+                    type="text"
+                    value={txId}
+                    onChange={e => setTxId(e.target.value)}
+                    placeholder="Bank UTR / Reference ID"
+                    className="w-full rounded-xl px-3 py-2 text-xs font-mono bg-white border border-[#cbd5e1]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[#475569] uppercase mb-1">Upgrade Notes (Optional)</label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={e => setNotes(e.target.value)}
+                  placeholder="e.g. Upgraded after 1 week on Plan 1"
+                  className="w-full rounded-xl px-3 py-2 text-xs bg-white border border-[#cbd5e1]"
+                />
+              </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={activateNow}
+                  onChange={e => setActivateNow(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-[#1d4ed8]"
+                />
+                <span className="text-[#334155]">
+                  <strong>Confirm Payment &amp; Activate Upgrade Immediately</strong> (stops future payouts on {request.planName} and starts {selectedTarget?.name || 'new plan'} from today).
+                </span>
+              </label>
+
+              {err && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">{err}</div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="secondary" size="sm" onClick={onClose}>Cancel</Button>
+                <Button type="submit" size="sm" loading={submitting}>
+                  {activateNow ? 'Confirm & Upgrade Plan' : 'Create Pending Upgrade'}
+                </Button>
+              </div>
+            </>
+          )}
+        </form>
+      </div>
+    </div>
+  )
+}
+
 /* ── Single request card ── */
 function RequestCard({ r, token, onUpdate, isAdmin }) {
-  const [open,       setOpen]       = useState(false)
-  const [marking,    setMarking]    = useState(false)
-  const [employees,  setEmployees]  = useState([])
-  const [empId,      setEmpId]      = useState(r.assignedEmployeeId || '')
-  const [assigning,  setAssigning]  = useState(false)
-  const [payNotes,   setPayNotes]   = useState('')
-  const [payAmount,  setPayAmount]  = useState(r.dealAmount ? Math.round(Number(r.dealAmount) / 100) : '')
-  const [txId,       setTxId]       = useState(r.transactionId || '')
+  const [open,        setOpen]        = useState(false)
+  const [marking,     setMarking]     = useState(false)
+  const [employees,   setEmployees]   = useState([])
+  const [empId,       setEmpId]       = useState(r.assignedEmployeeId || '')
+  const [assigning,   setAssigning]   = useState(false)
+  const [payNotes,    setPayNotes]    = useState('')
+  const [payAmount,   setPayAmount]   = useState(
+    r.upgradeDifferenceAmount
+      ? Math.round(Number(r.upgradeDifferenceAmount) / 100)
+      : (r.dealAmount ? Math.round(Number(r.dealAmount) / 100) : '')
+  )
+  const [txId,        setTxId]        = useState(r.transactionId || '')
+  const [showUpgrade, setShowUpgrade] = useState(false)
 
   useEffect(() => {
     if (!open || !isAdmin) return
@@ -192,7 +424,22 @@ function RequestCard({ r, token, onUpdate, isAdmin }) {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2.5 shrink-0 ml-3">
+        <div className="flex items-center gap-2.5 shrink-0 ml-3 flex-wrap justify-end">
+          {r.upgradedFrom && (
+            <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-[#1d4ed8] border border-blue-200">
+              Upgrade from {r.upgradedFrom.planName}
+            </span>
+          )}
+          {r.upgradedTo && (
+            <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200">
+              Upgraded → {r.upgradedTo.planName}
+            </span>
+          )}
+          {r.transactionId && r.paymentStatus === 'pending' && (
+            <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-[#92400e] border border-amber-200">
+              UTR: {r.transactionId}
+            </span>
+          )}
           <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#f8fafc] text-[#0f172a] border border-[#e2e8f0]">
             {r.planName}
           </span>
@@ -239,6 +486,29 @@ function RequestCard({ r, token, onUpdate, isAdmin }) {
                 {r.assignedEmployeeCode || '—'} {r.assignedEmployeeName ? `(${r.assignedEmployeeName})` : '(Direct)'}
               </span>
             </div>
+            {r.transactionId && (
+              <div className="col-span-1 sm:col-span-2 flex justify-between py-1 border-t border-[#f1f5f9]">
+                <span className="text-[#64748b] font-semibold">Client / Payment Transaction UTR ID</span>
+                <span className="font-mono font-bold text-[#1d4ed8]">{r.transactionId}</span>
+              </div>
+            )}
+            {r.upgradedFrom && (
+              <div className="col-span-1 sm:col-span-2 flex justify-between py-1 border-t border-[#f1f5f9]">
+                <span className="text-[#64748b] font-semibold">Upgraded From (Preserved Record)</span>
+                <span className="font-bold text-[#1d4ed8]">
+                  {r.upgradedFrom.planName} ({r.upgradedFrom.requestNumber}) · Diff: {fmt(r.upgradeDifferenceAmount)}
+                </span>
+              </div>
+            )}
+            {r.upgradedTo && (
+              <div className="col-span-1 sm:col-span-2 flex justify-between py-1 border-t border-[#f1f5f9]">
+                <span className="text-[#64748b] font-semibold">Upgraded To</span>
+                <span className="font-bold text-purple-700">
+                  {r.upgradedTo.planName} ({r.upgradedTo.requestNumber})
+                  {r.upgradedAt ? ` on ${new Date(r.upgradedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Admin: reassign employee */}
@@ -299,7 +569,7 @@ function RequestCard({ r, token, onUpdate, isAdmin }) {
 
           {r.paymentStatus === 'success' && (
             <div className="space-y-3">
-              <div className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+              <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200">
                 <CheckCircle2 size={16} className="text-[#059669]" />
                 <span className="text-xs font-bold text-[#059669]">
                   Payment Verified {r.paymentMarkedAt ? `on ${new Date(r.paymentMarkedAt).toLocaleDateString('en-IN')}` : ''}
@@ -309,7 +579,23 @@ function RequestCard({ r, token, onUpdate, isAdmin }) {
                     Ref: {r.transactionId}
                   </span>
                 )}
+                {r.status === 'active' && !r.upgradedToRequestId && (
+                  <button
+                    type="button"
+                    onClick={() => setShowUpgrade(true)}
+                    className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#1d4ed8] hover:bg-[#1e40af] !text-white cursor-pointer shadow-xs"
+                  >
+                    <ArrowUpCircle className="h-3.5 w-3.5" /> Upgrade Plan
+                  </button>
+                )}
               </div>
+              {r.upgradedTo && (
+                <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-xs font-semibold text-purple-800 flex items-center justify-between gap-2">
+                  <span>
+                    ✓ Upgraded to <strong>{r.upgradedTo.planName}</strong> ({r.upgradedTo.requestNumber}) — Historical payouts below remain preserved.
+                  </span>
+                </div>
+              )}
               {/* Daily payout tracking panel */}
               <PayoutPanel requestId={r.id} dailyAmount={r.dailyAmount} token={token} />
             </div>
@@ -326,6 +612,15 @@ function RequestCard({ r, token, onUpdate, isAdmin }) {
             </div>
           )}
         </div>
+      )}
+
+      {showUpgrade && (
+        <UpgradePlanModal
+          request={r}
+          token={token}
+          onClose={() => setShowUpgrade(false)}
+          onUpgraded={onUpdate}
+        />
       )}
     </div>
   )

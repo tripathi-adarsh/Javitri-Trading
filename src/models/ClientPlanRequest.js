@@ -59,7 +59,7 @@ const ClientPlanRequest = sequelize.define('ClientPlanRequest', {
   transaction_id: {
     type:      DataTypes.STRING(200),
     allowNull: true,
-    comment:   'Transaction/reference ID entered by employee',
+    comment:   'Transaction/reference ID entered by client or employee',
   },
   payment_marked_at: {
     type:      DataTypes.DATE,
@@ -84,6 +84,31 @@ const ClientPlanRequest = sequelize.define('ClientPlanRequest', {
     allowNull: true,
     comment:   'Optional IST start date override for wallet daily payout crediting',
   },
+  wallet_end_date: {
+    type:      DataTypes.DATEONLY,
+    allowNull: true,
+    comment:   'Optional IST end date cutoff for wallet daily payout crediting (set when upgraded)',
+  },
+  upgraded_from_request_id: {
+    type:      DataTypes.UUID,
+    allowNull: true,
+    comment:   'Previous plan request ID if this plan was created as an upgrade',
+  },
+  upgraded_to_request_id: {
+    type:      DataTypes.UUID,
+    allowNull: true,
+    comment:   'New plan request ID if this plan was upgraded to another plan',
+  },
+  upgraded_at: {
+    type:      DataTypes.DATE,
+    allowNull: true,
+    comment:   'Timestamp when this plan was upgraded',
+  },
+  upgrade_difference_amount: {
+    type:      DataTypes.BIGINT.UNSIGNED,
+    allowNull: true,
+    comment:   'Upgrade difference amount in paise (new deal amount minus old deal amount)',
+  },
 }, {
   tableName: 'client_plan_requests',
   indexes: [
@@ -93,6 +118,8 @@ const ClientPlanRequest = sequelize.define('ClientPlanRequest', {
     { fields: ['status'] },
     { fields: ['plan_slug'] },
     { fields: ['request_number'], unique: true },
+    { fields: ['upgraded_from_request_id'] },
+    { fields: ['upgraded_to_request_id'] },
   ],
 })
 

@@ -58,7 +58,7 @@ function getPreviewTerms(isGst) {
     '2. 15-Day Discontinuation Policy: If you wish to discontinue the plan early, cancellation is allowed only within 15 days of investment. Any daily payout already credited/paid will be deducted and the remaining principal balance will be refunded.',
     '3. Lock-In After 15 Days: After 15 days from the investment date, discontinuation or premature withdrawal is not permitted and the plan will continue for the full 3-month tenure.',
     '4. Payout Schedule: Daily payouts are credited Monday to Friday (working days) only. Saturday and Sunday remain closed with no payout added.',
-    '5. Maturity & Renewal: After completion of the 3-month tenure, your invested principal amount will be returned, or you may opt to upgrade/continue into the next plan.',
+    '5. Plan Completion & Upgrade: After completion of the 3-month tenure, daily payouts conclude. The base amount paid for the plan is not returned separately after 3 months (your returns are received through the scheduled daily payouts). You may opt to upgrade or renew into another plan.',
     isGst
       ? '6. Tax & Jurisdiction: Tax is not payable under Reverse Charge Mechanism (RCM). Computer-generated invoice with authorised signature, subject to Fatehpur, Uttar Pradesh jurisdiction.'
       : '6. Legal & Jurisdiction: Computer-generated payment invoice with authorised digital signature, subject to Fatehpur, Uttar Pradesh jurisdiction.',
