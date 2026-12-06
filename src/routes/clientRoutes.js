@@ -36,6 +36,9 @@ router.post('/', registrationLimiter, [
   body('transactionId').optional({ nullable: true, checkFalsy: true }).trim().isLength({ max: 200 }).withMessage('Transaction ID too long'),
 ], validate, ctrl.registerClient)
 
+// GET /api/v1/clients/options — lightweight client selector for filters
+router.get('/options', authenticate, requireEmployee, ctrl.listClientOptions)
+
 // GET /api/v1/clients — admin or employee (employee sees own clients)
 router.get('/', authenticate, requireEmployee, ctrl.listClients)
 

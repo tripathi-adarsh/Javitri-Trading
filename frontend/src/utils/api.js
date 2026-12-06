@@ -115,6 +115,7 @@ export const api = {
     },
 
     clients: {
+      options:       (token)          => request('/clients/options',              { headers: authHeader(token) }),
       list:          (token, qs = '') => request(`/clients?${qs}`,             { headers: authHeader(token) }),
       get:           (id, token)      => request(`/clients/${id}`,             { headers: authHeader(token) }),
       updateKyc:     (id, body, token)=> request(`/clients/${id}/kyc-status`,     { method: 'PATCH', body, headers: authHeader(token) }),
@@ -169,6 +170,8 @@ export const api = {
       addPayout:    (id, body, token)   => request(`/plan-requests/${id}/daily-payouts`, { method: 'POST', body, headers: authHeader(token) }),
       getPayouts:   (id, token)         => request(`/plan-requests/${id}/daily-payouts`, { headers: authHeader(token) }),
       payoutReport: (token, qs = '')    => request(`/plan-requests/reports/payouts?${qs}`, { headers: authHeader(token) }),
+      payoutReportPdfUrl: (token, qs = '') =>
+        `${BASE}/plan-requests/reports/payouts/pdf?${qs ? `${qs}&` : ''}token=${encodeURIComponent(token || '')}`,
     },
 
     legal: {

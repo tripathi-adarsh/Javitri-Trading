@@ -138,15 +138,16 @@ exports.getMyProfile = async (req, res, next) => {
       const daily = Number(pr.daily_amount || 0)
       const payouts = (pr.dailyPayouts || []).sort((a, b) => String(b.payout_date).localeCompare(String(a.payout_date)))
       const planPayoutSum = payouts.reduce((acc, p) => acc + Number(p.amount || 0), 0)
+      const isActivePlan = pr.status === 'active' && pr.payment_status === 'success' && !pr.upgraded_to_request_id
 
-      totalDealAmountPaise += deal
       totalPayoutReceivedPaise += planPayoutSum
 
       if (pr.payment_status === 'success') {
         totalPlanPaidPaise += Number(pr.payment_amount || pr.deal_amount || 0)
       }
-      if (pr.status === 'active' && pr.payment_status === 'success' && !pr.upgraded_to_request_id) {
+      if (isActivePlan) {
         activePlans += 1
+        totalDealAmountPaise += deal
       }
 
       const windowInfo = pr.payment_status === 'success' ? getPlanWindow(pr) : null
@@ -629,14 +630,47 @@ exports.listPaymentRequests = async (req, res, next) => {
     await syncDailyWalletPayouts()
 
     const page     = Math.max(1, parseInt(req.query.page) || 1)
-    const pageSize = Math.min(50, Math.max(1, parseInt(req.query.pageSize) || 20))
+    const pageSize = Math.min(200, Math.max(1, parseInt(req.query.pageSize) || 20))
     const offset   = (page - 1) * pageSize
-    const { status, requestType, openIssue } = req.query
+    const { status, requestType, openIssue, clientId, startDate, endDate, search } = req.query
 
     const where = {}
     if (status) where.status = status
     if (requestType) where.request_type = requestType
     if (openIssue === 'true') where.has_open_issue = true
+    if (clientId) where.client_id = clientId
+    if (startDate && endDate) {
+      where.payout_date = { [Op.between]: [startDate, endDate] }
+    } else if (startDate) {
+      where.payout_date = { [Op.gte]: startDate }
+    } else if (endDate) {
+      where.payout_date = { [Op.lte]: endDate }
+    }
+
+    if (search && search.trim()) {
+      const q = `%${search.trim()}%`
+      const matchingClients = await Client.findAll({
+        where: {
+          [Op.or]: [
+            { full_name: { [Op.like]: q } },
+            { registration_id: { [Op.like]: q } },
+            { mobile: { [Op.like]: q } },
+            { email: { [Op.like]: q } },
+          ],
+        },
+        attributes: ['id'],
+      })
+      const matchingIds = matchingClients.map(c => c.id)
+      const orConds = [
+        { request_number: { [Op.like]: q } },
+        { admin_transaction_ref: { [Op.like]: q } },
+        { client_reference: { [Op.like]: q } },
+      ]
+      if (matchingIds.length) {
+        orConds.push({ client_id: { [Op.in]: matchingIds } })
+      }
+      where[Op.or] = orConds
+    }
 
     const clientInclude = {
       model: Client,
@@ -655,7 +689,7 @@ exports.listPaymentRequests = async (req, res, next) => {
       clientInclude.required = true
     }
 
-    const [{ count, rows }, openIssuesTotal] = await Promise.all([
+    const [{ count, rows }, openIssuesTotal, matchingAllRows] = await Promise.all([
       PaymentRequest.findAndCountAll({
         where,
         include: [
@@ -668,7 +702,27 @@ exports.listPaymentRequests = async (req, res, next) => {
         order: [['has_open_issue', 'DESC'], ['created_at', 'DESC']],
       }),
       PaymentRequest.count({ where: { has_open_issue: true } }),
+      PaymentRequest.findAll({
+        where,
+        include: req.user.role === 'employee' ? [{ model: Client, as: 'client', attributes: [], where: clientInclude.where, required: true }] : [],
+        attributes: ['status', 'amount_paise', 'approved_amount_paise'],
+      }),
     ])
+
+    const ledgerSummary = matchingAllRows.reduce((acc, row) => {
+      const reqAmt = Number(row.amount_paise || 0)
+      const paidAmt = row.status === 'paid' ? Number(row.approved_amount_paise ?? row.amount_paise ?? 0) : 0
+      acc.totalCount += 1
+      acc.totalRequestedPaise += reqAmt
+      if (row.status === 'paid') {
+        acc.paidCount += 1
+        acc.totalPaidPaise += paidAmt
+      } else if (row.status === 'pending' || row.status === 'approved') {
+        acc.pendingCount += 1
+        acc.pendingPaise += reqAmt
+      }
+      return acc
+    }, { totalCount: 0, paidCount: 0, pendingCount: 0, totalRequestedPaise: 0, totalPaidPaise: 0, pendingPaise: 0 })
 
     const clientIds = [...new Set(rows.map(r => r.client_id).filter(Boolean))]
     const reservedMap = await getReservedAmountsByClientIds(clientIds)
@@ -677,6 +731,7 @@ exports.listPaymentRequests = async (req, res, next) => {
       success: true,
       data: {
         openIssuesTotal,
+        ledgerSummary,
         requests: rows.map(r => {
           const bank = r.client?.bankAccounts?.find(b => b.is_primary) || r.client?.bankAccounts?.[0] || null
           const walletBal = Number(r.client?.wallet_balance_paise || 0)

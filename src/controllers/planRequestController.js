@@ -1,10 +1,12 @@
 'use strict'
 const crypto  = require('crypto')
 const { Op }  = require('sequelize')
-const { sequelize, Client, ClientKYC, ClientPlanRequest, DailyPayout, PaymentRequest, Plan, Employee, User } = require('../models/index')
+const { sequelize, Client, ClientKYC, ClientBankAccount, ClientPlanRequest, DailyPayout, PaymentRequest, Plan, Employee, User } = require('../models/index')
 const { audit } = require('../utils/auditLogger')
 const { ensureClientUserAccount } = require('../utils/clientAccount')
-const { syncDailyWalletPayouts, toISTDateISO, getIST9AMDate, addDaysISO } = require('../utils/walletService')
+const { syncDailyWalletPayouts, getWalletTotalsByClientIds, toISTDateISO, getIST9AMDate, addDaysISO } = require('../utils/walletService')
+const { resolveFullAccountNumber } = require('../utils/encryption')
+const { buildPayoutLedgerPdfBuffer } = require('../utils/payoutLedgerPdf')
 
 // ── Generate a unique request number (REQ-YYYYMMDD-XXXXXX) ───────────────────
 function generateRequestNumber() {
@@ -836,172 +838,288 @@ exports.assignEmployee = async (req, res, next) => {
   } catch (err) { next(err) }
 }
 
+// ── Shared Payout Report & Passbook Ledger Builder ────────────────────────────
+async function buildPayoutReportData({ startDate, endDate, clientId, search, user, userId }) {
+  const dpWhere = {}
+  const prWhere = { status: 'paid', request_type: 'payout_request' }
+
+  if (startDate && endDate) {
+    dpWhere.payout_date = { [Op.between]: [startDate, endDate] }
+    prWhere.payout_date = { [Op.between]: [startDate, endDate] }
+  } else if (startDate) {
+    dpWhere.payout_date = { [Op.gte]: startDate }
+    prWhere.payout_date = { [Op.gte]: startDate }
+  } else if (endDate) {
+    dpWhere.payout_date = { [Op.lte]: endDate }
+    prWhere.payout_date = { [Op.lte]: endDate }
+  }
+  if (clientId) {
+    dpWhere.client_id = clientId
+    prWhere.client_id = clientId
+  }
+
+  let filterEmpId = null
+  if (user.role === 'employee') {
+    const emp = await Employee.findOne({ where: { user_id: userId } })
+    if (!emp) {
+      const err = new Error('No employee profile found')
+      err.statusCode = 403
+      throw err
+    }
+    filterEmpId = emp.id
+    dpWhere.assigned_employee_id = emp.id
+  }
+
+  const [allEmployees, payouts, paidRequests, selectedClient] = await Promise.all([
+    Employee.findAll({
+      include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name'] }],
+    }),
+    DailyPayout.findAll({
+      where: dpWhere,
+      include: [
+        {
+          model: ClientPlanRequest, as: 'planRequest',
+          attributes: ['id', 'request_number', 'plan_name', 'plan_slug', 'assigned_employee_id'],
+          include: [{
+            model: Client, as: 'client',
+            attributes: ['id', 'full_name', 'registration_id', 'mobile', 'email', 'originating_employee_id'],
+          }],
+        },
+        {
+          model: Client, as: 'client',
+          attributes: ['id', 'full_name', 'registration_id', 'mobile', 'email', 'originating_employee_id'],
+        },
+      ],
+      order: [['payout_date', 'DESC'], ['created_at', 'DESC']],
+    }),
+    PaymentRequest.findAll({
+      where: prWhere,
+      include: [
+        {
+          model: Client, as: 'client',
+          attributes: ['id', 'full_name', 'registration_id', 'mobile', 'email', 'originating_employee_id'],
+          include: [{
+            model: ClientPlanRequest, as: 'planRequests',
+            attributes: ['plan_name', 'payment_status', 'status', 'upgraded_to_request_id'],
+            where: { payment_status: 'success' },
+            required: false,
+          }],
+          ...(filterEmpId ? { where: { originating_employee_id: filterEmpId }, required: true } : {}),
+        },
+        {
+          model: ClientPlanRequest, as: 'planRequest',
+          attributes: ['id', 'request_number', 'plan_name', 'assigned_employee_id'],
+        },
+      ],
+      order: [['payout_date', 'DESC'], ['created_at', 'DESC']],
+    }),
+    clientId
+      ? Client.findByPk(clientId, {
+          include: [
+            { model: ClientBankAccount, as: 'bankAccounts' },
+            { model: ClientPlanRequest, as: 'planRequests', where: { payment_status: 'success' }, required: false },
+          ],
+        })
+      : null,
+  ])
+
+  if (clientId && filterEmpId && selectedClient && selectedClient.originating_employee_id !== filterEmpId) {
+    const err = new Error('Access denied')
+    err.statusCode = 403
+    throw err
+  }
+
+  const empMap = new Map()
+  for (const e of allEmployees) {
+    empMap.set(e.id, {
+      employeeCode: e.employee_code,
+      employeeName: e.user ? `${e.user.first_name} ${e.user.last_name}`.trim() : e.employee_code,
+    })
+  }
+
+  const syncedDailyKeys = new Set(
+    payouts.map(p => `${p.plan_request_id}::${p.payout_date}`)
+  )
+
+  let records = []
+
+  for (const p of payouts) {
+    const c = p.planRequest?.client || p.client
+    const empId = p.assigned_employee_id || p.planRequest?.assigned_employee_id || c?.originating_employee_id
+    const emp = empId ? empMap.get(empId) : null
+
+    records.push({
+      id:             p.id,
+      payoutDate:     p.payout_date,
+      amount:         Number(p.amount || 0),
+      notes:          p.notes || null,
+      transactionRef: p.transaction_reference || null,
+      paymentMethod:  p.payment_method || null,
+      requestNumber:  p.planRequest?.request_number || '—',
+      planName:       p.planRequest?.plan_name || '—',
+      clientId:       c?.id || p.client_id,
+      clientName:     c?.full_name || 'Unknown',
+      registrationId: c?.registration_id || '—',
+      clientMobile:   c?.mobile || '',
+      clientEmail:    c?.email || '',
+      employeeCode:   emp?.employeeCode || null,
+      employeeName:   emp?.employeeName || 'Direct / Unassigned',
+    })
+  }
+
+  for (const pr of paidRequests) {
+    const pDate = pr.payout_date || (pr.created_at ? new Date(pr.created_at).toISOString().slice(0, 10) : null)
+    if (pr.plan_request_id && syncedDailyKeys.has(`${pr.plan_request_id}::${pDate}`)) {
+      continue
+    }
+    const c = pr.client
+    const empId = pr.planRequest?.assigned_employee_id || c?.originating_employee_id
+    const emp = empId ? empMap.get(empId) : null
+    const activePlanNames = (c?.planRequests || [])
+      .filter(pl => pl.status === 'active' && !pl.upgraded_to_request_id)
+      .map(pl => pl.plan_name)
+      .filter(Boolean)
+
+    records.push({
+      id:             pr.id,
+      payoutDate:     pDate,
+      amount:         Number(pr.approved_amount_paise ?? pr.amount_paise ?? 0),
+      notes:          pr.admin_notes || pr.client_notes || null,
+      transactionRef: pr.admin_transaction_ref || null,
+      paymentMethod:  pr.payment_mode || null,
+      requestNumber:  pr.request_number || '—',
+      planName:       pr.planRequest?.plan_name || (activePlanNames.length ? activePlanNames.join(', ') : 'Wallet Payout'),
+      clientId:       c?.id || pr.client_id,
+      clientName:     c?.full_name || 'Unknown',
+      registrationId: c?.registration_id || '—',
+      clientMobile:   c?.mobile || '',
+      clientEmail:    c?.email || '',
+      employeeCode:   emp?.employeeCode || null,
+      employeeName:   emp?.employeeName || 'Direct / Unassigned',
+    })
+  }
+
+  if (search && search.trim()) {
+    const q = search.trim().toLowerCase()
+    records = records.filter(r =>
+      r.clientName?.toLowerCase().includes(q) ||
+      r.registrationId?.toLowerCase().includes(q) ||
+      r.clientMobile?.toLowerCase().includes(q) ||
+      r.employeeName?.toLowerCase().includes(q) ||
+      r.employeeCode?.toLowerCase().includes(q) ||
+      r.planName?.toLowerCase().includes(q) ||
+      r.requestNumber?.toLowerCase().includes(q) ||
+      r.transactionRef?.toLowerCase().includes(q)
+    )
+  }
+
+  records.sort((a, b) => String(b.payoutDate || '').localeCompare(String(a.payoutDate || '')))
+
+  const dateSet = new Set()
+  const clientSet = new Set()
+  let totalAmount = 0
+
+  for (const rec of records) {
+    totalAmount += rec.amount
+    if (rec.payoutDate) dateSet.add(rec.payoutDate)
+    if (rec.clientId) clientSet.add(rec.clientId)
+  }
+
+  let clientProfile = null
+  if (selectedClient) {
+    const totalsMap = await getWalletTotalsByClientIds([selectedClient.id])
+    const totals = totalsMap[selectedClient.id] || {}
+    const bank = selectedClient.bankAccounts?.find(b => b.is_primary) || selectedClient.bankAccounts?.[0] || null
+    const activePlans = (selectedClient.planRequests || [])
+      .filter(pl => pl.status === 'active' && !pl.upgraded_to_request_id)
+      .map(pl => pl.plan_name)
+
+    clientProfile = {
+      id: selectedClient.id,
+      fullName: selectedClient.full_name,
+      registrationId: selectedClient.registration_id,
+      mobile: selectedClient.mobile,
+      email: selectedClient.email,
+      walletBalancePaise: Number(selectedClient.wallet_balance_paise || 0),
+      totalEarningPaise: Number(totals.totalEarningPaise || 0),
+      activePlansLabel: activePlans.join(', ') || null,
+      bankInfo: bank ? {
+        bankName: bank.bank_name,
+        accountNumber: resolveFullAccountNumber(bank),
+        ifscCode: bank.ifsc_code,
+      } : null,
+    }
+  }
+
+  return {
+    totalAmount,
+    totalEntries: records.length,
+    activeDatesCount: dateSet.size,
+    clientsBenefitedCount: clientSet.size,
+    records,
+    recentPayouts: records,
+    clientProfile,
+  }
+}
+
 // ── Payout Reports (admin/employee) ─────────────────────────────────────
 // Returns unified payout records (DailyPayout + paid wallet PaymentRequests) with client, employee, plan, date, and amount
 exports.getPayoutReport = async (req, res, next) => {
   try {
-    const { startDate, endDate, clientId } = req.query
-
-    const dpWhere = {}
-    const prWhere = { status: 'paid', request_type: 'payout_request' }
-
-    if (startDate && endDate) {
-      dpWhere.payout_date = { [Op.between]: [startDate, endDate] }
-      prWhere.payout_date = { [Op.between]: [startDate, endDate] }
-    } else if (startDate) {
-      dpWhere.payout_date = { [Op.gte]: startDate }
-      prWhere.payout_date = { [Op.gte]: startDate }
-    } else if (endDate) {
-      dpWhere.payout_date = { [Op.lte]: endDate }
-      prWhere.payout_date = { [Op.lte]: endDate }
-    }
-    if (clientId) {
-      dpWhere.client_id = clientId
-      prWhere.client_id = clientId
-    }
-
-    let filterEmpId = null
-    if (req.user.role === 'employee') {
-      const emp = await Employee.findOne({ where: { user_id: req.userId } })
-      if (!emp) return res.status(403).json({ success: false, message: 'No employee profile found' })
-      filterEmpId = emp.id
-      dpWhere.assigned_employee_id = emp.id
-    }
-
-    const [allEmployees, payouts, paidRequests] = await Promise.all([
-      Employee.findAll({
-        include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name'] }],
-      }),
-      DailyPayout.findAll({
-        where: dpWhere,
-        include: [
-          {
-            model: ClientPlanRequest, as: 'planRequest',
-            attributes: ['id', 'request_number', 'plan_name', 'plan_slug', 'assigned_employee_id'],
-            include: [{
-              model: Client, as: 'client',
-              attributes: ['id', 'full_name', 'registration_id', 'mobile', 'email', 'originating_employee_id'],
-            }],
-          },
-          {
-            model: Client, as: 'client',
-            attributes: ['id', 'full_name', 'registration_id', 'mobile', 'email', 'originating_employee_id'],
-          },
-        ],
-        order: [['payout_date', 'DESC'], ['created_at', 'DESC']],
-      }),
-      PaymentRequest.findAll({
-        where: prWhere,
-        include: [
-          {
-            model: Client, as: 'client',
-            attributes: ['id', 'full_name', 'registration_id', 'mobile', 'email', 'originating_employee_id'],
-            include: [{
-              model: ClientPlanRequest, as: 'planRequests',
-              attributes: ['plan_name', 'payment_status'],
-              where: { payment_status: 'success' },
-              required: false,
-            }],
-            ...(filterEmpId ? { where: { originating_employee_id: filterEmpId }, required: true } : {}),
-          },
-          {
-            model: ClientPlanRequest, as: 'planRequest',
-            attributes: ['id', 'request_number', 'plan_name', 'assigned_employee_id'],
-          },
-        ],
-        order: [['payout_date', 'DESC'], ['created_at', 'DESC']],
-      }),
-    ])
-
-    const empMap = new Map()
-    for (const e of allEmployees) {
-      empMap.set(e.id, {
-        employeeCode: e.employee_code,
-        employeeName: e.user ? `${e.user.first_name} ${e.user.last_name}`.trim() : e.employee_code,
-      })
-    }
-
-    const syncedDailyKeys = new Set(
-      payouts.map(p => `${p.plan_request_id}::${p.payout_date}`)
-    )
-
-    const records = []
-
-    for (const p of payouts) {
-      const c = p.planRequest?.client || p.client
-      const empId = p.assigned_employee_id || p.planRequest?.assigned_employee_id || c?.originating_employee_id
-      const emp = empId ? empMap.get(empId) : null
-
-      records.push({
-        id:             p.id,
-        payoutDate:     p.payout_date,
-        amount:         Number(p.amount || 0),
-        notes:          p.notes || null,
-        transactionRef: p.transaction_reference || null,
-        paymentMethod:  p.payment_method || null,
-        requestNumber:  p.planRequest?.request_number || '—',
-        planName:       p.planRequest?.plan_name || '—',
-        clientId:       c?.id || p.client_id,
-        clientName:     c?.full_name || 'Unknown',
-        registrationId: c?.registration_id || '—',
-        clientMobile:   c?.mobile || '',
-        clientEmail:    c?.email || '',
-        employeeCode:   emp?.employeeCode || null,
-        employeeName:   emp?.employeeName || 'Direct / Unassigned',
-      })
-    }
-
-    for (const pr of paidRequests) {
-      const pDate = pr.payout_date || (pr.created_at ? new Date(pr.created_at).toISOString().slice(0, 10) : null)
-      if (pr.plan_request_id && syncedDailyKeys.has(`${pr.plan_request_id}::${pDate}`)) {
-        continue
-      }
-      const c = pr.client
-      const empId = pr.planRequest?.assigned_employee_id || c?.originating_employee_id
-      const emp = empId ? empMap.get(empId) : null
-      const activePlanNames = (c?.planRequests || []).map(pl => pl.plan_name).filter(Boolean)
-
-      records.push({
-        id:             pr.id,
-        payoutDate:     pDate,
-        amount:         Number(pr.approved_amount_paise ?? pr.amount_paise ?? 0),
-        notes:          pr.admin_notes || pr.client_notes || null,
-        transactionRef: pr.admin_transaction_ref || null,
-        paymentMethod:  pr.payment_mode || null,
-        requestNumber:  pr.request_number || '—',
-        planName:       pr.planRequest?.plan_name || (activePlanNames.length ? activePlanNames.join(', ') : 'Wallet Payout'),
-        clientId:       c?.id || pr.client_id,
-        clientName:     c?.full_name || 'Unknown',
-        registrationId: c?.registration_id || '—',
-        clientMobile:   c?.mobile || '',
-        clientEmail:    c?.email || '',
-        employeeCode:   emp?.employeeCode || null,
-        employeeName:   emp?.employeeName || 'Direct / Unassigned',
-      })
-    }
-
-    records.sort((a, b) => String(b.payoutDate || '').localeCompare(String(a.payoutDate || '')))
-
-    const dateSet = new Set()
-    const clientSet = new Set()
-    let totalAmount = 0
-
-    for (const rec of records) {
-      totalAmount += rec.amount
-      if (rec.payoutDate) dateSet.add(rec.payoutDate)
-      if (rec.clientId) clientSet.add(rec.clientId)
-    }
-
-    res.json({
-      success: true,
-      data: {
-        totalAmount,
-        totalEntries: records.length,
-        activeDatesCount: dateSet.size,
-        clientsBenefitedCount: clientSet.size,
-        records,
-        recentPayouts: records,
-      },
+    const { startDate, endDate, clientId, search } = req.query
+    const data = await buildPayoutReportData({
+      startDate,
+      endDate,
+      clientId,
+      search,
+      user: req.user,
+      userId: req.userId,
     })
-  } catch (err) { next(err) }
+
+    res.json({ success: true, data })
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ success: false, message: err.message })
+    }
+    next(err)
+  }
+}
+
+// ── Download Passbook-Style Payout Ledger PDF (admin/employee) ────────────────
+exports.downloadPayoutLedgerPdf = async (req, res, next) => {
+  try {
+    const { startDate, endDate, clientId, search } = req.query
+    const report = await buildPayoutReportData({
+      startDate,
+      endDate,
+      clientId,
+      search,
+      user: req.user,
+      userId: req.userId,
+    })
+
+    const pdfBuffer = await buildPayoutLedgerPdfBuffer({
+      records: report.records,
+      clientProfile: report.clientProfile,
+      startDate: startDate || '',
+      endDate: endDate || '',
+      search: search || '',
+      totalAmountPaise: report.totalAmount,
+      clientsBenefitedCount: report.clientsBenefitedCount,
+    })
+
+    const safeTag = report.clientProfile
+      ? `${report.clientProfile.registrationId || report.clientProfile.fullName}`.replace(/[^a-zA-Z0-9-_]/g, '_')
+      : 'All-Clients'
+    const filename = `Payout-Passbook-${safeTag}.pdf`
+
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+    res.send(pdfBuffer)
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ success: false, message: err.message })
+    }
+    next(err)
+  }
 }

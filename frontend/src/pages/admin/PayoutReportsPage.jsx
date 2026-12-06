@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { RefreshCw, Wallet, Calendar, User, FileText, Search } from 'lucide-react'
+import { RefreshCw, Wallet, Calendar, User, FileText, Search, Download } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import { api } from '../../utils/api.js'
 import { useTrading } from '../../context/TradingContext.jsx'
@@ -12,17 +12,27 @@ function fmt(paise) {
 export default function PayoutReportsPage() {
   const { token } = useTrading()
   const [report, setReport]       = useState(null)
+  const [clients, setClients]     = useState([])
   const [loading, setLoading]     = useState(true)
   const [error, setError]         = useState('')
+  const [clientId, setClientId]   = useState('')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate]     = useState('')
   const [search, setSearch]       = useState('')
 
-  const fetchReport = async (s = startDate, e = endDate) => {
+  useEffect(() => {
+    if (!token) return
+    api.admin.clients.options(token)
+      .then(res => setClients(res.data?.clients || []))
+      .catch(() => {})
+  }, [token])
+
+  const fetchReport = async (cId = clientId, s = startDate, e = endDate) => {
     setLoading(true)
     setError('')
     try {
       const qs = new URLSearchParams()
+      if (cId) qs.set('clientId', cId)
       if (s) qs.set('startDate', s)
       if (e) qs.set('endDate', e)
       const res = await api.admin.planRequests.payoutReport(token, qs.toString())
@@ -34,7 +44,17 @@ export default function PayoutReportsPage() {
     }
   }
 
-  useEffect(() => { fetchReport() }, [])
+  useEffect(() => { fetchReport() }, [clientId])
+
+  const handleDownloadPdf = () => {
+    const qs = new URLSearchParams()
+    if (clientId) qs.set('clientId', clientId)
+    if (startDate) qs.set('startDate', startDate)
+    if (endDate) qs.set('endDate', endDate)
+    if (search.trim()) qs.set('search', search.trim())
+    const url = api.admin.planRequests.payoutReportPdfUrl(token, qs.toString())
+    window.open(url, '_blank', 'noopener,noreferrer')
+  }
 
   const records = report?.records || report?.recentPayouts || []
   const filtered = records.filter(r => {
@@ -52,54 +72,125 @@ export default function PayoutReportsPage() {
     )
   })
 
+  // Compute chronological running totals for passbook view
+  const runningMap = new Map()
+  let runningTotal = 0
+  const chrono = [...filtered].sort((a, b) => String(a.payoutDate || '').localeCompare(String(b.payoutDate || '')))
+  for (const rec of chrono) {
+    runningTotal += Number(rec.amount || 0)
+    runningMap.set(rec.id, runningTotal)
+  }
+
+  const clientProfile = report?.clientProfile || null
+
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
         <div>
-          <h1 className="text-2xl font-extrabold text-[#0f172a] tracking-tight">Payout Reports</h1>
+          <h1 className="text-2xl font-extrabold text-[#0f172a] tracking-tight">Payout Reports &amp; Passbook Ledger</h1>
           <p className="text-sm text-[#64748b] font-medium mt-1">
-            Complete payout records with date, client, employee, plan, and settlement details
+            Filter by client or date range and export a passbook-style payout ledger PDF
           </p>
         </div>
-        <Button variant="secondary" size="md" onClick={() => fetchReport()}>
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="primary" size="md" onClick={handleDownloadPdf}>
+            <Download className="h-4 w-4" />
+            {clientProfile ? 'Download Client Passbook PDF' : 'Download Ledger PDF'}
+          </Button>
+          <Button variant="secondary" size="md" onClick={() => fetchReport()}>
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
+          </Button>
+        </div>
       </div>
 
       {/* Filters */}
-      <div className="flex flex-col sm:flex-row gap-3 p-4 rounded-2xl bg-white border border-[#e2e8f0] shadow-xs sm:items-end flex-wrap">
-        <div className="relative flex-1 min-w-[220px]">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 p-4 rounded-2xl bg-white border border-[#e2e8f0] shadow-xs items-end">
+        <div className="lg:col-span-4">
+          <label className="block text-xs font-bold text-[#475569] mb-1">Filter by Client (Passbook)</label>
+          <select
+            value={clientId}
+            onChange={e => setClientId(e.target.value)}
+            className="w-full rounded-xl px-3.5 py-2 text-xs font-semibold bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]"
+          >
+            <option value="">All Clients ({clients.length})</option>
+            {clients.map(c => (
+              <option key={c.id} value={c.id}>
+                {c.fullName} ({c.registrationId} · {c.mobile})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="lg:col-span-3">
           <label className="block text-xs font-bold text-[#475569] mb-1">Search Records</label>
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#94a3b8]" />
             <input
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder="Search client, employee, plan, request #, UTR…"
+              placeholder="Client, employee, plan, UTR…"
               className="w-full pl-9 pr-3.5 py-2 rounded-xl text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]"
             />
           </div>
         </div>
-        <div>
+        <div className="lg:col-span-2">
           <label className="block text-xs font-bold text-[#475569] mb-1">Start Date</label>
           <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
-            className="rounded-xl px-3.5 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]" />
+            className="w-full rounded-xl px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]" />
         </div>
-        <div>
+        <div className="lg:col-span-2">
           <label className="block text-xs font-bold text-[#475569] mb-1">End Date</label>
           <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)}
-            className="rounded-xl px-3.5 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]" />
+            className="w-full rounded-xl px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]" />
         </div>
-        <div className="flex gap-2">
-          <Button size="md" onClick={() => fetchReport()}>Apply Filter</Button>
-          {(startDate || endDate || search) && (
-            <Button variant="secondary" size="md" onClick={() => { setStartDate(''); setEndDate(''); setSearch(''); fetchReport('', '') }}>
+        <div className="lg:col-span-1 flex gap-1.5">
+          <Button size="sm" onClick={() => fetchReport()} className="w-full">Apply</Button>
+          {(clientId || startDate || endDate || search) && (
+            <Button variant="secondary" size="sm" onClick={() => { setClientId(''); setStartDate(''); setEndDate(''); setSearch(''); fetchReport('', '', '') }}>
               Clear
             </Button>
           )}
         </div>
       </div>
+
+      {/* Selected Client Passbook Header Card */}
+      {clientProfile && (
+        <div className="bg-gradient-to-r from-[#eff6ff] via-white to-emerald-50/60 border border-[#bfdbfe] rounded-2xl p-5 shadow-xs flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-black uppercase tracking-wider text-[#1d4ed8]">Client Passbook Ledger</span>
+              <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-white border border-[#cbd5e1] text-[#0b1e3f]">
+                {clientProfile.registrationId}
+              </span>
+            </div>
+            <h2 className="text-lg font-black text-[#0b1e3f]">{clientProfile.fullName}</h2>
+            <p className="text-xs text-[#475569]">
+              {clientProfile.mobile}{clientProfile.email ? ` · ${clientProfile.email}` : ''}
+              {clientProfile.activePlansLabel ? ` · Active Plan: ${clientProfile.activePlansLabel}` : ''}
+            </p>
+            {clientProfile.bankInfo && (
+              <p className="text-[11px] font-mono text-[#334155]">
+                Bank: {clientProfile.bankInfo.bankName} · A/C: {clientProfile.bankInfo.accountNumber} · IFSC: {clientProfile.bankInfo.ifscCode}
+              </p>
+            )}
+          </div>
+          <div className="grid grid-cols-3 gap-3 text-center shrink-0">
+            <div className="bg-white rounded-xl border border-[#e2e8f0] px-3.5 py-2.5">
+              <p className="text-[10px] font-bold uppercase text-[#64748b]">Total Credited</p>
+              <p className="text-sm font-black text-[#1d4ed8]">{fmt(clientProfile.totalEarningPaise)}</p>
+            </div>
+            <div className="bg-white rounded-xl border border-[#e2e8f0] px-3.5 py-2.5">
+              <p className="text-[10px] font-bold uppercase text-[#64748b]">Total Paid</p>
+              <p className="text-sm font-black text-[#059669]">{fmt(report?.totalAmount || 0)}</p>
+            </div>
+            <div className="bg-white rounded-xl border border-[#e2e8f0] px-3.5 py-2.5">
+              <p className="text-[10px] font-bold uppercase text-[#64748b]">Wallet Balance</p>
+              <p className="text-sm font-black text-[#0b1e3f]">{fmt(clientProfile.walletBalancePaise)}</p>
+            </div>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-xl p-4 text-sm font-semibold bg-red-50 border border-red-200 text-red-700">
@@ -131,6 +222,7 @@ export default function PayoutReportsPage() {
                 <th className="py-3.5 px-6">Employee</th>
                 <th className="py-3.5 px-6">Plan &amp; Request</th>
                 <th className="py-3.5 px-6">Amount</th>
+                <th className="py-3.5 px-6">Cumulative Paid</th>
                 <th className="py-3.5 px-6">Payment / UTR</th>
               </tr>
             </thead>
@@ -138,7 +230,7 @@ export default function PayoutReportsPage() {
               {loading ? (
                 Array.from({ length: 5 }).map((_, i) => (
                   <tr key={i}>
-                    {Array.from({ length: 6 }).map((_, j) => (
+                    {Array.from({ length: 7 }).map((_, j) => (
                       <td key={j} className="py-4 px-6">
                         <div className="h-4 bg-[#f1f5f9] rounded animate-pulse" />
                       </td>
@@ -147,7 +239,7 @@ export default function PayoutReportsPage() {
                 ))
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-14 text-center text-sm text-[#64748b]">
+                  <td colSpan={7} className="py-14 text-center text-sm text-[#64748b]">
                     No payout records found for the selected filter.
                   </td>
                 </tr>
@@ -181,6 +273,9 @@ export default function PayoutReportsPage() {
                   </td>
                   <td className="py-4 px-6 font-extrabold text-sm text-[#059669] whitespace-nowrap">
                     {fmt(p.amount)}
+                  </td>
+                  <td className="py-4 px-6 font-bold text-xs text-[#0b1e3f] whitespace-nowrap">
+                    {fmt(runningMap.get(p.id) || 0)}
                   </td>
                   <td className="py-4 px-6">
                     {p.paymentMethod && (

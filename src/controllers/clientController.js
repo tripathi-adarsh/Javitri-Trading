@@ -265,6 +265,41 @@ exports.registerClient = async (req, res, next) => {
   }
 }
 
+// ── Lightweight client dropdown options (admin / employee) ───────────────────
+
+exports.listClientOptions = async (req, res, next) => {
+  try {
+    const where = {}
+    if (req.user.role === 'employee') {
+      const emp = await Employee.findOne({ where: { user_id: req.userId } })
+      if (!emp) return res.status(403).json({ success: false, message: 'No employee profile found' })
+      where.originating_employee_id = emp.id
+    }
+
+    const rows = await Client.findAll({
+      where,
+      attributes: ['id', 'registration_id', 'full_name', 'mobile', 'email', 'wallet_balance_paise'],
+      order: [['full_name', 'ASC']],
+    })
+
+    res.json({
+      success: true,
+      data: {
+        clients: rows.map(c => ({
+          id:                 c.id,
+          registrationId:     c.registration_id,
+          fullName:           c.full_name,
+          mobile:             c.mobile,
+          email:              c.email,
+          walletBalancePaise: Number(c.wallet_balance_paise || 0),
+        })),
+      },
+    })
+  } catch (err) {
+    next(err)
+  }
+}
+
 // ── List clients (admin / employee) ─────────────────────────────────────────
 
 exports.listClients = async (req, res, next) => {

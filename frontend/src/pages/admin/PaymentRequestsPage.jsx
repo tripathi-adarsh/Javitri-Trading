@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { RefreshCw, ChevronDown, ChevronUp, CheckCircle2, XCircle, Clock, Wallet, MessageSquareWarning, Send, Copy, Check } from 'lucide-react'
+import { RefreshCw, ChevronDown, ChevronUp, CheckCircle2, XCircle, Clock, Wallet, MessageSquareWarning, Send, Copy, Check, Search, Download } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import { api } from '../../utils/api.js'
@@ -354,25 +354,54 @@ function PaymentRequestCard({ r, token, onUpdate }) {
 
 export default function PaymentRequestsPage() {
   const { token } = useTrading()
-  const [requests, setRequests]   = useState([])
-  const [loading, setLoading]     = useState(true)
-  const [filter, setFilter]       = useState('all')
-  const [page, setPage]           = useState(1)
+  const [requests, setRequests]     = useState([])
+  const [clients, setClients]       = useState([])
+  const [loading, setLoading]       = useState(true)
+  const [filter, setFilter]         = useState('all')
+  const [clientId, setClientId]     = useState('')
+  const [search, setSearch]         = useState('')
+  const [startDate, setStartDate]   = useState('')
+  const [endDate, setEndDate]       = useState('')
+  const [ledgerSummary, setLedgerSummary] = useState(null)
+  const [page, setPage]             = useState(1)
   const [totalPages, setTotalPages] = useState(1)
-  const [total, setTotal]         = useState(0)
+  const [total, setTotal]           = useState(0)
   const [openIssuesTotal, setOpenIssuesTotal] = useState(0)
 
-  const fetchRequests = async () => {
+  useEffect(() => {
+    if (!token) return
+    api.admin.clients.options(token)
+      .then(res => setClients(res.data?.clients || []))
+      .catch(() => {})
+  }, [token])
+
+  const fetchRequests = async (overrides = {}) => {
     setLoading(true)
     try {
-      const params = new URLSearchParams({ page, pageSize: 20 })
-      if (filter === 'open_issue') {
+      const activePage   = overrides.page ?? page
+      const activeFilter = overrides.filter ?? filter
+      const activeClient = overrides.clientId !== undefined ? overrides.clientId : clientId
+      const activeSearch = overrides.search !== undefined ? overrides.search : search
+      const activeStart  = overrides.startDate !== undefined ? overrides.startDate : startDate
+      const activeEnd    = overrides.endDate !== undefined ? overrides.endDate : endDate
+
+      const params = new URLSearchParams({
+        page: activePage,
+        pageSize: activeClient ? 100 : 20,
+      })
+      if (activeFilter === 'open_issue') {
         params.set('openIssue', 'true')
-      } else if (filter !== 'all') {
-        params.set('status', filter)
+      } else if (activeFilter !== 'all') {
+        params.set('status', activeFilter)
       }
+      if (activeClient) params.set('clientId', activeClient)
+      if (activeSearch.trim()) params.set('search', activeSearch.trim())
+      if (activeStart) params.set('startDate', activeStart)
+      if (activeEnd) params.set('endDate', activeEnd)
+
       const res = await api.admin.paymentRequests.list(token, params.toString())
       setRequests(res.data?.requests || [])
+      setLedgerSummary(res.data?.ledgerSummary || null)
       setOpenIssuesTotal(res.data?.openIssuesTotal || 0)
       setTotalPages(res.data?.pagination?.pages || 1)
       setTotal(res.data?.pagination?.total || 0)
@@ -380,7 +409,18 @@ export default function PaymentRequestsPage() {
     finally { setLoading(false) }
   }
 
-  useEffect(() => { fetchRequests() }, [page, filter])
+  useEffect(() => { fetchRequests() }, [page, filter, clientId])
+
+  const handleDownloadPassbookPdf = () => {
+    const qs = new URLSearchParams()
+    if (clientId) qs.set('clientId', clientId)
+    if (startDate) qs.set('startDate', startDate)
+    if (endDate) qs.set('endDate', endDate)
+    const url = api.admin.planRequests.payoutReportPdfUrl(token, qs.toString())
+    window.open(url, '_blank', 'noopener,noreferrer')
+  }
+
+  const selectedClientObj = clients.find(c => c.id === clientId) || null
 
   return (
     <div className="space-y-6">
@@ -391,10 +431,113 @@ export default function PaymentRequestsPage() {
             {total} requests · Approve, transfer &amp; mark Paid (automatically syncs Payout Reports)
           </p>
         </div>
-        <Button variant="secondary" size="md" onClick={fetchRequests}>
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="primary" size="md" onClick={handleDownloadPassbookPdf}>
+            <Download className="h-4 w-4" />
+            {selectedClientObj ? 'Passbook Ledger PDF' : 'Download Ledger PDF'}
+          </Button>
+          <Button variant="secondary" size="md" onClick={() => fetchRequests()}>
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
+          </Button>
+        </div>
       </div>
+
+      {/* Client, Date & Search Filter Bar */}
+      <div className="bg-white p-4 rounded-2xl border border-[#e2e8f0] shadow-xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+        <div className="lg:col-span-4">
+          <label className="block text-xs font-bold text-[#475569] mb-1">Filter by Client (Ledger)</label>
+          <select
+            value={clientId}
+            onChange={e => { setClientId(e.target.value); setPage(1) }}
+            className="w-full rounded-xl px-3.5 py-2 text-xs font-semibold bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#1d4ed8]"
+          >
+            <option value="">All Clients ({clients.length})</option>
+            {clients.map(c => (
+              <option key={c.id} value={c.id}>
+                {c.fullName} ({c.registrationId} · {c.mobile})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="lg:col-span-3">
+          <label className="block text-xs font-bold text-[#475569] mb-1">Search Request / UTR / Mobile</label>
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#94a3b8]" />
+            <input
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') { setPage(1); fetchRequests({ page: 1 }) } }}
+              placeholder="Request #, client, UTR…"
+              className="w-full pl-8 pr-3 py-2 rounded-xl text-xs bg-white border border-[#cbd5e1] text-[#0f172a]"
+            />
+          </div>
+        </div>
+
+        <div className="lg:col-span-2">
+          <label className="block text-xs font-bold text-[#475569] mb-1">Start Date</label>
+          <input
+            type="date"
+            value={startDate}
+            onChange={e => setStartDate(e.target.value)}
+            className="w-full rounded-xl px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a]"
+          />
+        </div>
+
+        <div className="lg:col-span-2">
+          <label className="block text-xs font-bold text-[#475569] mb-1">End Date</label>
+          <input
+            type="date"
+            value={endDate}
+            onChange={e => setEndDate(e.target.value)}
+            className="w-full rounded-xl px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a]"
+          />
+        </div>
+
+        <div className="lg:col-span-1 flex gap-1.5">
+          <Button size="sm" onClick={() => { setPage(1); fetchRequests({ page: 1 }) }} className="w-full">
+            Apply
+          </Button>
+          {(clientId || search || startDate || endDate) && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setClientId('')
+                setSearch('')
+                setStartDate('')
+                setEndDate('')
+                setPage(1)
+                fetchRequests({ page: 1, clientId: '', search: '', startDate: '', endDate: '' })
+              }}
+            >
+              Clear
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Filtered Client / Ledger Summary Strip */}
+      {ledgerSummary && (clientId || search || startDate || endDate) && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4 shadow-xs">
+            <p className="text-[10px] font-bold uppercase text-[#64748b]">Filtered Requests</p>
+            <p className="text-lg font-black text-[#0b1e3f] mt-0.5">{ledgerSummary.totalCount}</p>
+          </div>
+          <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4 shadow-xs">
+            <p className="text-[10px] font-bold uppercase text-[#64748b]">Total Requested</p>
+            <p className="text-lg font-black text-[#1d4ed8] mt-0.5">{fmtINR(ledgerSummary.totalRequestedPaise)}</p>
+          </div>
+          <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4 shadow-xs">
+            <p className="text-[10px] font-bold uppercase text-[#64748b]">Total Paid ({ledgerSummary.paidCount})</p>
+            <p className="text-lg font-black text-[#059669] mt-0.5">{fmtINR(ledgerSummary.totalPaidPaise)}</p>
+          </div>
+          <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4 shadow-xs">
+            <p className="text-[10px] font-bold uppercase text-[#64748b]">Pending / Approved ({ledgerSummary.pendingCount})</p>
+            <p className="text-lg font-black text-[#b45309] mt-0.5">{fmtINR(ledgerSummary.pendingPaise)}</p>
+          </div>
+        </div>
+      )}
 
       <div className="flex gap-2 bg-white p-2.5 rounded-2xl border border-[#e2e8f0] shadow-xs flex-wrap">
         {[
