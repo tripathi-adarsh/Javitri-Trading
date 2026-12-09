@@ -407,24 +407,24 @@ function RequestCard({ r, token, onUpdate, isAdmin }) {
   return (
     <div className="rounded-2xl overflow-hidden bg-white border border-[#e2e8f0] shadow-xs hover:border-[#cbd5e1] transition-all">
       {/* Header row */}
-      <div className="flex items-center justify-between px-6 py-4 cursor-pointer hover:bg-[#f8fafc] transition-colors"
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 px-4 sm:px-6 py-3.5 sm:py-4 cursor-pointer hover:bg-[#f8fafc] transition-colors"
         onClick={() => setOpen(v => !v)}>
         <div className="flex items-center gap-3 min-w-0">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               <p className="font-extrabold text-sm text-[#0f172a] truncate">{r.clientName}</p>
               {r.requestNumber && (
-                <span className="font-mono text-xs font-bold text-[#059669] bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                <span className="font-mono text-[11px] sm:text-xs font-bold text-[#059669] bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
                   {r.requestNumber}
                 </span>
               )}
             </div>
-            <p className="text-xs text-[#64748b] font-medium mt-0.5">
+            <p className="text-xs text-[#64748b] font-medium mt-0.5 truncate">
               {r.clientMobile} · {r.registrationId}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2.5 shrink-0 ml-3 flex-wrap justify-end">
+        <div className="flex items-center gap-2 shrink-0 sm:ml-3 flex-wrap justify-between sm:justify-end pt-2 sm:pt-0 border-t sm:border-t-0 border-[#f1f5f9]">
           {r.upgradedFrom && (
             <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-[#1d4ed8] border border-blue-200">
               Upgrade from {r.upgradedFrom.planName}
@@ -450,7 +450,7 @@ function RequestCard({ r, token, onUpdate, isAdmin }) {
 
       {/* Expanded details */}
       {open && (
-        <div className="px-6 py-5 border-t border-[#f1f5f9] space-y-5 bg-[#fafafa]">
+        <div className="px-4 sm:px-6 py-4 sm:py-5 border-t border-[#f1f5f9] space-y-5 bg-[#fafafa]">
 
           {/* Info grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-xs bg-white p-4 rounded-xl border border-[#e2e8f0]">
@@ -652,16 +652,16 @@ export default function PlanRequestsPage() {
   useEffect(() => { fetchRequests() }, [page])
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 bg-white p-4 sm:p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
         <div>
-          <h1 className="text-2xl font-extrabold text-[#0f172a] tracking-tight">Plan Requests</h1>
-          <p className="text-sm text-[#64748b] font-medium mt-1">
+          <h1 className="text-lg sm:text-2xl font-extrabold text-[#0f172a] tracking-tight">Plan Requests</h1>
+          <p className="text-xs sm:text-sm text-[#64748b] font-medium mt-1">
             {total} total subscriptions · Payment settlement verification and daily returns management
           </p>
         </div>
-        <Button variant="secondary" size="md" onClick={fetchRequests}>
+        <Button variant="secondary" size="md" onClick={fetchRequests} className="w-full sm:w-auto justify-center">
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
         </Button>
       </div>

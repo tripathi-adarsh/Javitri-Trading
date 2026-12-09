@@ -265,11 +265,20 @@ exports.registerClient = async (req, res, next) => {
   }
 }
 
-// ── Lightweight client dropdown options (admin / employee) ───────────────────
+// ── Lightweight client dropdown options (only clients with payment_status = 'success') ──
 
 exports.listClientOptions = async (req, res, next) => {
   try {
-    const where = {}
+    const paidPlanRows = await ClientPlanRequest.findAll({
+      where: { payment_status: 'success' },
+      attributes: ['client_id'],
+    })
+    const paidClientIds = [...new Set(paidPlanRows.map(r => r.client_id).filter(Boolean))]
+    if (paidClientIds.length === 0) {
+      return res.json({ success: true, data: { clients: [] } })
+    }
+
+    const where = { id: { [Op.in]: paidClientIds } }
     if (req.user.role === 'employee') {
       const emp = await Employee.findOne({ where: { user_id: req.userId } })
       if (!emp) return res.status(403).json({ success: false, message: 'No employee profile found' })

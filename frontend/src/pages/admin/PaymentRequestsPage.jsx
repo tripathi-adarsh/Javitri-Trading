@@ -26,6 +26,14 @@ function fmtDate(iso) {
   }
 }
 
+function getTodayISTISO() {
+  try {
+    return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+  } catch {
+    return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10)
+  }
+}
+
 function CopyChip({ value, label = 'Copy' }) {
   const [copied, setCopied] = useState(false)
   if (!value) return null
@@ -114,44 +122,46 @@ function PaymentRequestCard({ r, token, onUpdate }) {
       r.hasOpenIssue ? 'border-amber-400 ring-2 ring-amber-200/60' : 'border-[#e2e8f0] hover:border-[#cbd5e1]'
     }`}>
       <div
-        className="flex items-center justify-between px-6 py-4 cursor-pointer hover:bg-[#f8fafc] transition-colors"
+        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 px-4 sm:px-6 py-3.5 sm:py-4 cursor-pointer hover:bg-[#f8fafc] transition-colors"
         onClick={() => setOpen(v => !v)}
       >
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <p className="font-extrabold text-sm text-[#0f172a] truncate">{r.clientName}</p>
-            <span className="font-mono text-xs font-bold text-[#1d4ed8] bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200">
+            <span className="font-mono text-[11px] sm:text-xs font-bold text-[#1d4ed8] bg-blue-50 px-2 sm:px-2.5 py-0.5 rounded-full border border-blue-200">
               {r.requestNumber}
             </span>
             {r.payoutDate && (
-              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#f1f5f9] text-[#334155]">
-                Date: {fmtDate(r.payoutDate)}
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#f1f5f9] text-[#334155]">
+                {fmtDate(r.payoutDate)}
               </span>
             )}
             {r.hasOpenIssue && (
-              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
-                <MessageSquareWarning size={12} /> Client Query: Payment Not Received
+              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+                <MessageSquareWarning size={12} /> Client Query
               </span>
             )}
           </div>
-          <p className="text-xs text-[#64748b] font-medium mt-0.5">
+          <p className="text-xs text-[#64748b] font-medium mt-1 break-words">
             {r.registrationId} · {r.clientMobile} · Wallet: <strong className="text-[#059669]">{fmtINR(walletBalPaise)}</strong>
             {reservedPaise > 0 ? ` (Avail: ${fmtINR(availablePaise)})` : ''}
           </p>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0 ml-3">
-          <div className="text-right">
+        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#f1f5f9]">
+          <div className="sm:text-right">
             <p className="text-sm font-black text-[#0b1e3f]">{fmtINR(r.amountPaise)}</p>
             <p className="text-[10px] text-[#64748b] uppercase font-bold">{r.paymentMode.replace('_', ' ')}</p>
           </div>
-          <Badge color={STATUS_BADGE[r.status] || 'gray'}>{r.status}</Badge>
-          {open ? <ChevronUp size={16} className="text-[#64748b]" /> : <ChevronDown size={16} className="text-[#64748b]" />}
+          <div className="flex items-center gap-2">
+            <Badge color={STATUS_BADGE[r.status] || 'gray'}>{r.status}</Badge>
+            {open ? <ChevronUp size={16} className="text-[#64748b]" /> : <ChevronDown size={16} className="text-[#64748b]" />}
+          </div>
         </div>
       </div>
 
       {open && (
-        <div className="px-6 py-5 border-t border-[#f1f5f9] space-y-4 bg-[#fafafa]">
+        <div className="px-4 sm:px-6 py-4 sm:py-5 border-t border-[#f1f5f9] space-y-4 bg-[#fafafa]">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-xs bg-white p-4 rounded-xl border border-[#e2e8f0]">
             <div className="flex justify-between py-1 border-b border-[#f1f5f9]">
               <span className="text-[#64748b] font-semibold">Client Email</span>
@@ -354,15 +364,17 @@ function PaymentRequestCard({ r, token, onUpdate }) {
 
 export default function PaymentRequestsPage() {
   const { token } = useTrading()
+  const todayISO = getTodayISTISO()
   const [requests, setRequests]     = useState([])
   const [clients, setClients]       = useState([])
   const [loading, setLoading]       = useState(true)
   const [filter, setFilter]         = useState('all')
   const [clientId, setClientId]     = useState('')
   const [search, setSearch]         = useState('')
-  const [startDate, setStartDate]   = useState('')
-  const [endDate, setEndDate]       = useState('')
+  const [startDate, setStartDate]   = useState(todayISO)
+  const [endDate, setEndDate]       = useState(todayISO)
   const [ledgerSummary, setLedgerSummary] = useState(null)
+  const [todayStats, setTodayStats]       = useState(null)
   const [page, setPage]             = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [total, setTotal]           = useState(0)
@@ -402,6 +414,7 @@ export default function PaymentRequestsPage() {
       const res = await api.admin.paymentRequests.list(token, params.toString())
       setRequests(res.data?.requests || [])
       setLedgerSummary(res.data?.ledgerSummary || null)
+      setTodayStats(res.data?.todayStats || null)
       setOpenIssuesTotal(res.data?.openIssuesTotal || 0)
       setTotalPages(res.data?.pagination?.pages || 1)
       setTotal(res.data?.pagination?.total || 0)
@@ -421,87 +434,203 @@ export default function PaymentRequestsPage() {
   }
 
   const selectedClientObj = clients.find(c => c.id === clientId) || null
+  const isTodayFilter = startDate === todayISO && endDate === todayISO
+
+  const showTodayPending = () => {
+    setStartDate(todayISO)
+    setEndDate(todayISO)
+    setFilter('pending')
+    setPage(1)
+    fetchRequests({ page: 1, filter: 'pending', startDate: todayISO, endDate: todayISO })
+  }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
-        <div>
-          <h1 className="text-2xl font-extrabold text-[#0f172a] tracking-tight">Client Payout &amp; Payment Requests</h1>
-          <p className="text-sm text-[#64748b] font-medium mt-1">
-            {total} requests · Approve, transfer &amp; mark Paid (automatically syncs Payout Reports)
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 bg-white p-4 sm:p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-lg sm:text-2xl font-extrabold text-[#0f172a] tracking-tight">Client Payout &amp; Payment Requests</h1>
+            {isTodayFilter && (
+              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-[#1d4ed8] border border-blue-200">
+                Today ({fmtDate(todayISO)})
+              </span>
+            )}
+          </div>
+          <p className="text-xs sm:text-sm text-[#64748b] font-medium mt-1">
+            {total} requests · Approve, transfer &amp; mark Paid (auto-syncs Payout Reports)
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="primary" size="md" onClick={handleDownloadPassbookPdf}>
+          <Button variant="primary" size="md" onClick={handleDownloadPassbookPdf} className="flex-1 sm:flex-none justify-center">
             <Download className="h-4 w-4" />
-            {selectedClientObj ? 'Passbook Ledger PDF' : 'Download Ledger PDF'}
+            {selectedClientObj ? 'Passbook Ledger PDF' : 'Ledger PDF'}
           </Button>
-          <Button variant="secondary" size="md" onClick={() => fetchRequests()}>
+          <Button variant="secondary" size="md" onClick={() => fetchRequests()} className="flex-1 sm:flex-none justify-center">
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
           </Button>
         </div>
       </div>
 
-      {/* Client, Date & Search Filter Bar */}
-      <div className="bg-white p-4 rounded-2xl border border-[#e2e8f0] shadow-xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-        <div className="lg:col-span-4">
-          <label className="block text-xs font-bold text-[#475569] mb-1">Filter by Client (Ledger)</label>
-          <select
-            value={clientId}
-            onChange={e => { setClientId(e.target.value); setPage(1) }}
-            className="w-full rounded-xl px-3.5 py-2 text-xs font-semibold bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#1d4ed8]"
-          >
-            <option value="">All Clients ({clients.length})</option>
-            {clients.map(c => (
-              <option key={c.id} value={c.id}>
-                {c.fullName} ({c.registrationId} · {c.mobile})
-              </option>
-            ))}
-          </select>
+      {/* Today's Payment Overview Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={showTodayPending}
+          className="text-left bg-gradient-to-br from-amber-50 to-orange-50/70 rounded-2xl border border-amber-300 p-3.5 sm:p-4 shadow-xs hover:shadow-md transition-all cursor-pointer"
+          title="Click to filter Today's Pending Payments"
+        >
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-amber-800">Today Pending</p>
+            <Clock className="h-4 w-4 text-amber-600 shrink-0" />
+          </div>
+          <p className="text-xl sm:text-2xl font-black text-amber-950 mt-1">
+            {todayStats ? `${todayStats.todayPendingClientsCount} Clients` : '—'}
+          </p>
+          <p className="text-[11px] font-bold text-amber-800 mt-0.5 truncate">
+            {todayStats
+              ? `${todayStats.todayPendingCount} req · ${fmtINR(todayStats.todayPendingAmountPaise)}`
+              : 'Loading…'}
+          </p>
+        </button>
+
+        <div className="bg-white rounded-2xl border border-emerald-200 p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#059669]">Today Paid</p>
+            <CheckCircle2 className="h-4 w-4 text-[#059669] shrink-0" />
+          </div>
+          <p className="text-xl sm:text-2xl font-black text-[#0b1e3f] mt-1">
+            {todayStats ? todayStats.todayPaidCount : '—'}
+          </p>
+          <p className="text-[11px] font-bold text-[#059669] mt-0.5 truncate">
+            {todayStats ? fmtINR(todayStats.todayPaidAmountPaise) : 'Loading…'}
+          </p>
         </div>
 
-        <div className="lg:col-span-3">
-          <label className="block text-xs font-bold text-[#475569] mb-1">Search Request / UTR / Mobile</label>
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#94a3b8]" />
+        <div className="bg-white rounded-2xl border border-[#e2e8f0] p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#1d4ed8]">Today Total</p>
+            <Wallet className="h-4 w-4 text-[#1d4ed8] shrink-0" />
+          </div>
+          <p className="text-xl sm:text-2xl font-black text-[#0b1e3f] mt-1">
+            {todayStats ? todayStats.todayTotalCount : '—'}
+          </p>
+          <p className="text-[11px] font-semibold text-[#64748b] mt-0.5 truncate">
+            {fmtDate(todayStats?.todayDate || todayISO)}
+          </p>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-[#e2e8f0] p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#64748b]">Today Rejected</p>
+            <XCircle className="h-4 w-4 text-red-500 shrink-0" />
+          </div>
+          <p className="text-xl sm:text-2xl font-black text-[#0b1e3f] mt-1">
+            {todayStats ? todayStats.todayRejectedCount : '—'}
+          </p>
+          <p className="text-[11px] font-semibold text-[#64748b] mt-0.5 truncate">
+            Declined today
+          </p>
+        </div>
+      </div>
+
+      {/* Client, Date & Search Filter Bar */}
+      <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-[#e2e8f0] shadow-xs space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+          <div className="lg:col-span-4">
+            <label className="block text-xs font-bold text-[#475569] mb-1">Filter by Paid Client (Ledger)</label>
+            <select
+              value={clientId}
+              onChange={e => { setClientId(e.target.value); setPage(1) }}
+              className="w-full rounded-xl px-3.5 py-2 text-xs font-semibold bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#1d4ed8]"
+            >
+              <option value="">All Paid Clients ({clients.length})</option>
+              {clients.map(c => (
+                <option key={c.id} value={c.id}>
+                  {c.fullName} ({c.registrationId} · {c.mobile})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="lg:col-span-3">
+            <label className="block text-xs font-bold text-[#475569] mb-1">Search Request / UTR / Mobile</label>
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#94a3b8]" />
+              <input
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') { setPage(1); fetchRequests({ page: 1 }) } }}
+                placeholder="Request #, client, UTR…"
+                className="w-full pl-8 pr-3 py-2 rounded-xl text-xs bg-white border border-[#cbd5e1] text-[#0f172a]"
+              />
+            </div>
+          </div>
+
+          <div className="lg:col-span-2">
+            <label className="block text-xs font-bold text-[#475569] mb-1">Start Date</label>
             <input
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') { setPage(1); fetchRequests({ page: 1 }) } }}
-              placeholder="Request #, client, UTR…"
-              className="w-full pl-8 pr-3 py-2 rounded-xl text-xs bg-white border border-[#cbd5e1] text-[#0f172a]"
+              type="date"
+              value={startDate}
+              onChange={e => setStartDate(e.target.value)}
+              className="w-full rounded-xl px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a]"
             />
+          </div>
+
+          <div className="lg:col-span-2">
+            <label className="block text-xs font-bold text-[#475569] mb-1">End Date</label>
+            <input
+              type="date"
+              value={endDate}
+              onChange={e => setEndDate(e.target.value)}
+              className="w-full rounded-xl px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a]"
+            />
+          </div>
+
+          <div className="lg:col-span-1 flex gap-1.5">
+            <Button size="sm" onClick={() => { setPage(1); fetchRequests({ page: 1 }) }} className="w-full justify-center">
+              Apply
+            </Button>
           </div>
         </div>
 
-        <div className="lg:col-span-2">
-          <label className="block text-xs font-bold text-[#475569] mb-1">Start Date</label>
-          <input
-            type="date"
-            value={startDate}
-            onChange={e => setStartDate(e.target.value)}
-            className="w-full rounded-xl px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a]"
-          />
-        </div>
-
-        <div className="lg:col-span-2">
-          <label className="block text-xs font-bold text-[#475569] mb-1">End Date</label>
-          <input
-            type="date"
-            value={endDate}
-            onChange={e => setEndDate(e.target.value)}
-            className="w-full rounded-xl px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a]"
-          />
-        </div>
-
-        <div className="lg:col-span-1 flex gap-1.5">
-          <Button size="sm" onClick={() => { setPage(1); fetchRequests({ page: 1 }) }} className="w-full">
-            Apply
-          </Button>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#f1f5f9]">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setStartDate(todayISO)
+                setEndDate(todayISO)
+                setPage(1)
+                fetchRequests({ page: 1, startDate: todayISO, endDate: todayISO })
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                isTodayFilter
+                  ? 'bg-[#0b1e3f] !text-white border-[#0b1e3f]'
+                  : 'bg-[#f8fafc] text-[#475569] border-[#e2e8f0] hover:bg-[#f1f5f9]'
+              }`}
+            >
+              Today Only
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStartDate('')
+                setEndDate('')
+                setPage(1)
+                fetchRequests({ page: 1, startDate: '', endDate: '' })
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                !startDate && !endDate
+                  ? 'bg-[#0b1e3f] !text-white border-[#0b1e3f]'
+                  : 'bg-[#f8fafc] text-[#475569] border-[#e2e8f0] hover:bg-[#f1f5f9]'
+              }`}
+            >
+              All Dates
+            </button>
+          </div>
           {(clientId || search || startDate || endDate) && (
-            <Button
-              variant="secondary"
-              size="sm"
+            <button
+              type="button"
               onClick={() => {
                 setClientId('')
                 setSearch('')
@@ -510,9 +639,10 @@ export default function PaymentRequestsPage() {
                 setPage(1)
                 fetchRequests({ page: 1, clientId: '', search: '', startDate: '', endDate: '' })
               }}
+              className="text-xs font-bold text-[#64748b] hover:text-[#0f172a] underline cursor-pointer"
             >
-              Clear
-            </Button>
+              Reset All Filters
+            </button>
           )}
         </div>
       </div>

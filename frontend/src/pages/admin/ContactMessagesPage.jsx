@@ -168,17 +168,17 @@ export default function ContactMessagesPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 bg-white p-4 sm:p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
         <div>
-          <h1 className="text-2xl font-extrabold text-[#0f172a] tracking-tight">Contact Messages & Enquiries</h1>
-          <p className="text-sm text-[#64748b] font-medium mt-1">
+          <h1 className="text-lg sm:text-2xl font-extrabold text-[#0f172a] tracking-tight">Contact Messages & Enquiries</h1>
+          <p className="text-xs sm:text-sm text-[#64748b] font-medium mt-1">
             {total} total messages received
             {stats?.new > 0 && <span className="ml-2 text-[#059669] font-bold">· {stats.new} unread messages</span>}
           </p>
         </div>
-        <Button variant="secondary" size="md" onClick={() => { fetchMessages(); fetchStats() }}>
+        <Button variant="secondary" size="md" onClick={() => { fetchMessages(); fetchStats() }} className="w-full sm:w-auto justify-center">
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
         </Button>
       </div>
@@ -200,9 +200,44 @@ export default function ContactMessagesPage() {
         </div>
       )}
 
-      {/* Table */}
+      {/* Table / Mobile Cards */}
       <div className="bg-white border border-[#e2e8f0] rounded-2xl shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Card View */}
+        <div className="md:hidden divide-y divide-[#f1f5f9]">
+          {loading ? (
+            Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="p-4 space-y-2 animate-pulse">
+                <div className="h-4 w-36 bg-[#f1f5f9] rounded" />
+                <div className="h-3 w-48 bg-[#f1f5f9] rounded" />
+              </div>
+            ))
+          ) : messages.length === 0 ? (
+            <div className="py-12 px-4 text-center">
+              <MessageSquare className="h-8 w-8 mx-auto mb-2 text-[#94a3b8] opacity-50" />
+              <p className="text-sm font-bold text-[#0f172a]">No messages found</p>
+            </div>
+          ) : messages.map(msg => (
+            <div key={msg.id} onClick={() => openMessage(msg)} className="p-4 space-y-2 hover:bg-[#f8fafc] cursor-pointer">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-bold text-sm text-[#0f172a] truncate">
+                    {msg.status === 'new' && <span className="inline-block w-2 h-2 rounded-full bg-[#059669] mr-1.5 mb-0.5" />}
+                    {msg.name}
+                  </p>
+                  <p className="text-xs text-[#64748b] truncate">{msg.email} · {msg.phone}</p>
+                </div>
+                <Badge color={STATUS_COLOR[msg.status] || 'gray'}>{msg.status}</Badge>
+              </div>
+              <p className="text-xs text-[#475569] line-clamp-2">{msg.message}</p>
+              <div className="flex items-center justify-between pt-1 text-[11px] text-[#64748b]">
+                <span>{new Date(msg.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
+                <span className="font-bold text-[#059669]">View Message →</span>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-[#f8fafc] text-[#475569] font-bold uppercase tracking-wider border-b border-[#e2e8f0]">
               <tr>

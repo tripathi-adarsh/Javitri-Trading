@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, UserCheck, FileSearch,
   BarChart3, TrendingUp, FileText,
   LogOut, ChevronLeft, ChevronRight,
-  Shield, Menu, Wallet, MessageSquare, ExternalLink, ArrowRight
+  Shield, Menu, X, Wallet, MessageSquare, ExternalLink, ArrowRight
 } from 'lucide-react'
 import { useTrading } from '../../context/TradingContext.jsx'
 import { api } from '../../utils/api.js'
@@ -46,17 +46,27 @@ export default function AdminLayout({ children }) {
     <div className="flex flex-col h-full bg-white select-none">
 
       {/* Brand header */}
-      <div className={`border-b border-[#e2e8f0] flex items-center gap-3 ${collapsed ? 'p-3 justify-center' : 'px-5 py-4'}`}>
-        <div className="bg-white rounded-xl p-1 shrink-0 border border-[#e2e8f0] shadow-sm flex items-center justify-center">
-          <img src="/logo.jpeg" alt="Javitri Trading" className={collapsed ? 'h-7 w-7' : 'h-8 w-8'}
-            style={{ objectFit: 'contain', borderRadius: '6px' }} />
-        </div>
-        {!collapsed && (
-          <div className="min-w-0">
-            <p className="text-xs font-black text-[#0b1e3f] leading-tight truncate tracking-tight">Javitri Trading Service</p>
-            <p className="text-[10px] text-[#b45309] font-black uppercase tracking-wider">Pvt. Ltd. · Admin</p>
+      <div className={`border-b border-[#e2e8f0] flex items-center justify-between gap-2 ${collapsed ? 'p-3 justify-center' : 'px-5 py-4'}`}>
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="bg-white rounded-xl p-1 shrink-0 border border-[#e2e8f0] shadow-sm flex items-center justify-center">
+            <img src="/logo.jpeg" alt="Javitri Trading" className={collapsed ? 'h-7 w-7' : 'h-8 w-8'}
+              style={{ objectFit: 'contain', borderRadius: '6px' }} />
           </div>
-        )}
+          {!collapsed && (
+            <div className="min-w-0">
+              <p className="text-xs font-black text-[#0b1e3f] leading-tight truncate tracking-tight">Javitri Trading Service</p>
+              <p className="text-[10px] text-[#b45309] font-black uppercase tracking-wider">Pvt. Ltd. · Admin</p>
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() => setMobileOpen(false)}
+          className="lg:hidden p-1.5 rounded-lg text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#0f172a] transition-colors cursor-pointer shrink-0"
+          aria-label="Close menu"
+        >
+          <X className="h-5 w-5" />
+        </button>
       </div>
 
       {/* User profile snippet */}
@@ -173,19 +183,22 @@ export default function AdminLayout({ children }) {
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
 
         {/* Topbar */}
-        <header className="h-16 flex items-center justify-between px-6 shrink-0 bg-white border-b border-[#e2e8f0] shadow-xs">
-          {/* Mobile hamburger + Logo */}
-          <div className="flex items-center gap-3 lg:hidden">
+        <header className="h-14 sm:h-16 flex items-center justify-between gap-2 px-3 sm:px-6 shrink-0 bg-white border-b border-[#e2e8f0] shadow-xs">
+          {/* Mobile hamburger + Logo + Active Page */}
+          <div className="flex items-center gap-2.5 lg:hidden min-w-0">
             <button
               onClick={() => setMobileOpen(true)}
-              className="p-2 rounded-xl text-[#475569] hover:bg-[#f8fafc] border border-[#e2e8f0] transition-colors cursor-pointer"
+              className="p-2 rounded-xl text-[#475569] hover:bg-[#f8fafc] border border-[#e2e8f0] transition-colors cursor-pointer shrink-0"
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="flex items-center gap-2">
-              <img src="/logo.jpeg" alt="Javitri" className="h-7 w-7 object-contain rounded" />
-              <span className="text-sm font-bold text-[#0f172a]">Admin</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <img src="/logo.jpeg" alt="Javitri" className="h-7 w-7 object-contain rounded shrink-0" />
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[#b45309] leading-none">Admin</p>
+                <p className="text-sm font-black text-[#0b1e3f] truncate leading-tight">{pageTitle}</p>
+              </div>
             </div>
           </div>
 
@@ -199,20 +212,21 @@ export default function AdminLayout({ children }) {
           </div>
 
           {/* Right section: security pill & profile */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <div className="hidden sm:flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#f8fafc] border border-amber-200/80 text-xs shadow-xs">
               <Shield className="h-3.5 w-3.5 text-[#b45309]" />
               <span className="font-black text-[#0b1e3f] capitalize">{role.replace('_', ' ')}</span>
               <span className="text-[#cbd5e1]">|</span>
-              <span className="text-[#64748b] font-medium">{user?.email}</span>
+              <span className="text-[#64748b] font-medium max-w-[160px] truncate">{user?.email}</span>
             </div>
 
             <Link
               to="/"
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#e2e8f0] text-xs font-semibold text-[#475569] hover:text-[#1d4ed8] hover:bg-[#f8fafc] transition-all"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-[#e2e8f0] text-xs font-semibold text-[#475569] hover:text-[#1d4ed8] hover:bg-[#f8fafc] transition-all"
+              title="Public Site"
             >
-              <span>Public Site</span>
-              <ExternalLink className="h-3 w-3" />
+              <span className="hidden sm:inline">Public Site</span>
+              <ExternalLink className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
             </Link>
           </div>
         </header>
@@ -221,7 +235,7 @@ export default function AdminLayout({ children }) {
         <div className="h-1 royal-gold-line shrink-0" />
 
         {/* Page Content */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-8 bg-[#f8fafc]">
+        <main className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8 bg-[#f8fafc]">
           {children}
         </main>
       </div>

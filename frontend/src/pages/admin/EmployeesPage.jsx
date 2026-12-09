@@ -62,16 +62,16 @@ export default function EmployeesPage() {
   )
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 bg-white p-4 sm:p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
         <div>
-          <h1 className="text-2xl font-extrabold text-[#0f172a] tracking-tight">Employee Directory</h1>
-          <p className="text-sm text-[#64748b] font-medium mt-1">
+          <h1 className="text-lg sm:text-2xl font-extrabold text-[#0f172a] tracking-tight">Employee Directory</h1>
+          <p className="text-xs sm:text-sm text-[#64748b] font-medium mt-1">
             {total} registered personnel · Manage staff access, credentials and roles
           </p>
         </div>
-        <Button size="md" onClick={() => setShowCreate(true)}>
+        <Button size="md" onClick={() => setShowCreate(true)} className="w-full sm:w-auto justify-center">
           <Plus className="h-4 w-4" /> Add New Employee
         </Button>
       </div>
@@ -112,9 +112,59 @@ export default function EmployeesPage() {
         </Button>
       </div>
 
-      {/* Table Card */}
+      {/* Table / Mobile Cards */}
       <div className="bg-white border border-[#e2e8f0] rounded-2xl shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Card View */}
+        <div className="md:hidden divide-y divide-[#f1f5f9]">
+          {loading ? (
+            Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="p-4 space-y-2 animate-pulse">
+                <div className="h-4 w-36 bg-[#f1f5f9] rounded" />
+                <div className="h-3 w-48 bg-[#f1f5f9] rounded" />
+              </div>
+            ))
+          ) : filtered.length === 0 ? (
+            <div className="py-12 px-4 text-center text-sm text-[#64748b]">
+              No employees matching search criteria
+            </div>
+          ) : filtered.map(emp => (
+            <div key={emp.id} className="p-4 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-bold text-sm text-[#0f172a] truncate">{emp.fullName}</p>
+                  <p className="font-mono text-xs font-bold text-[#059669]">{emp.employeeCode} · {emp.department || 'Operations'}</p>
+                  <p className="text-xs text-[#64748b] truncate mt-0.5">{emp.email}</p>
+                  <p className="text-xs text-[#64748b]">{emp.phone} · {emp.city || 'India'}</p>
+                </div>
+                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border shrink-0 ${
+                  emp.isActive
+                    ? 'bg-emerald-50 text-[#059669] border-emerald-200'
+                    : 'bg-red-50 text-[#dc2626] border-red-200'
+                }`}>
+                  {emp.isActive ? 'Active' : 'Deactivated'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between pt-2 border-t border-[#f1f5f9]">
+                <span className="text-[11px] text-[#64748b]">
+                  Joined {emp.createdAt ? new Date(emp.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+                </span>
+                <Button
+                  size="sm"
+                  variant={emp.isActive ? 'danger' : 'outline'}
+                  loading={actionLoading === emp.id}
+                  onClick={() => handleToggleStatus(emp)}
+                >
+                  {emp.isActive
+                    ? <><UserX className="h-3.5 w-3.5" /> Deactivate</>
+                    : <><UserCheck className="h-3.5 w-3.5" /> Activate</>
+                  }
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-[#f8fafc] text-[#475569] font-bold uppercase tracking-wider border-b border-[#e2e8f0]">
               <tr>

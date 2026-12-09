@@ -307,7 +307,7 @@ function buildClientWelcomeEmailContent({
     '',
     'How to Access Your Account & Request Daily Payouts:',
     `1. Visit our official website: ${websiteUrl}`,
-    '2. Click on the Admin button.',
+    '2. Click on the Login button.',
     '3. Enter your registered email ID and password.',
     '4. Access your dashboard to view your account details.',
     '5. From your dashboard, you can submit a request for your available daily payout.',

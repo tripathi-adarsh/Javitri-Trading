@@ -114,23 +114,62 @@ export default function KycReviewPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Page header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 bg-white p-4 sm:p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
         <div>
-          <h1 className="text-2xl font-extrabold text-[#0f172a] tracking-tight">KYC Document Verification Queue</h1>
-          <p className="text-sm text-[#64748b] font-medium mt-1">
+          <h1 className="text-lg sm:text-2xl font-extrabold text-[#0f172a] tracking-tight">KYC Document Verification Queue</h1>
+          <p className="text-xs sm:text-sm text-[#64748b] font-medium mt-1">
             Review submitted investor identity credentials — approve, reject, or request verification review
           </p>
         </div>
-        <Button variant="secondary" size="md" onClick={fetchPending}>
+        <Button variant="secondary" size="md" onClick={fetchPending} className="w-full sm:w-auto justify-center">
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
         </Button>
       </div>
 
-      {/* Clients table */}
+      {/* Clients table / Mobile cards */}
       <div className="bg-white border border-[#e2e8f0] rounded-2xl shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Card View */}
+        <div className="md:hidden divide-y divide-[#f1f5f9]">
+          {loading ? (
+            Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="p-4 space-y-2 animate-pulse">
+                <div className="h-4 w-40 bg-[#f1f5f9] rounded" />
+                <div className="h-3 w-52 bg-[#f1f5f9] rounded" />
+              </div>
+            ))
+          ) : clients.length === 0 ? (
+            <div className="py-12 px-4 text-center text-sm text-[#64748b]">
+              <ShieldCheck className="h-8 w-8 text-[#059669] mx-auto mb-2 opacity-60" />
+              <p className="font-bold text-[#0f172a]">No KYC records pending review</p>
+              <p className="text-xs text-[#94a3b8] mt-1">All submitted client documents have been evaluated.</p>
+            </div>
+          ) : clients.map(c => (
+            <div key={c.id} className="p-4 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-bold text-sm text-[#0f172a] truncate">{c.fullName}</p>
+                  <p className="text-[11px] font-mono font-bold text-[#059669]">{c.registrationId}</p>
+                  <p className="text-xs text-[#64748b] truncate">{c.email}</p>
+                </div>
+                <Badge color={c.kycStatus === 'submitted' ? 'amber' : c.kycStatus === 'in_review' ? 'blue' : 'gray'}>
+                  {c.kycStatus?.replace(/_/g, ' ')}
+                </Badge>
+              </div>
+              <div className="flex items-center justify-between pt-2 border-t border-[#f1f5f9]">
+                <div className="text-xs text-[#64748b]">
+                  PAN: <span className="font-mono font-semibold text-[#0f172a]">{c.panNumber || c.panMasked || '—'}</span>
+                </div>
+                <Button size="sm" onClick={() => openReview(c)}>
+                  Review Docs
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-[#f8fafc] text-[#475569] font-bold uppercase tracking-wider border-b border-[#e2e8f0]">
               <tr>

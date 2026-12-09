@@ -701,7 +701,8 @@ exports.listPaymentRequests = async (req, res, next) => {
       clientInclude.required = true
     }
 
-    const [{ count, rows }, openIssuesTotal, matchingAllRows] = await Promise.all([
+    const todayDate = todayISO()
+    const [{ count, rows }, openIssuesTotal, matchingAllRows, todayRows] = await Promise.all([
       PaymentRequest.findAndCountAll({
         where,
         include: [
@@ -719,7 +720,39 @@ exports.listPaymentRequests = async (req, res, next) => {
         include: req.user.role === 'employee' ? [{ model: Client, as: 'client', attributes: [], where: clientInclude.where, required: true }] : [],
         attributes: ['status', 'amount_paise', 'approved_amount_paise'],
       }),
+      PaymentRequest.findAll({
+        where: { payout_date: todayDate, request_type: 'payout_request' },
+        include: req.user.role === 'employee' ? [{ model: Client, as: 'client', attributes: [], where: clientInclude.where, required: true }] : [],
+        attributes: ['client_id', 'status', 'amount_paise', 'approved_amount_paise'],
+      }),
     ])
+
+    const pendingClientIds = new Set()
+    const todayStats = todayRows.reduce((acc, row) => {
+      const reqAmt = Number(row.amount_paise || 0)
+      acc.todayTotalCount += 1
+      if (row.status === 'pending' || row.status === 'approved') {
+        acc.todayPendingCount += 1
+        acc.todayPendingAmountPaise += reqAmt
+        if (row.client_id) pendingClientIds.add(row.client_id)
+      } else if (row.status === 'paid') {
+        acc.todayPaidCount += 1
+        acc.todayPaidAmountPaise += Number(row.approved_amount_paise ?? row.amount_paise ?? 0)
+      } else if (row.status === 'rejected') {
+        acc.todayRejectedCount += 1
+      }
+      return acc
+    }, {
+      todayDate,
+      todayTotalCount: 0,
+      todayPendingCount: 0,
+      todayPendingClientsCount: 0,
+      todayPendingAmountPaise: 0,
+      todayPaidCount: 0,
+      todayPaidAmountPaise: 0,
+      todayRejectedCount: 0,
+    })
+    todayStats.todayPendingClientsCount = pendingClientIds.size
 
     const ledgerSummary = matchingAllRows.reduce((acc, row) => {
       const reqAmt = Number(row.amount_paise || 0)
@@ -743,6 +776,7 @@ exports.listPaymentRequests = async (req, res, next) => {
       success: true,
       data: {
         openIssuesTotal,
+        todayStats,
         ledgerSummary,
         requests: rows.map(r => {
           const bank = r.client?.bankAccounts?.find(b => b.is_primary) || r.client?.bankAccounts?.[0] || null
