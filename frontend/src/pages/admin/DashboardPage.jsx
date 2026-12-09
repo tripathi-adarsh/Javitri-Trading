@@ -167,18 +167,38 @@ export default function DashboardPage() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 xs:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="rounded-xl bg-[#f8fafc] border border-blue-200 p-3.5">
+            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#1d4ed8]">Wallet Credited Today</p>
+            <p className="text-lg sm:text-2xl font-black text-[#0b1e3f] mt-1">
+              {todayStats ? `${todayStats.todayWalletCreditedClientsCount} / ${todayStats.totalClientsCount} Clients` : '—'}
+            </p>
+            <p className="text-[11px] font-bold text-[#1d4ed8] mt-0.5 truncate">
+              {todayStats ? fmtINR(todayStats.todayWalletCreditedAmountPaise) : 'Loading…'}
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-[#f8fafc] border border-[#e2e8f0] p-3.5">
+            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#0f172a]">Requests Received</p>
+            <p className="text-lg sm:text-2xl font-black text-[#0b1e3f] mt-1">
+              {todayStats ? `${todayStats.todayRequestedClientsCount} Clients` : '—'}
+            </p>
+            <p className="text-[11px] font-medium text-[#64748b] mt-0.5 truncate">
+              {todayStats ? `${todayStats.todayTotalCount} req (${todayStats.todayPendingCount} unpaid)` : 'Loading…'}
+            </p>
+          </div>
+
           <Link
             to="/admin/payment-requests"
             className="rounded-xl bg-gradient-to-br from-amber-50 to-orange-50/70 border border-amber-300 p-3.5 hover:shadow-md transition-all"
           >
-            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-amber-800">Today Pending</p>
+            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-amber-800">Pending (Wallet Added)</p>
             <p className="text-lg sm:text-2xl font-black text-amber-950 mt-1">
-              {todayStats ? `${todayStats.todayPendingClientsCount} Clients` : '—'}
+              {todayStats ? `${todayStats.todayAwaitingRequestClientsCount} Clients` : '—'}
             </p>
             <p className="text-[11px] font-bold text-amber-800 mt-0.5 truncate">
               {todayStats
-                ? `${todayStats.todayPendingCount} req · ${fmtINR(todayStats.todayPendingAmountPaise)}`
+                ? `${fmtINR(todayStats.todayAwaitingRequestAmountPaise)} · Request not submitted`
                 : 'Loading…'}
             </p>
           </Link>
@@ -186,30 +206,10 @@ export default function DashboardPage() {
           <div className="rounded-xl bg-emerald-50/60 border border-emerald-200 p-3.5">
             <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#059669]">Today Paid</p>
             <p className="text-lg sm:text-2xl font-black text-[#0b1e3f] mt-1">
-              {todayStats ? todayStats.todayPaidCount : '—'}
+              {todayStats ? `${todayStats.todayPaidCount} Req` : '—'}
             </p>
             <p className="text-[11px] font-bold text-[#059669] mt-0.5 truncate">
               {todayStats ? fmtINR(todayStats.todayPaidAmountPaise) : 'Loading…'}
-            </p>
-          </div>
-
-          <div className="rounded-xl bg-[#f8fafc] border border-[#e2e8f0] p-3.5">
-            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#1d4ed8]">Today Total Req</p>
-            <p className="text-lg sm:text-2xl font-black text-[#0b1e3f] mt-1">
-              {todayStats ? todayStats.todayTotalCount : '—'}
-            </p>
-            <p className="text-[11px] font-medium text-[#64748b] mt-0.5 truncate">
-              All client requests today
-            </p>
-          </div>
-
-          <div className="rounded-xl bg-[#f8fafc] border border-[#e2e8f0] p-3.5">
-            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#64748b]">All-Time Pending</p>
-            <p className="text-lg sm:text-2xl font-black text-[#0b1e3f] mt-1">
-              {stats?.pendingClientPaymentRequests ?? '—'}
-            </p>
-            <p className="text-[11px] font-medium text-[#64748b] mt-0.5 truncate">
-              Awaiting approval/paid
             </p>
           </div>
         </div>

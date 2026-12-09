@@ -5,7 +5,7 @@ require('dotenv').config();
 
 const validateEnv = require('./utils/validateEnv');
 const app = require('./app');
-const { sequelize, PaymentRequest, KycDocumentFile, WalletTransaction, Invoice, ClientKYC, ClientBankAccount, ClientPlanRequest } = require('./models/index');
+const { sequelize, PaymentRequest, KycDocumentFile, WalletTransaction, Invoice, ClientKYC, ClientBankAccount, ClientPlanRequest, Client, AuditLog } = require('./models/index');
 const { safeDecrypt } = require('./utils/encryption');
 const { startDailyWalletScheduler, toISTDateISO, resolvePlanForPaymentRequest } = require('./utils/walletService');
 
@@ -62,6 +62,28 @@ async function start() {
       allowNull: false,
       defaultValue: 0,
     });
+    const addedWelcomeSent = await ensureColumn('clients', 'welcome_email_sent_at', {
+      type: DataTypes.DATE,
+      allowNull: true,
+    });
+    if (addedWelcomeSent) {
+      try {
+        const sentLogs = await AuditLog.findAll({
+          where: { action: 'CLIENT_WELCOME_EMAIL_SENT' },
+          attributes: ['entity_id', 'created_at'],
+        });
+        for (const log of sentLogs) {
+          if (log.entity_id) {
+            await Client.update(
+              { welcome_email_sent_at: log.created_at || new Date() },
+              { where: { id: log.entity_id, welcome_email_sent_at: null } }
+            );
+          }
+        }
+      } catch (e) {
+        console.warn('⚠ welcome_email_sent_at backfill skipped:', e.message);
+      }
+    }
     await ensureColumn('users', 'encrypted_login_password', {
       type: DataTypes.TEXT,
       allowNull: true,
@@ -169,6 +191,23 @@ async function start() {
       }
     } catch (prBackfillErr) {
       console.warn('⚠ PaymentRequest plan_request_id backfill skipped:', prBackfillErr.message);
+    }
+
+    // Backfill bank verification status for clients whose KYC is already verified
+    try {
+      const verifiedKycs = await ClientKYC.findAll({
+        where: { verification_status: 'verified' },
+        attributes: ['client_id'],
+      });
+      const verifiedClientIds = [...new Set(verifiedKycs.map(k => k.client_id).filter(Boolean))];
+      if (verifiedClientIds.length > 0) {
+        await ClientBankAccount.update(
+          { verification_status: 'verified' },
+          { where: { client_id: verifiedClientIds, verification_status: 'unverified' } }
+        );
+      }
+    } catch (bankSyncErr) {
+      console.warn('⚠ Bank verification status sync skipped:', bankSyncErr.message);
     }
 
     if (process.env.NODE_ENV === 'development') {

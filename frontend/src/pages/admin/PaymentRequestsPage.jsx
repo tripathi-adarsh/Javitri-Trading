@@ -26,6 +26,23 @@ function fmtDate(iso) {
   }
 }
 
+function fmtDateTimeIST(val) {
+  if (!val) return '—'
+  try {
+    return new Date(val).toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    })
+  } catch {
+    return '—'
+  }
+}
+
 function getTodayISTISO() {
   try {
     return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
@@ -145,6 +162,7 @@ function PaymentRequestCard({ r, token, onUpdate }) {
           <p className="text-xs text-[#64748b] font-medium mt-1 break-words">
             {r.registrationId} · {r.clientMobile} · Wallet: <strong className="text-[#059669]">{fmtINR(walletBalPaise)}</strong>
             {reservedPaise > 0 ? ` (Avail: ${fmtINR(availablePaise)})` : ''}
+            {r.createdAt ? ` · Req: ${fmtDateTimeIST(r.createdAt)}` : ''}
           </p>
         </div>
 
@@ -161,33 +179,37 @@ function PaymentRequestCard({ r, token, onUpdate }) {
       </div>
 
       {open && (
-        <div className="px-4 sm:px-6 py-4 sm:py-5 border-t border-[#f1f5f9] space-y-4 bg-[#fafafa]">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-xs bg-white p-4 rounded-xl border border-[#e2e8f0]">
-            <div className="flex justify-between py-1 border-b border-[#f1f5f9]">
+        <div className="px-3.5 sm:px-6 py-4 sm:py-5 border-t border-[#f1f5f9] space-y-4 bg-[#fafafa]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-xs bg-white p-3.5 sm:p-4 rounded-xl border border-[#e2e8f0]">
+            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
               <span className="text-[#64748b] font-semibold">Client Email</span>
-              <span className="font-bold text-[#0f172a]">{r.clientEmail}</span>
+              <span className="font-bold text-[#0f172a] break-all text-right">{r.clientEmail}</span>
             </div>
-            <div className="flex justify-between py-1 border-b border-[#f1f5f9]">
+            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
               <span className="text-[#64748b] font-semibold">Plan &amp; Request No.</span>
-              <span className="font-bold text-[#0f172a]">
+              <span className="font-bold text-[#0f172a] text-right">
                 {r.planName ? `${r.planName} (${r.planRequestNumber || ''})` : '—'}
               </span>
             </div>
-            <div className="flex justify-between py-1 border-b border-[#f1f5f9]">
+            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
               <span className="text-[#64748b] font-semibold">Payout Date</span>
               <span className="font-bold text-[#0b1e3f]">{fmtDate(r.payoutDate)}</span>
             </div>
-            <div className="flex justify-between py-1 border-b border-[#f1f5f9]">
+            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
+              <span className="text-[#64748b] font-semibold">Request Date &amp; Time</span>
+              <span className="font-bold text-[#0b1e3f]">{fmtDateTimeIST(r.createdAt)}</span>
+            </div>
+            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
               <span className="text-[#64748b] font-semibold">Requested Amount</span>
               <span className="font-extrabold text-[#1d4ed8]">{fmtINR(r.amountPaise)}</span>
             </div>
-            <div className="flex justify-between py-1 border-b border-[#f1f5f9]">
+            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
               <span className="text-[#64748b] font-semibold">Client Wallet Balance</span>
               <span className="font-extrabold text-[#059669]">{fmtINR(walletBalPaise)}</span>
             </div>
-            <div className="flex justify-between py-1 border-b border-[#f1f5f9]">
+            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
               <span className="text-[#64748b] font-semibold">Reserved / Available</span>
-              <span className="font-bold text-[#0f172a]">
+              <span className="font-bold text-[#0f172a] text-right">
                 {fmtINR(reservedPaise)} / <span className="text-[#059669]">{fmtINR(availablePaise)}</span>
               </span>
             </div>
@@ -248,18 +270,18 @@ function PaymentRequestCard({ r, token, onUpdate }) {
                   </div>
                 ))}
               </div>
-              <div className="flex gap-2 pt-1">
+              <div className="flex flex-col sm:flex-row gap-2 pt-1">
                 <input
                   value={replyText}
                   onChange={e => setReplyText(e.target.value)}
                   placeholder="Reply to client query (e.g. Payment transferred via NEFT UTR...)…"
-                  className="flex-1 rounded-lg px-3 py-2 text-xs"
+                  className="w-full sm:flex-1 min-w-0 rounded-lg px-3 py-2 text-xs"
                 />
                 <button
                   type="button"
                   onClick={sendReplyOnly}
                   disabled={saving || !replyText.trim()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-[#0b1e3f] !text-white hover:bg-[#1d4ed8] disabled:opacity-50 cursor-pointer"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-[#0b1e3f] !text-white hover:bg-[#1d4ed8] disabled:opacity-50 cursor-pointer shrink-0"
                 >
                   <Send size={12} className="!text-white" /> <span className="!text-white">Send Reply</span>
                 </button>
@@ -368,7 +390,6 @@ export default function PaymentRequestsPage() {
   const [requests, setRequests]     = useState([])
   const [clients, setClients]       = useState([])
   const [loading, setLoading]       = useState(true)
-  const [filter, setFilter]         = useState('all')
   const [clientId, setClientId]     = useState('')
   const [search, setSearch]         = useState('')
   const [startDate, setStartDate]   = useState(todayISO)
@@ -378,7 +399,6 @@ export default function PaymentRequestsPage() {
   const [page, setPage]             = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [total, setTotal]           = useState(0)
-  const [openIssuesTotal, setOpenIssuesTotal] = useState(0)
 
   useEffect(() => {
     if (!token) return
@@ -391,7 +411,6 @@ export default function PaymentRequestsPage() {
     setLoading(true)
     try {
       const activePage   = overrides.page ?? page
-      const activeFilter = overrides.filter ?? filter
       const activeClient = overrides.clientId !== undefined ? overrides.clientId : clientId
       const activeSearch = overrides.search !== undefined ? overrides.search : search
       const activeStart  = overrides.startDate !== undefined ? overrides.startDate : startDate
@@ -401,11 +420,6 @@ export default function PaymentRequestsPage() {
         page: activePage,
         pageSize: activeClient ? 100 : 20,
       })
-      if (activeFilter === 'open_issue') {
-        params.set('openIssue', 'true')
-      } else if (activeFilter !== 'all') {
-        params.set('status', activeFilter)
-      }
       if (activeClient) params.set('clientId', activeClient)
       if (activeSearch.trim()) params.set('search', activeSearch.trim())
       if (activeStart) params.set('startDate', activeStart)
@@ -415,14 +429,13 @@ export default function PaymentRequestsPage() {
       setRequests(res.data?.requests || [])
       setLedgerSummary(res.data?.ledgerSummary || null)
       setTodayStats(res.data?.todayStats || null)
-      setOpenIssuesTotal(res.data?.openIssuesTotal || 0)
       setTotalPages(res.data?.pagination?.pages || 1)
       setTotal(res.data?.pagination?.total || 0)
     } catch { /* handled */ }
     finally { setLoading(false) }
   }
 
-  useEffect(() => { fetchRequests() }, [page, filter, clientId])
+  useEffect(() => { fetchRequests() }, [page, clientId])
 
   const handleDownloadPassbookPdf = () => {
     const qs = new URLSearchParams()
@@ -435,14 +448,6 @@ export default function PaymentRequestsPage() {
 
   const selectedClientObj = clients.find(c => c.id === clientId) || null
   const isTodayFilter = startDate === todayISO && endDate === todayISO
-
-  const showTodayPending = () => {
-    setStartDate(todayISO)
-    setEndDate(todayISO)
-    setFilter('pending')
-    setPage(1)
-    fetchRequests({ page: 1, filter: 'pending', startDate: todayISO, endDate: todayISO })
-  }
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -471,64 +476,76 @@ export default function PaymentRequestsPage() {
         </div>
       </div>
 
-      {/* Today's Payment Overview Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <button
-          type="button"
-          onClick={showTodayPending}
-          className="text-left bg-gradient-to-br from-amber-50 to-orange-50/70 rounded-2xl border border-amber-300 p-3.5 sm:p-4 shadow-xs hover:shadow-md transition-all cursor-pointer"
-          title="Click to filter Today's Pending Payments"
-        >
+      {/* Today's Wallet & Overall Financials Overview Cards */}
+      <div className="grid grid-cols-1 xs:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="bg-white rounded-2xl border border-blue-200 p-3.5 sm:p-4 shadow-xs">
           <div className="flex items-center justify-between gap-1">
-            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-amber-800">Today Pending</p>
-            <Clock className="h-4 w-4 text-amber-600 shrink-0" />
-          </div>
-          <p className="text-xl sm:text-2xl font-black text-amber-950 mt-1">
-            {todayStats ? `${todayStats.todayPendingClientsCount} Clients` : '—'}
-          </p>
-          <p className="text-[11px] font-bold text-amber-800 mt-0.5 truncate">
-            {todayStats
-              ? `${todayStats.todayPendingCount} req · ${fmtINR(todayStats.todayPendingAmountPaise)}`
-              : 'Loading…'}
-          </p>
-        </button>
-
-        <div className="bg-white rounded-2xl border border-emerald-200 p-3.5 sm:p-4 shadow-xs">
-          <div className="flex items-center justify-between gap-1">
-            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#059669]">Today Paid</p>
-            <CheckCircle2 className="h-4 w-4 text-[#059669] shrink-0" />
-          </div>
-          <p className="text-xl sm:text-2xl font-black text-[#0b1e3f] mt-1">
-            {todayStats ? todayStats.todayPaidCount : '—'}
-          </p>
-          <p className="text-[11px] font-bold text-[#059669] mt-0.5 truncate">
-            {todayStats ? fmtINR(todayStats.todayPaidAmountPaise) : 'Loading…'}
-          </p>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-[#e2e8f0] p-3.5 sm:p-4 shadow-xs">
-          <div className="flex items-center justify-between gap-1">
-            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#1d4ed8]">Today Total</p>
+            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#1d4ed8]">Wallet Credited Today</p>
             <Wallet className="h-4 w-4 text-[#1d4ed8] shrink-0" />
           </div>
           <p className="text-xl sm:text-2xl font-black text-[#0b1e3f] mt-1">
-            {todayStats ? todayStats.todayTotalCount : '—'}
+            {todayStats ? `${todayStats.todayWalletCreditedClientsCount} / ${todayStats.totalClientsCount} Clients` : '—'}
           </p>
-          <p className="text-[11px] font-semibold text-[#64748b] mt-0.5 truncate">
-            {fmtDate(todayStats?.todayDate || todayISO)}
+          <p className="text-[11px] font-bold text-[#1d4ed8] mt-0.5 truncate">
+            {todayStats ? fmtINR(todayStats.todayWalletCreditedAmountPaise) : 'Loading…'}
           </p>
         </div>
 
         <div className="bg-white rounded-2xl border border-[#e2e8f0] p-3.5 sm:p-4 shadow-xs">
           <div className="flex items-center justify-between gap-1">
-            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#64748b]">Today Rejected</p>
-            <XCircle className="h-4 w-4 text-red-500 shrink-0" />
+            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#0f172a]">Requests Received</p>
+            <Clock className="h-4 w-4 text-[#0b1e3f] shrink-0" />
           </div>
           <p className="text-xl sm:text-2xl font-black text-[#0b1e3f] mt-1">
-            {todayStats ? todayStats.todayRejectedCount : '—'}
+            {todayStats ? `${todayStats.todayRequestedClientsCount} Clients` : '—'}
           </p>
           <p className="text-[11px] font-semibold text-[#64748b] mt-0.5 truncate">
-            Declined today
+            {todayStats
+              ? `${todayStats.todayTotalCount} req (${todayStats.todayPendingCount} unpaid)`
+              : 'Loading…'}
+          </p>
+        </div>
+
+        <div className="bg-gradient-to-br from-amber-50 to-orange-50/70 rounded-2xl border border-amber-300 p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-amber-800">Pending (Wallet Added)</p>
+            <Clock className="h-4 w-4 text-amber-600 shrink-0" />
+          </div>
+          <p className="text-xl sm:text-2xl font-black text-amber-950 mt-1">
+            {todayStats ? `${todayStats.todayAwaitingRequestClientsCount} Clients` : '—'}
+          </p>
+          <p className="text-[11px] font-bold text-amber-800 mt-0.5 truncate">
+            {todayStats
+              ? `${fmtINR(todayStats.todayAwaitingRequestAmountPaise)} · Request not submitted`
+              : 'Loading…'}
+          </p>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-emerald-200 p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#059669]">Overall Paid Amount</p>
+            <CheckCircle2 className="h-4 w-4 text-[#059669] shrink-0" />
+          </div>
+          <p className="text-xl sm:text-2xl font-black text-[#0b1e3f] mt-1">
+            {todayStats ? fmtINR(todayStats.overallPaidAmountPaise) : '—'}
+          </p>
+          <p className="text-[11px] font-bold text-[#059669] mt-0.5 truncate">
+            {todayStats
+              ? `${todayStats.overallPaidCount} Paid · Today: ${fmtINR(todayStats.todayPaidAmountPaise)}`
+              : 'Loading…'}
+          </p>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-[#e2e8f0] p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#1d4ed8]">Total Plan Received</p>
+            <Wallet className="h-4 w-4 text-[#1d4ed8] shrink-0" />
+          </div>
+          <p className="text-xl sm:text-2xl font-black text-[#0b1e3f] mt-1">
+            {todayStats ? fmtINR(todayStats.totalPlanReceivedPaise) : '—'}
+          </p>
+          <p className="text-[11px] font-semibold text-[#64748b] mt-0.5 truncate">
+            {todayStats ? `${todayStats.totalPaidPlanCount} Success Plans` : 'Loading…'}
           </p>
         </div>
       </div>
@@ -669,31 +686,6 @@ export default function PaymentRequestsPage() {
         </div>
       )}
 
-      <div className="flex gap-2 bg-white p-2.5 rounded-2xl border border-[#e2e8f0] shadow-xs flex-wrap">
-        {[
-          { val: 'all',        label: 'All Requests' },
-          { val: 'pending',    label: '⏳ Pending Approval' },
-          { val: 'approved',   label: '✓ Approved' },
-          { val: 'paid',       label: '₹ Paid' },
-          { val: 'rejected',   label: '✗ Rejected' },
-          { val: 'open_issue', label: `⚠ Open Client Queries (${openIssuesTotal})` },
-        ].map(({ val, label }) => (
-          <button
-            key={val}
-            onClick={() => { setFilter(val); setPage(1) }}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              filter === val
-                ? val === 'open_issue'
-                  ? 'bg-amber-100 text-amber-900 border border-amber-300 shadow-xs'
-                  : 'bg-blue-50 text-[#1d4ed8] border border-blue-200 shadow-xs'
-                : 'text-[#64748b] hover:text-[#0f172a] hover:bg-[#f8fafc] border border-transparent'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
       {loading ? (
         <div className="space-y-3">
           {[1, 2, 3].map(i => <div key={i} className="h-16 rounded-2xl bg-white border border-[#e2e8f0] animate-pulse" />)}
@@ -713,11 +705,11 @@ export default function PaymentRequestsPage() {
       )}
 
       {totalPages > 1 && (
-        <div className="flex items-center justify-between px-6 py-4 rounded-2xl bg-white border border-[#e2e8f0] shadow-xs">
+        <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-3.5 sm:py-4 rounded-2xl bg-white border border-[#e2e8f0] shadow-xs">
           <Button variant="secondary" size="sm" disabled={page === 1} onClick={() => setPage(p => p - 1)}>
             Previous
           </Button>
-          <span className="text-xs font-bold text-[#64748b]">Page {page} of {totalPages}</span>
+          <span className="text-xs font-bold text-[#64748b] text-center">Page {page} of {totalPages}</span>
           <Button variant="secondary" size="sm" disabled={page === totalPages} onClick={() => setPage(p => p + 1)}>
             Next
           </Button>

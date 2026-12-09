@@ -32,14 +32,25 @@ function fmtDateTime(val) {
   if (!val) return ''
   try {
     return new Date(val).toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
       day: '2-digit',
       month: 'short',
+      year: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
+      hour12: true,
     })
   } catch {
     return ''
   }
+}
+
+function getClientPayoutWindowIST() {
+  const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000)
+  const mins = ist.getUTCHours() * 60 + ist.getUTCMinutes()
+  const beforeOpen = mins < 9 * 60
+  const afterCutoff = mins > 15 * 60
+  return { open: !beforeOpen && !afterCutoff, beforeOpen, afterCutoff }
 }
 
 const REQ_BADGE = { pending: 'amber', approved: 'blue', paid: 'emerald', rejected: 'red' }
@@ -125,6 +136,10 @@ export default function ClientDashboardPage() {
   const kycVerified = Boolean(eligibility.kycVerified)
   const hasConfirmedPayment = Boolean(eligibility.hasConfirmedPlanPayment)
   const canRequestToday = Boolean(eligibility.canRequestToday)
+  const liveWindow = getClientPayoutWindowIST()
+  const requestWindowOpen = (eligibility.requestWindowOpen ?? liveWindow.open) && liveWindow.open
+  const requestWindowAfterCutoff = Boolean(eligibility.requestWindowAfterCutoff || liveWindow.afterCutoff)
+  const requestWindowBeforeOpen = Boolean(eligibility.requestWindowBeforeOpen || liveWindow.beforeOpen)
 
   const parsedAmountINR = Number(amountINR)
   const enteredPaise = Number.isFinite(parsedAmountINR) && parsedAmountINR > 0
@@ -132,7 +147,7 @@ export default function ClientDashboardPage() {
     : 0
   const exceedsAvailable = enteredPaise > availablePaise
 
-  const isEligibleToRequest = kycVerified && hasConfirmedPayment && canRequestToday && availablePaise > 0
+  const isEligibleToRequest = kycVerified && hasConfirmedPayment && canRequestToday && requestWindowOpen && availablePaise > 0
   const canSubmit = isEligibleToRequest && enteredPaise > 0 && !exceedsAvailable && !submittingReq
 
   const handleLogout = async () => {
@@ -162,6 +177,15 @@ export default function ClientDashboardPage() {
     }
     if (!canRequestToday) {
       setReqFeedback({ type: 'error', msg: 'Only one payout request is allowed per day. Please submit your next request tomorrow.' })
+      return
+    }
+    if (!requestWindowOpen) {
+      setReqFeedback({
+        type: 'error',
+        msg: requestWindowBeforeOpen
+          ? 'Payout requests open at 9:00 AM IST. Requests are accepted only between 9:00 AM and 3:00 PM IST.'
+          : 'Today’s payout request window (9:00 AM – 3:00 PM IST) is closed. After 3:00 PM, please wait until 9:00 AM the next day.',
+      })
       return
     }
     if (!Number.isFinite(parsedAmountINR) || parsedAmountINR <= 0 || enteredPaise <= 0) {
@@ -259,6 +283,11 @@ export default function ClientDashboardPage() {
     if (!canRequestToday) {
       return `Today's request (${eligibility.todayRequestNumber}) is already submitted. You can place your next request tomorrow.`
     }
+    if (!requestWindowOpen) {
+      return requestWindowBeforeOpen
+        ? 'Payout requests open at 9:00 AM IST. Requests are accepted only between 9:00 AM and 3:00 PM IST.'
+        : 'Today’s payout request window (9:00 AM – 3:00 PM IST) has closed. After 3:00 PM, please wait until 9:00 AM tomorrow.'
+    }
     return null
   }
 
@@ -267,6 +296,7 @@ export default function ClientDashboardPage() {
     if (!kycVerified) return 'KYC Verification Required'
     if (!hasConfirmedPayment) return 'Payment Confirmation Required'
     if (!canRequestToday) return 'Daily Limit Used · Try Tomorrow'
+    if (!requestWindowOpen) return requestWindowBeforeOpen ? 'Opens at 9:00 AM IST' : 'Closed After 3 PM · Wait Till Tomorrow'
     if (availablePaise <= 0) return 'No Available Balance'
     if (exceedsAvailable) return 'Exceeds Available Balance'
     if (enteredPaise > 0) return `Request ${fmtINR(enteredPaise)}`
@@ -441,12 +471,19 @@ export default function ClientDashboardPage() {
               <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#f1f5f9]">
                 <div>
                   <h2 className="text-sm sm:text-base font-extrabold text-[#0b1e3f]">Request Payout</h2>
-                  <p className="text-[11px] text-[#64748b]">Max 1 request per day · Deducted once paid</p>
+                  <p className="text-[11px] text-[#64748b]">Max 1 request/day · Timing: 9:00 AM – 3:00 PM IST</p>
                 </div>
                 <div className="text-right">
                   <p className="text-[10px] font-semibold uppercase text-[#64748b]">Available</p>
                   <p className="text-sm font-black text-[#059669]">{fmtINR(availablePaise)}</p>
                 </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200 text-[11px] text-[#0b1e3f] font-medium flex items-start gap-2">
+                <Clock className="h-3.5 w-3.5 text-[#1d4ed8] shrink-0 mt-0.5" />
+                <span>
+                  Payout requests are accepted strictly between <strong>9:00 AM and 3:00 PM IST</strong>. After 3:00 PM, please wait until the next day (9:00 AM IST).
+                </span>
               </div>
 
               {lockMessage && (
@@ -623,11 +660,27 @@ export default function ClientDashboardPage() {
                         <ProfileRow label="Bank" value={client.bankAccounts[0].bankName} />
                         <ProfileRow label="Account" value={<span className="font-mono font-bold">{client.bankAccounts[0].accountNumber || client.bankAccounts[0].accountNumberMasked}</span>} />
                         <ProfileRow label="IFSC" value={<span className="font-mono font-bold text-[#1d4ed8]">{client.bankAccounts[0].ifscCode}</span>} />
+                        <ProfileRow
+                          label="Bank Status"
+                          value={
+                            <span className={`capitalize font-bold ${
+                              (kycVerified || client.bankAccounts[0].verificationStatus === 'verified')
+                                ? 'text-[#059669]'
+                                : 'text-[#b45309]'
+                            }`}>
+                              {kycVerified ? 'Verified' : (client.bankAccounts[0].verificationStatus || 'Unverified')}
+                            </span>
+                          }
+                        />
                       </>
                     )}
-                    {client.accountManager && (
-                      <ProfileRow label="Manager" value={`${client.accountManager.name} (${client.accountManager.code})`} />
-                    )}
+                    {activePaidPlans.filter(p => !p.upgradedToRequestId && p.payoutEndDate).map(p => (
+                      <ProfileRow
+                        key={p.id}
+                        label={`${p.planName} Valid Till`}
+                        value={<span className="font-bold text-[#059669]">{fmtDate(p.payoutEndDate)}</span>}
+                      />
+                    ))}
                   </div>
                 )}
               </div>
@@ -681,7 +734,9 @@ export default function ClientDashboardPage() {
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-mono text-xs font-bold text-[#0b1e3f]">{pr.requestNumber}</span>
-                              <span className="text-[11px] text-[#64748b]">{fmtDate(pr.payoutDate)}</span>
+                              <span className="text-[11px] text-[#64748b]">
+                                {pr.createdAt ? fmtDateTime(pr.createdAt) : fmtDate(pr.payoutDate)}
+                              </span>
                             </div>
                             <p className="text-sm font-extrabold text-[#0b1e3f] mt-0.5">
                               {fmtINR(pr.amountPaise)}
@@ -859,7 +914,7 @@ export default function ClientDashboardPage() {
                               )}
                               {plan.payoutStartDate && plan.payoutEndDate && (
                                 <p className="text-[11px] text-[#64748b] mt-0.5">
-                                  Cycle: {fmtDate(plan.payoutStartDate)} – {fmtDate(plan.payoutEndDate)}
+                                  Valid Till: <strong className="text-[#059669]">{fmtDate(plan.payoutEndDate)}</strong> ({fmtDate(plan.payoutStartDate)} – {fmtDate(plan.payoutEndDate)})
                                   {plan.upgradedTo ? ' · Preserved Historical Record' : plan.status === 'completed' ? ' · Completed' : ''}
                                 </p>
                               )}

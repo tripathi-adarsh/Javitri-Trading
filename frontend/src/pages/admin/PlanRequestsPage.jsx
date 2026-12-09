@@ -14,124 +14,6 @@ function fmt(paise) {
   return '₹' + (Number(paise) / 100).toLocaleString('en-IN')
 }
 
-/* ── Daily Payout Panel ── */
-function PayoutPanel({ requestId, dailyAmount, token }) {
-  const [payouts, setPayouts]   = useState([])
-  const [total,   setTotal]     = useState(0)
-  const [loading, setLoading]   = useState(true)
-  const [date,    setDate]      = useState(new Date().toISOString().slice(0, 10))
-  const [amount,  setAmount]    = useState(dailyAmount ? Math.round(Number(dailyAmount) / 100) : '')
-  const [notes,   setNotes]     = useState('')
-  const [txRef,   setTxRef]     = useState('')
-  const [method,  setMethod]    = useState('bank_transfer')
-  const [saving,  setSaving]    = useState(false)
-  const [err,     setErr]       = useState('')
-
-  const load = async () => {
-    setLoading(true)
-    try {
-      const res = await api.admin.planRequests.getPayouts(requestId, token)
-      setPayouts(res.data.payouts || [])
-      setTotal(res.data.totalPaid || 0)
-    } catch { /* ignore */ }
-    finally { setLoading(false) }
-  }
-
-  useEffect(() => { load() }, [requestId])
-
-  const save = async () => {
-    if (!date || !amount) { setErr('Date and amount are required.'); return }
-    setSaving(true); setErr('')
-    try {
-      await api.admin.planRequests.addPayout(requestId, {
-        payoutDate: date,
-        amount:     Math.round(Number(amount) * 100),
-        notes,
-        transactionReference: txRef || undefined,
-        paymentMethod: method,
-      }, token)
-      setNotes('')
-      setTxRef('')
-      load()
-    } catch (e) {
-      setErr(e.message || 'Failed to save payout record')
-    } finally { setSaving(false) }
-  }
-
-  return (
-    <div className="mt-4 rounded-xl p-4 bg-[#f8fafc] border border-[#e2e8f0]">
-      <div className="flex items-center justify-between mb-3">
-        <p className="text-xs font-bold uppercase tracking-wider text-[#0f172a]">
-          Daily Payout Tracking
-        </p>
-        <span className="text-xs font-bold text-[#059669]">
-          Cumulative Paid: {fmt(total)}
-        </span>
-      </div>
-
-      {/* Add payout row */}
-      <div className="space-y-2.5 mb-3 bg-white p-3.5 rounded-xl border border-[#e2e8f0]">
-        <div className="flex gap-2 flex-wrap">
-          <input type="date" value={date} onChange={e => setDate(e.target.value)}
-            className="rounded-lg px-3 py-1.5 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]" />
-          <input type="number" value={amount} onChange={e => setAmount(e.target.value)}
-            placeholder="Amount (₹)"
-            className="w-32 rounded-lg px-3 py-1.5 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]" />
-          <select value={method} onChange={e => setMethod(e.target.value)}
-            className="rounded-lg px-3 py-1.5 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]">
-            <option value="bank_transfer">Bank Transfer (NEFT/RTGS)</option>
-            <option value="upi">UPI</option>
-            <option value="cash">Cash</option>
-            <option value="cheque">Cheque</option>
-            <option value="other">Other</option>
-          </select>
-        </div>
-        <div className="flex gap-2 flex-wrap">
-          <input value={txRef} onChange={e => setTxRef(e.target.value)}
-            placeholder="Transaction UTR / Reference ID"
-            className="flex-1 min-w-[140px] rounded-lg px-3 py-1.5 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]" />
-          <input value={notes} onChange={e => setNotes(e.target.value)}
-            placeholder="Notes (optional)"
-            className="flex-1 min-w-[120px] rounded-lg px-3 py-1.5 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]" />
-          <button onClick={save} disabled={saving}
-            className="flex items-center gap-1 px-4 py-1.5 rounded-lg text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer shadow-xs">
-            <Plus size={13} /> {saving ? 'Recording…' : 'Record Payout'}
-          </button>
-        </div>
-      </div>
-
-      {err && <p className="text-xs mb-2 text-red-600 font-semibold">{err}</p>}
-
-      {/* Payout list */}
-      {loading ? (
-        <p className="text-xs text-[#64748b]">Loading payout history…</p>
-      ) : payouts.length === 0 ? (
-        <p className="text-xs text-[#64748b] italic">No payout records registered for this plan request.</p>
-      ) : (
-        <div className="space-y-1.5 max-h-48 overflow-y-auto">
-          {payouts.map(p => (
-            <div key={p.id} className="flex justify-between items-center text-xs py-2 px-3 rounded-lg bg-white border border-[#e2e8f0]">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-[#0f172a]">{p.payout_date}</span>
-                {p.payment_method && (
-                  <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#f1f5f9] text-[#475569] border border-[#e2e8f0]">
-                    {p.payment_method.replace('_', ' ')}
-                  </span>
-                )}
-              </div>
-              <span className="font-extrabold text-[#059669]">{fmt(p.amount)}</span>
-              {p.transaction_reference && (
-                <span className="text-[10px] font-mono font-semibold text-[#64748b]">{p.transaction_reference}</span>
-              )}
-              {p.notes && <span className="text-[#64748b] text-[11px] truncate max-w-[120px]">{p.notes}</span>}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
 /* ── Upgrade Plan Modal (Employee / Admin) ── */
 function UpgradePlanModal({ request, token, onClose, onUpgraded }) {
   const [plans, setPlans]               = useState([])
@@ -359,12 +241,9 @@ function UpgradePlanModal({ request, token, onClose, onUpgraded }) {
 }
 
 /* ── Single request card ── */
-function RequestCard({ r, token, onUpdate, isAdmin }) {
+function RequestCard({ r, token, onUpdate }) {
   const [open,        setOpen]        = useState(false)
   const [marking,     setMarking]     = useState(false)
-  const [employees,   setEmployees]   = useState([])
-  const [empId,       setEmpId]       = useState(r.assignedEmployeeId || '')
-  const [assigning,   setAssigning]   = useState(false)
   const [payNotes,    setPayNotes]    = useState('')
   const [payAmount,   setPayAmount]   = useState(
     r.upgradeDifferenceAmount
@@ -373,13 +252,6 @@ function RequestCard({ r, token, onUpdate, isAdmin }) {
   )
   const [txId,        setTxId]        = useState(r.transactionId || '')
   const [showUpgrade, setShowUpgrade] = useState(false)
-
-  useEffect(() => {
-    if (!open || !isAdmin) return
-    api.admin.employees.list(token, 'pageSize=100')
-      .then(res => setEmployees(res.data?.employees || []))
-      .catch(() => {})
-  }, [open, isAdmin])
 
   const markPayment = async (status) => {
     setMarking(true)
@@ -393,15 +265,6 @@ function RequestCard({ r, token, onUpdate, isAdmin }) {
       onUpdate()
     } catch (e) { alert(e.message) }
     finally { setMarking(false) }
-  }
-
-  const assignEmp = async () => {
-    setAssigning(true)
-    try {
-      await api.admin.planRequests.assign(r.id, { employeeId: empId || null }, token)
-      onUpdate()
-    } catch (e) { alert(e.message) }
-    finally { setAssigning(false) }
   }
 
   return (
@@ -453,47 +316,47 @@ function RequestCard({ r, token, onUpdate, isAdmin }) {
         <div className="px-4 sm:px-6 py-4 sm:py-5 border-t border-[#f1f5f9] space-y-5 bg-[#fafafa]">
 
           {/* Info grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-xs bg-white p-4 rounded-xl border border-[#e2e8f0]">
-            <div className="flex justify-between py-1 border-b border-[#f1f5f9]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-xs bg-white p-3.5 sm:p-4 rounded-xl border border-[#e2e8f0]">
+            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
               <span className="text-[#64748b] font-semibold">Request Identifier</span>
-              <span className="font-mono font-bold text-[#0f172a]">{r.requestNumber || r.id.slice(0, 8)}</span>
+              <span className="font-mono font-bold text-[#0f172a] break-all">{r.requestNumber || r.id.slice(0, 8)}</span>
             </div>
-            <div className="flex justify-between py-1 border-b border-[#f1f5f9]">
+            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
               <span className="text-[#64748b] font-semibold">Plan Investment Amount</span>
               <span className="font-extrabold text-[#0f172a]">{fmt(r.dealAmount)}</span>
             </div>
-            <div className="flex justify-between py-1 border-b border-[#f1f5f9]">
+            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
               <span className="text-[#64748b] font-semibold">Estimated Daily Payout</span>
               <span className="font-extrabold text-[#059669]">{fmt(r.dailyAmount)}</span>
             </div>
-            <div className="flex justify-between py-1 border-b border-[#f1f5f9]">
+            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
               <span className="text-[#64748b] font-semibold">Request Lifecycle</span>
               <Badge color={STATUS_COLOR[r.status]}>{r.status}</Badge>
             </div>
-            <div className="flex justify-between py-1 border-b border-[#f1f5f9]">
+            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
               <span className="text-[#64748b] font-semibold">Date Submitted</span>
               <span className="text-[#0f172a] font-medium">{new Date(r.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
             </div>
             {r.nomineeInfo && (
-              <div className="flex justify-between py-1 border-b border-[#f1f5f9]">
+              <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
                 <span className="text-[#64748b] font-semibold">Nominee</span>
-                <span className="text-[#0f172a] font-medium">{r.nomineeInfo}</span>
+                <span className="text-[#0f172a] font-medium break-words">{r.nomineeInfo}</span>
               </div>
             )}
-            <div className="col-span-1 sm:col-span-2 flex justify-between py-1">
+            <div className="col-span-1 sm:col-span-2 flex flex-wrap justify-between gap-2 py-1">
               <span className="text-[#64748b] font-semibold">Assigned Account Manager</span>
               <span className="font-bold text-[#059669]">
                 {r.assignedEmployeeCode || '—'} {r.assignedEmployeeName ? `(${r.assignedEmployeeName})` : '(Direct)'}
               </span>
             </div>
             {r.transactionId && (
-              <div className="col-span-1 sm:col-span-2 flex justify-between py-1 border-t border-[#f1f5f9]">
+              <div className="col-span-1 sm:col-span-2 flex flex-wrap justify-between gap-2 py-1 border-t border-[#f1f5f9]">
                 <span className="text-[#64748b] font-semibold">Client / Payment Transaction UTR ID</span>
-                <span className="font-mono font-bold text-[#1d4ed8]">{r.transactionId}</span>
+                <span className="font-mono font-bold text-[#1d4ed8] break-all">{r.transactionId}</span>
               </div>
             )}
             {r.upgradedFrom && (
-              <div className="col-span-1 sm:col-span-2 flex justify-between py-1 border-t border-[#f1f5f9]">
+              <div className="col-span-1 sm:col-span-2 flex flex-wrap justify-between gap-2 py-1 border-t border-[#f1f5f9]">
                 <span className="text-[#64748b] font-semibold">Upgraded From (Preserved Record)</span>
                 <span className="font-bold text-[#1d4ed8]">
                   {r.upgradedFrom.planName} ({r.upgradedFrom.requestNumber}) · Diff: {fmt(r.upgradeDifferenceAmount)}
@@ -501,7 +364,7 @@ function RequestCard({ r, token, onUpdate, isAdmin }) {
               </div>
             )}
             {r.upgradedTo && (
-              <div className="col-span-1 sm:col-span-2 flex justify-between py-1 border-t border-[#f1f5f9]">
+              <div className="col-span-1 sm:col-span-2 flex flex-wrap justify-between gap-2 py-1 border-t border-[#f1f5f9]">
                 <span className="text-[#64748b] font-semibold">Upgraded To</span>
                 <span className="font-bold text-purple-700">
                   {r.upgradedTo.planName} ({r.upgradedTo.requestNumber})
@@ -511,29 +374,9 @@ function RequestCard({ r, token, onUpdate, isAdmin }) {
             )}
           </div>
 
-          {/* Admin: reassign employee */}
-          {isAdmin && (
-            <div className="flex gap-2 items-center bg-white p-3.5 rounded-xl border border-[#e2e8f0]">
-              <span className="text-xs font-bold text-[#475569] shrink-0">Reassign Staff:</span>
-              <select value={empId} onChange={e => setEmpId(e.target.value)}
-                className="flex-1 rounded-lg px-3 py-1.5 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]">
-                <option value="">— Unassigned (Company Direct) —</option>
-                {employees.map(e => (
-                  <option key={e.id} value={e.id}>
-                    {e.employeeCode} — {e.fullName}
-                  </option>
-                ))}
-              </select>
-              <button onClick={assignEmp} disabled={assigning}
-                className="px-4 py-1.5 rounded-lg text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer">
-                {assigning ? '…' : 'Assign'}
-              </button>
-            </div>
-          )}
-
           {/* Payment status action */}
           {r.paymentStatus === 'pending' && (
-            <div className="space-y-3 bg-white p-4 rounded-xl border border-[#e2e8f0]">
+            <div className="space-y-3 bg-white p-3.5 sm:p-4 rounded-xl border border-[#e2e8f0]">
               <p className="text-xs font-bold uppercase tracking-wider text-[#0f172a]">
                 Update Payment Status
               </p>
@@ -554,13 +397,13 @@ function RequestCard({ r, token, onUpdate, isAdmin }) {
               <input value={payNotes} onChange={e => setPayNotes(e.target.value)}
                 placeholder="Payment settlement notes (optional)"
                 className="w-full rounded-lg px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]" />
-              <div className="flex gap-3 pt-1">
+              <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 pt-1">
                 <button onClick={() => markPayment('success')} disabled={marking}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer shadow-xs">
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer shadow-xs">
                   <CheckCircle2 size={14} /> Confirm Payment (Success)
                 </button>
                 <button onClick={() => markPayment('failed')} disabled={marking}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold transition-all bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 disabled:opacity-50 cursor-pointer">
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-bold transition-all bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 disabled:opacity-50 cursor-pointer">
                   <XCircle size={14} /> Mark Payment Failed
                 </button>
               </div>
@@ -569,13 +412,15 @@ function RequestCard({ r, token, onUpdate, isAdmin }) {
 
           {r.paymentStatus === 'success' && (
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                <CheckCircle2 size={16} className="text-[#059669]" />
-                <span className="text-xs font-bold text-[#059669]">
-                  Payment Verified {r.paymentMarkedAt ? `on ${new Date(r.paymentMarkedAt).toLocaleDateString('en-IN')}` : ''}
-                </span>
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 size={16} className="text-[#059669] shrink-0" />
+                  <span className="text-xs font-bold text-[#059669]">
+                    Payment Verified {r.paymentMarkedAt ? `on ${new Date(r.paymentMarkedAt).toLocaleDateString('en-IN')}` : ''}
+                  </span>
+                </div>
                 {r.transactionId && (
-                  <span className="font-mono text-xs text-[#0f172a] ml-auto font-bold">
+                  <span className="font-mono text-xs text-[#0f172a] sm:ml-auto font-bold break-all">
                     Ref: {r.transactionId}
                   </span>
                 )}
@@ -583,7 +428,7 @@ function RequestCard({ r, token, onUpdate, isAdmin }) {
                   <button
                     type="button"
                     onClick={() => setShowUpgrade(true)}
-                    className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#1d4ed8] hover:bg-[#1e40af] !text-white cursor-pointer shadow-xs"
+                    className="w-full sm:w-auto sm:ml-auto inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#1d4ed8] hover:bg-[#1e40af] !text-white cursor-pointer shadow-xs"
                   >
                     <ArrowUpCircle className="h-3.5 w-3.5" /> Upgrade Plan
                   </button>
@@ -592,12 +437,10 @@ function RequestCard({ r, token, onUpdate, isAdmin }) {
               {r.upgradedTo && (
                 <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-xs font-semibold text-purple-800 flex items-center justify-between gap-2">
                   <span>
-                    ✓ Upgraded to <strong>{r.upgradedTo.planName}</strong> ({r.upgradedTo.requestNumber}) — Historical payouts below remain preserved.
+                    ✓ Upgraded to <strong>{r.upgradedTo.planName}</strong> ({r.upgradedTo.requestNumber}) — Previous plan payouts remain preserved.
                   </span>
                 </div>
               )}
-              {/* Daily payout tracking panel */}
-              <PayoutPanel requestId={r.id} dailyAmount={r.dailyAmount} token={token} />
             </div>
           )}
 

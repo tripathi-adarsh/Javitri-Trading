@@ -232,9 +232,11 @@ function SendWelcomeEmailModal({ client, token, senderEmail, onClose, onSent }) 
             <Button type="button" variant="secondary" size="md" onClick={onClose}>
               Close
             </Button>
-            <Button type="submit" size="md" loading={sending}>
-              <Send className="h-4 w-4" /> Send Email
-            </Button>
+            {feedback.type !== 'success' && (
+              <Button type="submit" size="md" loading={sending}>
+                <Send className="h-4 w-4" /> Send Email
+              </Button>
+            )}
           </div>
         </form>
       </div>
@@ -534,13 +536,13 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
         onClick={e => e.stopPropagation()}>
 
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-5 sticky top-0 z-10 bg-white border-b border-[#e2e8f0]">
-          <div>
-            <h3 className="text-lg font-extrabold text-[#0f172a]">{client.fullName}</h3>
+        <div className="flex items-center justify-between px-4 sm:px-6 py-4 sm:py-5 sticky top-0 z-10 bg-white border-b border-[#e2e8f0]">
+          <div className="min-w-0 pr-2">
+            <h3 className="text-base sm:text-lg font-extrabold text-[#0f172a] truncate">{client.fullName}</h3>
             <p className="text-xs font-mono font-bold text-[#059669] mt-0.5">{client.registrationId}</p>
           </div>
           <button onClick={onClose}
-            className="h-8 w-8 rounded-full flex items-center justify-center bg-[#f8fafc] hover:bg-[#f1f5f9] text-[#64748b] hover:text-[#0f172a] border border-[#e2e8f0] transition-colors cursor-pointer">
+            className="h-8 w-8 rounded-full flex items-center justify-center bg-[#f8fafc] hover:bg-[#f1f5f9] text-[#64748b] hover:text-[#0f172a] border border-[#e2e8f0] transition-colors cursor-pointer shrink-0">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -550,7 +552,7 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
             <RefreshCw className="h-6 w-6 animate-spin text-[#059669]" />
           </div>
         ) : detail ? (
-          <div className="px-6 py-6 space-y-6">
+          <div className="px-4 sm:px-6 py-5 sm:py-6 space-y-5 sm:space-y-6">
 
             {/* Status badges */}
             <div className="flex flex-wrap gap-2">
@@ -641,19 +643,19 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
                 </div>
 
                 <div className="pt-2 border-t border-[#f1f5f9] space-y-2">
-                  <div className="flex gap-2">
+                  <div className="flex flex-col sm:flex-row gap-2">
                     <input
                       type="text"
                       value={customPwd}
                       onChange={e => setCustomPwd(e.target.value)}
-                      placeholder="New password (min 8 chars) or leave blank to auto-generate"
-                      className="flex-1 rounded-lg px-3 py-1.5 text-xs bg-white border border-[#cbd5e1]"
+                      placeholder="New password (min 8 chars) or leave blank"
+                      className="w-full sm:flex-1 min-w-0 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white border border-[#cbd5e1]"
                     />
                     <button
                       type="button"
                       disabled={resettingPwd}
                       onClick={() => handleResetPassword(Boolean(customPwd.trim()))}
-                      className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#0b1e3f] hover:bg-[#1d4ed8] text-white cursor-pointer disabled:opacity-50 shrink-0"
+                      className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold bg-[#0b1e3f] hover:bg-[#1d4ed8] text-white cursor-pointer disabled:opacity-50 shrink-0"
                     >
                       {resettingPwd ? 'Saving…' : (customPwd.trim() ? 'Set Password' : 'Generate New')}
                     </button>
@@ -662,21 +664,27 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
                 </div>
 
                 <div className="pt-2 border-t border-[#f1f5f9]">
-                  <button
-                    type="button"
-                    onClick={() => onOpenSendEmail?.({
-                      ...client,
-                      id: detail.id,
-                      fullName: detail.full_name,
-                      email: detail.email,
-                      loginEmail: detail.loginEmail || detail.email,
-                      portalPassword: detail.portalPassword,
-                      latestPaymentAmountINR: detail.latestPaymentAmountINR ?? client.latestPaymentAmountINR,
-                    })}
-                    className="w-full py-2.5 px-3 rounded-xl text-xs font-bold bg-[#059669] hover:bg-[#047857] text-white flex items-center justify-center gap-2 cursor-pointer shadow-xs transition-colors"
-                  >
-                    <Mail className="h-3.5 w-3.5" /> Send KYC Approved &amp; Credentials Email
-                  </button>
+                  {detail.welcomeEmailSent || client.welcomeEmailSent ? (
+                    <div className="w-full py-2.5 px-3 rounded-xl text-xs font-bold bg-emerald-50 text-[#059669] border border-emerald-200 flex items-center justify-center gap-2">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Welcome &amp; Credentials Email Sent
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onOpenSendEmail?.({
+                        ...client,
+                        id: detail.id,
+                        fullName: detail.full_name,
+                        email: detail.email,
+                        loginEmail: detail.loginEmail || detail.email,
+                        portalPassword: detail.portalPassword,
+                        latestPaymentAmountINR: detail.latestPaymentAmountINR ?? client.latestPaymentAmountINR,
+                      })}
+                      className="w-full py-2.5 px-3 rounded-xl text-xs font-bold bg-[#059669] hover:bg-[#047857] text-white flex items-center justify-center gap-2 cursor-pointer shadow-xs transition-colors"
+                    >
+                      <Mail className="h-3.5 w-3.5" /> Send KYC Approved &amp; Credentials Email
+                    </button>
+                  )}
                 </div>
               </Section>
             )}
@@ -761,6 +769,17 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
                         <span>Deal: <strong className="text-[#0f172a]">{fmtINR(pr.dealAmountPaise)}</strong> · Daily: <strong className="text-[#059669]">{fmtINR(pr.dailyAmountPaise)}</strong></span>
                         {pr.transactionId && <span className="font-mono text-[#1d4ed8]">UTR: {pr.transactionId}</span>}
                       </div>
+                      {pr.payoutEndDate && (
+                        <p className="text-[11px] font-semibold text-[#0b1e3f]">
+                          Plan Validity:{' '}
+                          <span className="text-[#059669]">
+                            {pr.payoutStartDate
+                              ? `${new Date(`${pr.payoutStartDate}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })} – `
+                              : 'Till '}
+                            {new Date(`${pr.payoutEndDate}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                          </span>
+                        </p>
+                      )}
                       {pr.upgradedFrom && (
                         <p className="text-[10px] font-bold text-[#1d4ed8]">
                           ↑ Upgraded from {pr.upgradedFrom.planName} ({pr.upgradedFrom.requestNumber})
@@ -782,91 +801,38 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
               <Section icon={Building2} title="Bank Account Details">
                 {detail.bankAccounts.map((acc, i) => {
                   const fullAccountNo = acc.account_number || acc.account_number_masked
+                  const bankStatus = detail.kyc?.verification_status === 'verified'
+                    ? 'verified'
+                    : (acc.verification_status || 'unverified')
                   return (
                     <div key={acc.id} className={i > 0 ? 'pt-3 border-t border-[#f1f5f9]' : ''}>
                       <Row label="Account Holder" value={acc.account_holder_name} />
                       <Row label="Bank Name"      value={acc.bank_name} />
                       <Row
                         label="Account Number"
-                        value={
-                          <span className="inline-flex items-center gap-2">
-                            <span className="font-mono font-bold text-[#0f172a]">{fullAccountNo}</span>
-                            <CopyButton value={fullAccountNo} title="Copy Account Number" />
-                          </span>
-                        }
+                        value={<span className="font-mono font-bold text-[#0f172a]">{fullAccountNo}</span>}
                       />
                       <Row
                         label="IFSC Code"
+                        value={<span className="font-mono font-bold text-[#059669]">{acc.ifsc_code}</span>}
+                      />
+                      <Row
+                        label="Status"
                         value={
-                          <span className="inline-flex items-center gap-2">
-                            <span className="font-mono font-bold text-[#059669]">{acc.ifsc_code}</span>
-                            <CopyButton value={acc.ifsc_code} title="Copy IFSC Code" />
+                          <span className={`capitalize font-bold ${bankStatus === 'verified' ? 'text-[#059669]' : bankStatus === 'rejected' ? 'text-red-600' : 'text-[#b45309]'}`}>
+                            {bankStatus}
                           </span>
                         }
                       />
-                      <Row label="Status"          value={<span className="capitalize">{acc.verification_status}</span>} />
                     </div>
                   )
                 })}
               </Section>
             )}
 
-            {/* Assigned Employee */}
-            <Section icon={UserCheck} title="Assigned Account Manager">
-              {detail.originatingEmployee ? (
-                <>
-                  <Row label="Staff Code" value={<span className="font-mono font-bold text-[#059669]">{detail.originatingEmployee.employee_code}</span>} />
-                  {detail.originatingEmployee.user && (
-                    <Row label="Staff Name" value={`${detail.originatingEmployee.user.first_name} ${detail.originatingEmployee.user.last_name}`} />
-                  )}
-                </>
-              ) : (
-                <p className="text-xs text-[#64748b] font-medium">Unassigned (Company direct client)</p>
-              )}
-            </Section>
-
-            {/* Admin Assign / Reassign */}
-            {isAdmin && (
-              <div className="rounded-2xl p-4 bg-[#f8fafc] border border-[#e2e8f0] space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-bold uppercase tracking-wider text-[#0f172a]">
-                    Assign Account Manager
-                  </p>
-                  {detail.originating_employee_id ? (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-[#059669] border border-emerald-200">
-                      Auto-Assigned
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-[#b45309] border border-amber-200">
-                      Unassigned
-                    </span>
-                  )}
-                </div>
-                <select value={assignEmpId} onChange={e => setAssignEmpId(e.target.value)}
-                  className="w-full rounded-xl px-3.5 py-2.5 text-sm bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]">
-                  <option value="">— Auto-Assign / Unassigned —</option>
-                  {employees.map(emp => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.employeeCode} — {emp.fullName}
-                    </option>
-                  ))}
-                </select>
-                <div className="flex gap-2">
-                  <button onClick={() => assignToEmployee(false)} disabled={assigning}
-                    className="flex-1 py-2.5 rounded-xl text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer shadow-xs">
-                    {assigning ? 'Updating…' : 'Confirm Assignment'}
-                  </button>
-                  <button onClick={() => assignToEmployee(true)} disabled={assigning}
-                    className="px-4 py-2.5 rounded-xl text-xs font-bold transition-all bg-emerald-50 text-[#059669] border border-emerald-200 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer">
-                    Auto-Assign
-                  </button>
-                </div>
-              </div>
-            )}
-
             {/* KYC decision panel */}
             {(detail.kyc?.verification_status === 'submitted' || detail.kyc?.verification_status === 'in_review') && (
-              <div className="rounded-2xl p-5 bg-white border border-[#e2e8f0] shadow-sm space-y-3.5">
+              <div className="rounded-2xl p-4 sm:p-5 bg-white border border-[#e2e8f0] shadow-sm space-y-3.5">
                 <p className="text-xs font-bold uppercase tracking-wider text-[#0f172a]">Apply KYC Decision</p>
                 <div>
                   <label className="block text-xs font-semibold text-[#475569] mb-1.5">Rejection reason (required if rejecting):</label>
@@ -874,7 +840,7 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
                     rows={2} placeholder="Explain reason for rejecting documents…"
                     className="w-full rounded-xl px-3.5 py-2.5 text-xs border border-[#cbd5e1] focus:outline-none focus:border-[#059669]" />
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <button onClick={() => updateKyc('verified')} disabled={updating}
                     className="flex-1 py-2.5 rounded-xl text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer">
                     ✓ Verify KYC
@@ -997,7 +963,7 @@ function ClientActionsDropdown({ client, isAdmin, onViewProfile, onSendEmail }) 
             <Eye className="h-3.5 w-3.5 shrink-0" />
             <span>View Profile</span>
           </button>
-          {isAdmin && (
+          {isAdmin && !client.welcomeEmailSent && (
             <button
               type="button"
               onClick={() => { setOpen(false); onSendEmail(client) }}
@@ -1293,7 +1259,12 @@ export default function ClientsPage() {
           token={token}
           senderEmail={senderEmail}
           onClose={() => setEmailModalClient(null)}
-          onSent={fetchClients}
+          onSent={() => {
+            fetchClients()
+            if (selected) {
+              setSelected(prev => prev ? { ...prev, welcomeEmailSent: true } : null)
+            }
+          }}
         />
       )}
     </div>

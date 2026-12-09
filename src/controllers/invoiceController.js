@@ -55,27 +55,33 @@ async function generateInvoiceNumber(invoiceType) {
   return `${prefix}-${ymd}-${Date.now().toString(36).toUpperCase().slice(-4)}`
 }
 
-// ── Admin: Get client investment payments & email config status ───────────────
+// ── Admin: Get client investment payments & email config status (success only) ─
 exports.getInvoiceSources = async (req, res, next) => {
   try {
-    const planRequests = await ClientPlanRequest.findAll({
-      include: [
-        {
-          model: Client,
-          as: 'client',
-          attributes: ['id', 'registration_id', 'full_name', 'mobile', 'email', 'address_line', 'city', 'state', 'postal_code'],
-        },
-      ],
-      order: [['created_at', 'DESC']],
-      limit: 100,
-    })
+    const [planRequests, existingInvoices] = await Promise.all([
+      ClientPlanRequest.findAll({
+        where: { payment_status: 'success' },
+        include: [
+          {
+            model: Client,
+            as: 'client',
+            attributes: ['id', 'registration_id', 'full_name', 'mobile', 'email', 'address_line', 'city', 'state', 'postal_code'],
+          },
+        ],
+        order: [['created_at', 'DESC']],
+        limit: 100,
+      }),
+      Invoice.findAll({
+        where: { email_count: { [Op.gt]: 0 } },
+        attributes: ['plan_request_id', 'email_count'],
+      }),
+    ])
 
-    // Sort confirmed payments first, then pending
-    const sorted = [...planRequests].sort((a, b) => {
-      if (a.payment_status === 'success' && b.payment_status !== 'success') return -1
-      if (a.payment_status !== 'success' && b.payment_status === 'success') return 1
-      return new Date(b.created_at) - new Date(a.created_at)
-    })
+    const emailedPlanReqIds = new Set(
+      existingInvoices.map(inv => inv.plan_request_id).filter(Boolean)
+    )
+
+    const sorted = [...planRequests].sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
 
     const cfg = getEmailConfig()
 
@@ -94,6 +100,7 @@ exports.getInvoiceSources = async (req, res, next) => {
             planName: pr.plan_name,
             planSlug: pr.plan_slug,
             paymentStatus: pr.payment_status,
+            alreadyEmailed: emailedPlanReqIds.has(pr.id),
             amountPaise: paidPaise,
             amountINR: paidPaise / 100,
             transactionId: pr.transaction_id || '',
@@ -277,6 +284,12 @@ exports.sendInvoiceByEmail = async (req, res, next) => {
     const invoice = await Invoice.findByPk(req.params.id)
     if (!invoice) {
       return res.status(404).json({ success: false, message: 'Invoice not found' })
+    }
+    if (Number(invoice.email_count || 0) >= 1) {
+      return res.status(409).json({
+        success: false,
+        message: 'This invoice has already been emailed to the client.',
+      })
     }
 
     const recipientEmail = (req.body?.recipientEmail || invoice.client_email || '').trim().toLowerCase()

@@ -29,6 +29,19 @@ function todayISO() {
   return toISTDateISO(new Date())
 }
 
+function getISTMinutesOfDay(date = new Date()) {
+  const ist = new Date(date.getTime() + 5.5 * 60 * 60 * 1000)
+  return ist.getUTCHours() * 60 + ist.getUTCMinutes()
+}
+
+function getPayoutRequestWindowStatusIST(date = new Date()) {
+  const mins = getISTMinutesOfDay(date)
+  const beforeOpen = mins < 9 * 60
+  const afterCutoff = mins > 15 * 60 // Strictly after 3:00 PM IST
+  const open = !beforeOpen && !afterCutoff
+  return { open, beforeOpen, afterCutoff }
+}
+
 function generatePaymentRequestNumber() {
   const d = new Date()
   const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
@@ -300,6 +313,8 @@ exports.getMyProfile = async (req, res, next) => {
     )
     const schedule = getNextWalletScheduleInfo(kycStatus, planRequests)
 
+    const windowStatus = getPayoutRequestWindowStatusIST(new Date())
+
     res.json({
       success: true,
       data: {
@@ -362,7 +377,11 @@ exports.getMyProfile = async (req, res, next) => {
           canRequestToday: !todayRequest,
           todayRequestNumber: todayRequest?.request_number || null,
           todayRequestStatus: todayRequest?.status || null,
-          canSubmitPayoutRequest: kycVerified && hasConfirmedPlanPayment && !todayRequest && availableWalletPaise > 0,
+          requestWindowOpen: windowStatus.open,
+          requestWindowBeforeOpen: windowStatus.beforeOpen,
+          requestWindowAfterCutoff: windowStatus.afterCutoff,
+          requestWindowLabel: '9:00 AM – 3:00 PM IST',
+          canSubmitPayoutRequest: kycVerified && hasConfirmedPlanPayment && !todayRequest && availableWalletPaise > 0 && windowStatus.open,
         },
         summary: {
           totalPlans: formattedPlans.length,
@@ -396,6 +415,17 @@ exports.createMyPaymentRequest = async (req, res, next) => {
 
     // Sync any due daily 9:00 AM IST wallet credits before validating balance
     await syncDailyWalletPayouts({ clientId: client.id })
+
+    // Strict Payout Request Window: 9:00 AM to 3:00 PM IST only
+    const windowStatus = getPayoutRequestWindowStatusIST(new Date())
+    if (!windowStatus.open) {
+      return res.status(403).json({
+        success: false,
+        message: windowStatus.beforeOpen
+          ? 'Payout requests open at 9:00 AM IST. Requests are accepted only between 9:00 AM and 3:00 PM IST.'
+          : 'Today’s payout request window (9:00 AM – 3:00 PM IST) is closed. After 3:00 PM, please wait until 9:00 AM the next day.',
+      })
+    }
 
     const {
       planRequestId = null,
@@ -702,7 +732,13 @@ exports.listPaymentRequests = async (req, res, next) => {
     }
 
     const todayDate = todayISO()
-    const [{ count, rows }, openIssuesTotal, matchingAllRows, todayRows] = await Promise.all([
+    try { await syncDailyWalletPayouts() } catch { /* non-fatal sync before stats */ }
+
+    const employeeClientFilter = req.user.role === 'employee'
+      ? [{ model: Client, as: 'client', attributes: [], where: clientInclude.where, required: true }]
+      : []
+
+    const [{ count, rows }, openIssuesTotal, matchingAllRows, todayRows, todayWalletCredits, totalClientsCount, overallPaidRows, paidPlanRows] = await Promise.all([
       PaymentRequest.findAndCountAll({
         where,
         include: [
@@ -717,20 +753,61 @@ exports.listPaymentRequests = async (req, res, next) => {
       PaymentRequest.count({ where: { has_open_issue: true } }),
       PaymentRequest.findAll({
         where,
-        include: req.user.role === 'employee' ? [{ model: Client, as: 'client', attributes: [], where: clientInclude.where, required: true }] : [],
+        include: employeeClientFilter,
         attributes: ['status', 'amount_paise', 'approved_amount_paise'],
       }),
       PaymentRequest.findAll({
         where: { payout_date: todayDate, request_type: 'payout_request' },
-        include: req.user.role === 'employee' ? [{ model: Client, as: 'client', attributes: [], where: clientInclude.where, required: true }] : [],
+        include: employeeClientFilter,
         attributes: ['client_id', 'status', 'amount_paise', 'approved_amount_paise'],
+      }),
+      WalletTransaction.findAll({
+        where: { credit_date: todayDate, source: 'daily_payout', transaction_type: 'credit' },
+        include: employeeClientFilter,
+        attributes: ['client_id', 'amount_paise'],
+      }),
+      Client.count(req.user.role === 'employee' ? { where: clientInclude.where } : {}),
+      PaymentRequest.findAll({
+        where: { status: 'paid', request_type: 'payout_request' },
+        include: employeeClientFilter,
+        attributes: ['amount_paise', 'approved_amount_paise'],
+      }),
+      ClientPlanRequest.findAll({
+        where: { payment_status: 'success' },
+        include: employeeClientFilter,
+        attributes: ['payment_amount', 'deal_amount'],
       }),
     ])
 
+    let overallPaidAmountPaise = 0
+    for (const pr of overallPaidRows) {
+      overallPaidAmountPaise += Number(pr.approved_amount_paise ?? pr.amount_paise ?? 0)
+    }
+
+    let totalPlanReceivedPaise = 0
+    for (const pl of paidPlanRows) {
+      totalPlanReceivedPaise += Number(pl.payment_amount || pl.deal_amount || 0)
+    }
+
+    const creditedClientIds = new Set()
+    const creditedAmountByClient = new Map()
+    let todayWalletCreditedAmountPaise = 0
+    for (const wt of todayWalletCredits) {
+      if (!wt.client_id) continue
+      const amt = Number(wt.amount_paise || 0)
+      creditedClientIds.add(wt.client_id)
+      creditedAmountByClient.set(wt.client_id, (creditedAmountByClient.get(wt.client_id) || 0) + amt)
+      todayWalletCreditedAmountPaise += amt
+    }
+
     const pendingClientIds = new Set()
+    const nonRejectedRequestedClientIds = new Set()
     const todayStats = todayRows.reduce((acc, row) => {
       const reqAmt = Number(row.amount_paise || 0)
       acc.todayTotalCount += 1
+      if (row.client_id && row.status !== 'rejected') {
+        nonRejectedRequestedClientIds.add(row.client_id)
+      }
       if (row.status === 'pending' || row.status === 'approved') {
         acc.todayPendingCount += 1
         acc.todayPendingAmountPaise += reqAmt
@@ -744,6 +821,12 @@ exports.listPaymentRequests = async (req, res, next) => {
       return acc
     }, {
       todayDate,
+      totalClientsCount: Number(totalClientsCount || 0),
+      todayWalletCreditedClientsCount: creditedClientIds.size,
+      todayWalletCreditedAmountPaise,
+      todayRequestedClientsCount: 0,
+      todayAwaitingRequestClientsCount: 0,
+      todayAwaitingRequestAmountPaise: 0,
       todayTotalCount: 0,
       todayPendingCount: 0,
       todayPendingClientsCount: 0,
@@ -751,8 +834,20 @@ exports.listPaymentRequests = async (req, res, next) => {
       todayPaidCount: 0,
       todayPaidAmountPaise: 0,
       todayRejectedCount: 0,
+      overallPaidCount: overallPaidRows.length,
+      overallPaidAmountPaise,
+      totalPaidPlanCount: paidPlanRows.length,
+      totalPlanReceivedPaise,
     })
+
+    const awaitingClientIds = [...creditedClientIds].filter(id => !nonRejectedRequestedClientIds.has(id))
     todayStats.todayPendingClientsCount = pendingClientIds.size
+    todayStats.todayRequestedClientsCount = nonRejectedRequestedClientIds.size
+    todayStats.todayAwaitingRequestClientsCount = awaitingClientIds.length
+    todayStats.todayAwaitingRequestAmountPaise = awaitingClientIds.reduce(
+      (sum, id) => sum + (creditedAmountByClient.get(id) || 0),
+      0
+    )
 
     const ledgerSummary = matchingAllRows.reduce((acc, row) => {
       const reqAmt = Number(row.amount_paise || 0)

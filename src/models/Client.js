@@ -93,6 +93,11 @@ const Client = sequelize.define('Client', {
     type:      DataTypes.TEXT,
     allowNull: true,
   },
+  // Set once welcome/credentials email is sent (prevents duplicate sends)
+  welcome_email_sent_at: {
+    type:      DataTypes.DATE,
+    allowNull: true,
+  },
 }, {
   tableName: 'clients',
   indexes: [

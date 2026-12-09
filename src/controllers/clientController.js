@@ -7,7 +7,7 @@ const { sequelize, Client, ClientKYC, ClientBankAccount, ClientPlanRequest, Wall
 const { encrypt, safeEncrypt, safeDecrypt, resolveFullPan, resolveFullAccountNumber } = require('../utils/encryption')
 const { audit } = require('../utils/auditLogger')
 const { ensureClientUserAccount, generateClientPassword } = require('../utils/clientAccount')
-const { syncDailyWalletPayouts, getReservedAmountsByClientIds, getWalletTotalsByClientIds, getNextWalletScheduleInfo } = require('../utils/walletService')
+const { syncDailyWalletPayouts, getReservedAmountsByClientIds, getWalletTotalsByClientIds, getNextWalletScheduleInfo, getPlanWindow } = require('../utils/walletService')
 const { isEmailConfigured, getEmailConfig, sendClientWelcomeEmail } = require('../utils/emailService')
 
 /**
@@ -440,6 +440,8 @@ exports.listClients = async (req, res, next) => {
             availableWalletPaise: Math.max(0, walletBal - reservedBal),
             totalEarningPaise:    Number(totalsMap[c.id]?.totalEarningPaise || 0),
             totalWithdrawnPaise:  Number(totalsMap[c.id]?.totalDebitedPaise || 0),
+            welcomeEmailSentAt:   c.welcome_email_sent_at || null,
+            welcomeEmailSent:     Boolean(c.welcome_email_sent_at),
             ...(isAdmin ? {
               loginEmail:             matchedUser?.email || c.email,
               portalPassword,
@@ -528,12 +530,16 @@ exports.getClient = async (req, res, next) => {
       delete clientData.kyc.passbook_image_path
     }
     if (Array.isArray(clientData.bankAccounts)) {
+      const isKycVerified = client.kyc?.verification_status === 'verified'
       clientData.bankAccounts = clientData.bankAccounts.map((acc, idx) => {
         const rawModel = client.bankAccounts?.[idx] || acc
         const fullAcc = resolveFullAccountNumber(rawModel)
         const cleanAcc = { ...acc }
         cleanAcc.account_number = fullAcc
         cleanAcc.account_number_masked = fullAcc
+        if (isKycVerified && (!cleanAcc.verification_status || cleanAcc.verification_status === 'unverified')) {
+          cleanAcc.verification_status = 'verified'
+        }
         delete cleanAcc.encrypted_account_number
         return cleanAcc
       })
@@ -590,38 +596,47 @@ exports.getClient = async (req, res, next) => {
       clientData.latestPaymentAmountINR = amtPaise > 0 ? Math.round(amtPaise / 100) : null
       clientData.latestPlanName = paidPlan?.plan_name || null
       clientData.emailConfigured = isEmailConfigured()
+      clientData.welcomeEmailSentAt = client.welcome_email_sent_at || null
+      clientData.welcomeEmailSent = Boolean(client.welcome_email_sent_at)
     }
 
-    clientData.planRequests = planRequests.map(pr => ({
-      id:                      pr.id,
-      requestNumber:           pr.request_number,
-      planSlug:                pr.plan_slug,
-      planName:                pr.plan_name,
-      dealAmountPaise:         Number(pr.deal_amount || 0),
-      dailyAmountPaise:        Number(pr.daily_amount || 0),
-      paymentStatus:           pr.payment_status,
-      paymentAmountPaise:      Number(pr.payment_amount || 0),
-      transactionId:           pr.transaction_id,
-      paymentMarkedAt:         pr.payment_marked_at,
-      status:                  pr.status,
-      upgradedFromRequestId:   pr.upgraded_from_request_id || null,
-      upgradedToRequestId:     pr.upgraded_to_request_id || null,
-      upgradedAt:              pr.upgraded_at || null,
-      upgradeDifferencePaise:  pr.upgrade_difference_amount ? Number(pr.upgrade_difference_amount) : null,
-      upgradedFrom: pr.upgradedFrom ? {
-        id: pr.upgradedFrom.id,
-        requestNumber: pr.upgradedFrom.request_number,
-        planName: pr.upgradedFrom.plan_name,
-      } : null,
-      upgradedTo: pr.upgradedTo ? {
-        id: pr.upgradedTo.id,
-        requestNumber: pr.upgradedTo.request_number,
-        planName: pr.upgradedTo.plan_name,
-        status: pr.upgradedTo.status,
-        paymentStatus: pr.upgradedTo.payment_status,
-      } : null,
-      createdAt: pr.created_at,
-    }))
+    clientData.planRequests = planRequests.map(pr => {
+      const windowInfo = pr.payment_status === 'success' && pr.status !== 'cancelled'
+        ? getPlanWindow(pr)
+        : null
+      return {
+        id:                      pr.id,
+        requestNumber:           pr.request_number,
+        planSlug:                pr.plan_slug,
+        planName:                pr.plan_name,
+        dealAmountPaise:         Number(pr.deal_amount || 0),
+        dailyAmountPaise:        Number(pr.daily_amount || 0),
+        paymentStatus:           pr.payment_status,
+        paymentAmountPaise:      Number(pr.payment_amount || 0),
+        transactionId:           pr.transaction_id,
+        paymentMarkedAt:         pr.payment_marked_at,
+        payoutStartDate:         windowInfo?.activationDateISO || null,
+        payoutEndDate:           windowInfo?.expiresDateISO || pr.wallet_end_date || null,
+        status:                  pr.status,
+        upgradedFromRequestId:   pr.upgraded_from_request_id || null,
+        upgradedToRequestId:     pr.upgraded_to_request_id || null,
+        upgradedAt:              pr.upgraded_at || null,
+        upgradeDifferencePaise:  pr.upgrade_difference_amount ? Number(pr.upgrade_difference_amount) : null,
+        upgradedFrom: pr.upgradedFrom ? {
+          id: pr.upgradedFrom.id,
+          requestNumber: pr.upgradedFrom.request_number,
+          planName: pr.upgradedFrom.plan_name,
+        } : null,
+        upgradedTo: pr.upgradedTo ? {
+          id: pr.upgradedTo.id,
+          requestNumber: pr.upgradedTo.request_number,
+          planName: pr.upgradedTo.plan_name,
+          status: pr.upgradedTo.status,
+          paymentStatus: pr.upgradedTo.payment_status,
+        } : null,
+        createdAt: pr.created_at,
+      }
+    })
 
     res.json({ success: true, data: { client: clientData } })
   } catch (err) {
@@ -703,6 +718,13 @@ exports.sendWelcomeEmail = async (req, res, next) => {
       await t.rollback()
       return res.status(404).json({ success: false, message: 'Client not found' })
     }
+    if (client.welcome_email_sent_at) {
+      await t.rollback()
+      return res.status(409).json({
+        success: false,
+        message: 'Welcome email has already been sent to this client.',
+      })
+    }
 
     const cleanEmail = client.email?.toLowerCase().trim()
     const cleanPhone = client.mobile?.trim()
@@ -775,6 +797,9 @@ exports.sendWelcomeEmail = async (req, res, next) => {
       password: passwordToSend,
     })
 
+    const sentAt = new Date()
+    await client.update({ welcome_email_sent_at: sentAt })
+
     await audit({
       actorUserId: req.userId,
       action:      'CLIENT_WELCOME_EMAIL_SENT',
@@ -798,6 +823,8 @@ exports.sendWelcomeEmail = async (req, res, next) => {
         emailResult,
         loginEmail,
         portalPassword: passwordToSend,
+        welcomeEmailSent: true,
+        welcomeEmailSentAt: sentAt,
       },
     })
   } catch (err) {
@@ -837,9 +864,15 @@ exports.updateKycStatus = async (req, res, next) => {
       rejection_reason:      status === 'rejected' ? rejectionReason.trim() : null,
     }, { transaction: t })
 
-    // Update client status accordingly
+    // Update client status & sync primary bank verification status with KYC decision
     const clientStatus = status === 'verified' ? 'active' : (status === 'rejected' ? 'rejected' : client.status)
     await client.update({ status: clientStatus, reviewed_by_user_id: req.userId, reviewed_at: new Date() }, { transaction: t })
+    if (status === 'verified' || status === 'rejected') {
+      await ClientBankAccount.update(
+        { verification_status: status === 'verified' ? 'verified' : 'rejected' },
+        { where: { client_id: client.id }, transaction: t }
+      )
+    }
 
     await t.commit()
 

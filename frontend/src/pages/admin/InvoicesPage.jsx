@@ -336,25 +336,30 @@ export default function InvoicesPage() {
   })
 
   const isGst = form.invoiceType === 'gst'
+  const selectedSourceObj = sources.find(s => s.planRequestId === selectedSourceId) || null
+  const isSourceAlreadyEmailed = Boolean(
+    selectedSourceObj?.alreadyEmailed ||
+    (form.planRequestId && invoices.some(inv => inv.planRequestId === form.planRequestId && Number(inv.emailCount || 0) > 0))
+  )
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 bg-white p-4 sm:p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
         <div>
-          <h1 className="text-2xl font-extrabold text-[#0f172a] tracking-tight">GST &amp; Non-GST Invoices</h1>
-          <p className="text-sm text-[#64748b] font-medium mt-1">
-            Generate official investment payment invoices, download PDFs, and email directly from {senderEmail}
+          <h1 className="text-lg sm:text-2xl font-extrabold text-[#0f172a] tracking-tight">GST &amp; Non-GST Invoices</h1>
+          <p className="text-xs sm:text-sm text-[#64748b] font-medium mt-1">
+            Generate official investment payment invoices (confirmed success payments only) and email once from {senderEmail}
           </p>
         </div>
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border ${
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] sm:text-xs font-bold border ${
             emailConfigured
               ? 'bg-emerald-50 text-[#059669] border-emerald-200'
               : 'bg-amber-50 text-[#b45309] border-amber-200'
           }`}>
-            <Mail className="h-3.5 w-3.5" />
-            {emailConfigured ? `SMTP Ready (${senderEmail})` : 'SMTP Credentials Needed in .env'}
+            <Mail className="h-3.5 w-3.5 shrink-0" />
+            {emailConfigured ? `SMTP Ready (${senderEmail})` : 'SMTP Credentials Needed'}
           </span>
           <Button variant="secondary" size="md" onClick={loadData}>
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
@@ -363,7 +368,7 @@ export default function InvoicesPage() {
       </div>
 
       {feedback.msg && (
-        <div className={`rounded-2xl p-4 border flex items-center gap-2.5 text-xs sm:text-sm font-semibold ${
+        <div className={`rounded-2xl p-3.5 sm:p-4 border flex items-center gap-2.5 text-xs sm:text-sm font-semibold ${
           feedback.type === 'success'
             ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
             : 'bg-red-50 border-red-200 text-red-700'
@@ -374,11 +379,11 @@ export default function InvoicesPage() {
       )}
 
       {/* Load Client Investment Payment */}
-      <div className="bg-white rounded-2xl border border-[#e2e8f0] p-5 shadow-xs space-y-3">
+      <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4 sm:p-5 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-[#1d4ed8]" />
-            <h2 className="text-sm font-extrabold text-[#0f172a]">Auto-Fill From Client Investment Payment</h2>
+            <h2 className="text-xs sm:text-sm font-extrabold text-[#0f172a]">Auto-Fill From Confirmed Success Payment</h2>
           </div>
           {selectedSourceId && (
             <button
@@ -393,28 +398,28 @@ export default function InvoicesPage() {
         <select
           value={selectedSourceId}
           onChange={e => handleSelectPaymentSource(e.target.value)}
-          className="w-full rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold bg-white border border-[#cbd5e1]"
+          className="w-full rounded-xl px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold bg-white border border-[#cbd5e1]"
         >
-          <option value="">— Select a Client Plan Payment (or enter custom details below) —</option>
+          <option value="">— Select a Paid (Success) Client Plan Request ({sources.length}) —</option>
           {sources.map(s => (
             <option key={s.planRequestId} value={s.planRequestId}>
-              [{s.paymentStatus.toUpperCase()}] {s.clientName} ({s.registrationId}) — {s.planName} · ₹{Number(s.amountINR || 0).toLocaleString('en-IN')} {s.transactionId ? `· Ref: ${s.transactionId}` : ''}
+              [SUCCESS] {s.clientName} ({s.registrationId}) — {s.planName} · ₹{Number(s.amountINR || 0).toLocaleString('en-IN')} {s.transactionId ? `· Ref: ${s.transactionId}` : ''} {s.alreadyEmailed ? '· [Email Sent]' : ''}
             </option>
           ))}
         </select>
       </div>
 
       {/* Builder + Live Invoice Preview */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 sm:gap-6 items-start">
 
         {/* Left: Form */}
-        <div className="xl:col-span-5 bg-white rounded-2xl border border-[#e2e8f0] p-5 sm:p-6 shadow-xs space-y-4">
+        <div className="xl:col-span-5 bg-white rounded-2xl border border-[#e2e8f0] p-4 sm:p-6 shadow-xs space-y-4">
           <h2 className="text-sm font-extrabold uppercase tracking-wider text-[#0f172a] pb-2 border-b border-[#f1f5f9]">
             Invoice Configuration
           </h2>
 
           {/* Invoice Type Toggle */}
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {[
               { val: 'gst', label: 'GST Tax Invoice', sub: 'CGST+SGST / IGST (18%)' },
               { val: 'non_gst', label: 'Non-GST Invoice', sub: 'Direct Payment Receipt' },
@@ -438,7 +443,7 @@ export default function InvoicesPage() {
           </div>
 
           {isGst && (
-            <div className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-[#f8fafc] border border-[#e2e8f0]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-[#f8fafc] border border-[#e2e8f0]">
               <div>
                 <label className="block text-[10px] font-bold uppercase text-[#475569] mb-1">GST Calculation</label>
                 <select
@@ -619,7 +624,7 @@ export default function InvoicesPage() {
           </div>
 
           {/* Primary Actions */}
-          <div className="pt-2 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className={`pt-2 grid grid-cols-1 ${isSourceAlreadyEmailed ? '' : 'sm:grid-cols-2'} gap-2.5`}>
             <button
               type="button"
               onClick={handleSaveAndDownload}
@@ -629,21 +634,29 @@ export default function InvoicesPage() {
               {busyAction === 'download' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
               <span>Save &amp; Download PDF</span>
             </button>
-            <button
-              type="button"
-              onClick={handleSaveAndEmail}
-              disabled={Boolean(busyAction)}
-              className="py-3 px-4 rounded-xl text-xs font-extrabold bg-[#1d4ed8] hover:bg-[#1e40af] !text-white flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              {busyAction === 'email' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-              <span>Save &amp; Email PDF</span>
-            </button>
+            {!isSourceAlreadyEmailed && (
+              <button
+                type="button"
+                onClick={handleSaveAndEmail}
+                disabled={Boolean(busyAction)}
+                className="py-3 px-4 rounded-xl text-xs font-extrabold bg-[#1d4ed8] hover:bg-[#1e40af] !text-white flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {busyAction === 'email' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                <span>Save &amp; Email PDF</span>
+              </button>
+            )}
           </div>
+          {isSourceAlreadyEmailed && (
+            <p className="text-[11px] font-bold text-[#059669] bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 flex items-center gap-1.5">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              Invoice email has already been sent for this plan request. You can still download the PDF.
+            </p>
+          )}
         </div>
 
         {/* Right: Live Executive Corporate Invoice Preview (Matches Downloaded PDF) */}
         <div className="xl:col-span-7 bg-white rounded-2xl border border-[#cbd5e1] shadow-xs overflow-hidden">
-          <div className="p-6 sm:p-7 space-y-4 text-xs">
+          <div className="p-4 sm:p-7 space-y-4 text-xs">
             {/* Header (No top bar / no divider line) */}
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-2">
               <div className="flex items-start gap-3">
@@ -902,9 +915,9 @@ export default function InvoicesPage() {
         </div>
       </div>
 
-      {/* Generated Invoices History Table */}
+      {/* Generated Invoices History Table & Mobile Cards */}
       <div className="bg-white border border-[#e2e8f0] rounded-2xl shadow-xs overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#e2e8f0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="px-4 sm:px-6 py-4 border-b border-[#e2e8f0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-extrabold text-[#0f172a] uppercase tracking-wider">Generated Invoices</h2>
             <p className="text-xs text-[#64748b] mt-0.5">{filteredInvoices.length} invoice(s) saved</p>
@@ -920,7 +933,71 @@ export default function InvoicesPage() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Cards */}
+        <div className="md:hidden divide-y divide-[#f1f5f9]">
+          {loading ? (
+            Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="p-4 space-y-2 animate-pulse">
+                <div className="h-4 w-36 bg-[#f1f5f9] rounded" />
+                <div className="h-3 w-48 bg-[#f1f5f9] rounded" />
+              </div>
+            ))
+          ) : filteredInvoices.length === 0 ? (
+            <div className="py-10 px-4 text-center text-sm text-[#64748b]">
+              No invoices generated yet. Select a confirmed success payment above to create an invoice.
+            </div>
+          ) : filteredInvoices.map(inv => {
+            const alreadySent = Number(inv.emailCount || 0) > 0
+            return (
+              <div key={inv.id} className="p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-mono font-bold text-xs text-[#1d4ed8]">{inv.invoiceNumber}</p>
+                    <p className="font-bold text-sm text-[#0f172a] truncate">{inv.clientName}</p>
+                    <p className="text-[11px] text-[#64748b] truncate">{inv.planName} · {fmtDate(inv.invoiceDate)}</p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="font-extrabold text-sm text-[#059669]">{fmtINR(inv.totalAmountPaise)}</p>
+                    <Badge color={inv.invoiceType === 'gst' ? 'blue' : 'emerald'}>
+                      {inv.invoiceType === 'gst' ? 'GST' : 'Non-GST'}
+                    </Badge>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#f1f5f9]">
+                  {alreadySent ? (
+                    <span className="text-[11px] font-bold text-[#059669]">✓ Email Sent</span>
+                  ) : (
+                    <span className="text-[11px] text-[#94a3b8]">Not emailed</span>
+                  )}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleRowDownload(inv)}
+                      disabled={Boolean(busyAction)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-[#f8fafc] border border-[#cbd5e1] text-[#0b1e3f] cursor-pointer disabled:opacity-50"
+                    >
+                      {busyAction === `dl-${inv.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
+                      PDF
+                    </button>
+                    {!alreadySent && (
+                      <button
+                        type="button"
+                        onClick={() => handleRowEmail(inv)}
+                        disabled={Boolean(busyAction)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-[#1d4ed8] !text-white cursor-pointer disabled:opacity-50"
+                      >
+                        {busyAction === `mail-${inv.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Mail className="h-3 w-3" />}
+                        Email
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-[#f8fafc] text-[#475569] font-bold uppercase tracking-wider border-b border-[#e2e8f0]">
               <tr>
@@ -949,58 +1026,63 @@ export default function InvoicesPage() {
                     No invoices generated yet. Select a client payment above to create your first invoice.
                   </td>
                 </tr>
-              ) : filteredInvoices.map(inv => (
-                <tr key={inv.id} className="hover:bg-[#f8fafc]">
-                  <td className="py-3.5 px-5 font-mono font-bold text-[#1d4ed8] whitespace-nowrap">{inv.invoiceNumber}</td>
-                  <td className="py-3.5 px-5 whitespace-nowrap font-medium text-[#0f172a]">{fmtDate(inv.invoiceDate)}</td>
-                  <td className="py-3.5 px-5">
-                    <p className="font-bold text-[#0f172a]">{inv.clientName}</p>
-                    {inv.clientEmail && <p className="text-[11px] text-[#64748b]">{inv.clientEmail}</p>}
-                  </td>
-                  <td className="py-3.5 px-5">
-                    <Badge color={inv.invoiceType === 'gst' ? 'blue' : 'emerald'}>
-                      {inv.invoiceType === 'gst' ? 'GST (18%)' : 'Non-GST'}
-                    </Badge>
-                  </td>
-                  <td className="py-3.5 px-5">
-                    <p className="font-bold text-[#0f172a]">{inv.planName}</p>
-                    <p className="text-[11px] font-mono text-[#64748b]">{inv.transactionId || inv.paymentMode}</p>
-                  </td>
-                  <td className="py-3.5 px-5 font-extrabold text-[#059669] whitespace-nowrap">{fmtINR(inv.totalAmountPaise)}</td>
-                  <td className="py-3.5 px-5">
-                    {inv.emailCount > 0 ? (
-                      <div>
-                        <span className="text-[11px] font-bold text-[#059669]">✓ Sent ({inv.emailCount})</span>
-                        <p className="text-[10px] text-[#64748b] truncate max-w-[140px]">{inv.lastEmailedTo}</p>
+              ) : filteredInvoices.map(inv => {
+                const alreadySent = Number(inv.emailCount || 0) > 0
+                return (
+                  <tr key={inv.id} className="hover:bg-[#f8fafc]">
+                    <td className="py-3.5 px-5 font-mono font-bold text-[#1d4ed8] whitespace-nowrap">{inv.invoiceNumber}</td>
+                    <td className="py-3.5 px-5 whitespace-nowrap font-medium text-[#0f172a]">{fmtDate(inv.invoiceDate)}</td>
+                    <td className="py-3.5 px-5">
+                      <p className="font-bold text-[#0f172a]">{inv.clientName}</p>
+                      {inv.clientEmail && <p className="text-[11px] text-[#64748b]">{inv.clientEmail}</p>}
+                    </td>
+                    <td className="py-3.5 px-5">
+                      <Badge color={inv.invoiceType === 'gst' ? 'blue' : 'emerald'}>
+                        {inv.invoiceType === 'gst' ? 'GST (18%)' : 'Non-GST'}
+                      </Badge>
+                    </td>
+                    <td className="py-3.5 px-5">
+                      <p className="font-bold text-[#0f172a]">{inv.planName}</p>
+                      <p className="text-[11px] font-mono text-[#64748b]">{inv.transactionId || inv.paymentMode}</p>
+                    </td>
+                    <td className="py-3.5 px-5 font-extrabold text-[#059669] whitespace-nowrap">{fmtINR(inv.totalAmountPaise)}</td>
+                    <td className="py-3.5 px-5">
+                      {alreadySent ? (
+                        <div>
+                          <span className="text-[11px] font-bold text-[#059669]">✓ Sent</span>
+                          <p className="text-[10px] text-[#64748b] truncate max-w-[140px]">{inv.lastEmailedTo}</p>
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-[#94a3b8]">Not emailed</span>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleRowDownload(inv)}
+                          disabled={Boolean(busyAction)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-[#f8fafc] border border-[#cbd5e1] text-[#0b1e3f] hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+                        >
+                          {busyAction === `dl-${inv.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
+                          PDF
+                        </button>
+                        {!alreadySent && (
+                          <button
+                            type="button"
+                            onClick={() => handleRowEmail(inv)}
+                            disabled={Boolean(busyAction)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-[#1d4ed8] !text-white hover:bg-[#1e40af] cursor-pointer disabled:opacity-50"
+                          >
+                            {busyAction === `mail-${inv.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Mail className="h-3 w-3" />}
+                            Email
+                          </button>
+                        )}
                       </div>
-                    ) : (
-                      <span className="text-[11px] text-[#94a3b8]">Not emailed</span>
-                    )}
-                  </td>
-                  <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleRowDownload(inv)}
-                        disabled={Boolean(busyAction)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-[#f8fafc] border border-[#cbd5e1] text-[#0b1e3f] hover:bg-slate-100 cursor-pointer disabled:opacity-50"
-                      >
-                        {busyAction === `dl-${inv.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
-                        PDF
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRowEmail(inv)}
-                        disabled={Boolean(busyAction)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-[#1d4ed8] !text-white hover:bg-[#1e40af] cursor-pointer disabled:opacity-50"
-                      >
-                        {busyAction === `mail-${inv.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Mail className="h-3 w-3" />}
-                        Email
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
