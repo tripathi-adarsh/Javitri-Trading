@@ -65,7 +65,7 @@ export default function ClientDashboardPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError]     = useState('')
   const [activeTab, setActiveTab]       = useState('requests')
-  const [showProfile, setShowProfile]   = useState(false)
+  const [showProfile, setShowProfile]   = useState(true)
 
   // Payout Request Form State
   const [selectedPlanRequestId, setSelectedPlanRequestId] = useState('')
@@ -452,15 +452,51 @@ export default function ClientDashboardPage() {
             icon={TrendingUp}
             label="My Earning"
             value={fmtINR(wallet.totalEarningPaise ?? wallet.totalCreditedPaise)}
-            sub="Todal payout earnings"
+            sub="Total payout earnings"
           />
           <MetricCard
             icon={CheckCircle2}
             label="Active Plans"
             value={`${summary.activePlans ?? 0} / ${summary.totalPlans ?? 0}`}
-            sub={`Value: ${fmtINR(summary.totalDealAmountPaise)}`}
+            sub={(() => {
+              const latestActive = activePaidPlans.find(p => !p.upgradedToRequestId)
+              if (latestActive?.payoutEndDate) {
+                return `${fmtINR(summary.totalDealAmountPaise)} · Ends ${fmtDate(latestActive.payoutEndDate)}`
+              }
+              return `Value: ${fmtINR(summary.totalDealAmountPaise)}`
+            })()}
           />
         </div>
+
+        {/* Active Plan Validity Strip (Visible right on login) */}
+        {activePaidPlans.filter(p => !p.upgradedToRequestId && p.payoutStartDate && p.payoutEndDate).length > 0 && (
+          <div className="bg-white rounded-2xl border border-emerald-200 p-3.5 sm:p-4 shadow-xs space-y-2">
+            {activePaidPlans
+              .filter(p => !p.upgradedToRequestId && p.payoutStartDate && p.payoutEndDate)
+              .map(plan => (
+                <div key={plan.id} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-extrabold text-[#0b1e3f] text-sm">{plan.planName}</span>
+                    {plan.requestNumber && (
+                      <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-[#059669] border border-emerald-200">
+                        {plan.requestNumber}
+                      </span>
+                    )}
+                    <Badge color={plan.status === 'completed' ? 'blue' : 'emerald'}>
+                      {plan.status === 'completed' ? 'Deactivated' : 'Active'}
+                    </Badge>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-semibold">
+                    <span className="text-[#059669]">Start: {fmtDate(plan.payoutStartDate)}</span>
+                    <span className="text-[#cbd5e1]">|</span>
+                    <span className={plan.status === 'completed' ? 'text-[#64748b]' : 'text-[#b45309]'}>
+                      {plan.status === 'completed' ? 'Deactivated on' : 'Auto-Deactivate'}: {fmtDate(plan.payoutEndDate)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+          </div>
+        )}
 
         {/* Main 2-Column Content */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
