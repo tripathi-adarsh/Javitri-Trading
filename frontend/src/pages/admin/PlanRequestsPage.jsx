@@ -14,6 +14,19 @@ function fmt(paise) {
   return '₹' + (Number(paise) / 100).toLocaleString('en-IN')
 }
 
+function fmtDate(iso) {
+  if (!iso) return '—'
+  try {
+    return new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    })
+  } catch {
+    return iso
+  }
+}
+
 /* ── Upgrade Plan Modal (Employee / Admin) ── */
 function UpgradePlanModal({ request, token, onClose, onUpgraded }) {
   const [plans, setPlans]               = useState([])
@@ -300,6 +313,15 @@ function RequestCard({ r, token, onUpdate, isAdmin, employees = [] }) {
             <p className="text-xs text-[#64748b] font-medium mt-0.5 truncate">
               {r.clientMobile} · {r.registrationId}
             </p>
+            {r.payoutStartDate && r.payoutEndDate && (
+              <p className="text-[11px] font-semibold text-[#0b1e3f] mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="text-[#059669]">Start: {fmtDate(r.payoutStartDate)}</span>
+                <span className="text-[#94a3b8]">·</span>
+                <span className={r.status === 'completed' ? 'text-[#64748b]' : 'text-[#b45309]'}>
+                  {r.status === 'completed' ? 'Deactivated' : 'Auto-Deactivate'}: {fmtDate(r.payoutEndDate)}
+                </span>
+              </p>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0 sm:ml-3 flex-wrap justify-between sm:justify-end pt-2 sm:pt-0 border-t sm:border-t-0 border-[#f1f5f9]">
@@ -352,6 +374,14 @@ function RequestCard({ r, token, onUpdate, isAdmin, employees = [] }) {
               <span className="text-[#64748b] font-semibold">Date Submitted</span>
               <span className="text-[#0f172a] font-medium">{new Date(r.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
             </div>
+            {r.payoutStartDate && r.payoutEndDate && (
+              <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
+                <span className="text-[#64748b] font-semibold">Plan Period (Auto-Deactivate)</span>
+                <span className="font-bold text-[#059669]">
+                  {fmtDate(r.payoutStartDate)} → {fmtDate(r.payoutEndDate)}
+                </span>
+              </div>
+            )}
             {r.nomineeInfo && (
               <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
                 <span className="text-[#64748b] font-semibold">Nominee</span>

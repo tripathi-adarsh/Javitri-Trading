@@ -4,7 +4,7 @@ const { Op }  = require('sequelize')
 const { sequelize, Client, ClientKYC, ClientBankAccount, ClientPlanRequest, DailyPayout, PaymentRequest, Plan, Employee, User } = require('../models/index')
 const { audit } = require('../utils/auditLogger')
 const { ensureClientUserAccount } = require('../utils/clientAccount')
-const { syncDailyWalletPayouts, getWalletTotalsByClientIds, resolvePlanForPaymentRequest, toISTDateISO, getIST9AMDate, addDaysISO } = require('../utils/walletService')
+const { syncDailyWalletPayouts, getWalletTotalsByClientIds, resolvePlanForPaymentRequest, getPlanWindow, toISTDateISO, getIST9AMDate, addDaysISO } = require('../utils/walletService')
 const { resolveFullAccountNumber } = require('../utils/encryption')
 const { buildPayoutLedgerPdfBuffer } = require('../utils/payoutLedgerPdf')
 
@@ -186,6 +186,8 @@ exports.listPlanRequests = async (req, res, next) => {
       where.assigned_employee_id = emp.id
     }
 
+    try { await syncDailyWalletPayouts() } catch { /* auto-complete expired 3-month plans */ }
+
     const { count, rows } = await ClientPlanRequest.findAndCountAll({
       where,
       include: [
@@ -230,6 +232,10 @@ exports.listPlanRequests = async (req, res, next) => {
             if (kyc.nominee_relation) nomineeInfo += `)`
           }
 
+          const windowInfo = r.payment_status === 'success' && r.status !== 'cancelled'
+            ? getPlanWindow(r)
+            : null
+
           return {
             id:                r.id,
             requestNumber:     r.request_number,
@@ -247,6 +253,8 @@ exports.listPlanRequests = async (req, res, next) => {
             paymentAmount:     r.payment_amount,
             transactionId:     r.transaction_id,
             paymentMarkedAt:   r.payment_marked_at,
+            payoutStartDate:   windowInfo?.activationDateISO || null,
+            payoutEndDate:     windowInfo?.expiresDateISO || r.wallet_end_date || null,
             paymentNotes:      r.payment_notes,
             status:            r.status,
             upgradedFromRequestId:   r.upgraded_from_request_id || null,

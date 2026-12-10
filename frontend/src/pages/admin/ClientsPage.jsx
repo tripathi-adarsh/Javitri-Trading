@@ -774,11 +774,11 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
                       </div>
                       {pr.payoutEndDate && (
                         <p className="text-[11px] font-semibold text-[#0b1e3f]">
-                          Plan Validity:{' '}
-                          <span className="text-[#059669]">
-                            {pr.payoutStartDate
-                              ? `${new Date(`${pr.payoutStartDate}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })} – `
-                              : 'Till '}
+                          {pr.payoutStartDate
+                            ? `Start: ${new Date(`${pr.payoutStartDate}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })} · `
+                            : ''}
+                          <span className={pr.status === 'completed' ? 'text-[#64748b]' : 'text-[#059669]'}>
+                            {pr.status === 'completed' ? 'Deactivated on' : 'Auto-Deactivates'}:{' '}
                             {new Date(`${pr.payoutEndDate}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
                           </span>
                         </p>

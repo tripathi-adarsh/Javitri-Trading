@@ -479,14 +479,7 @@ export default function ClientDashboardPage() {
                 </div>
               </div>
 
-              <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200 text-[11px] text-[#0b1e3f] font-medium flex items-start gap-2">
-                <Clock className="h-3.5 w-3.5 text-[#1d4ed8] shrink-0 mt-0.5" />
-                <span>
-                  Payout requests are accepted strictly between <strong>9:00 AM and 3:00 PM IST</strong>. After 3:00 PM, please wait until the next day (9:00 AM IST).
-                </span>
-              </div>
-
-              {lockMessage && (
+              {lockMessage ? (
                 <div className="p-3 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] text-xs text-[#475569] flex items-start gap-2">
                   <Lock className="h-4 w-4 text-[#b45309] shrink-0 mt-0.5" />
                   <div>
@@ -497,6 +490,13 @@ export default function ClientDashboardPage() {
                       </p>
                     )}
                   </div>
+                </div>
+              ) : (
+                <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200 text-[11px] text-[#0b1e3f] font-medium flex items-start gap-2">
+                  <Clock className="h-3.5 w-3.5 text-[#1d4ed8] shrink-0 mt-0.5" />
+                  <span>
+                    Payout requests are accepted strictly between <strong>9:00 AM and 3:00 PM IST</strong>. After 3:00 PM, please wait until the next day (9:00 AM IST).
+                  </span>
                 </div>
               )}
 
@@ -677,8 +677,13 @@ export default function ClientDashboardPage() {
                     {activePaidPlans.filter(p => !p.upgradedToRequestId && p.payoutEndDate).map(p => (
                       <ProfileRow
                         key={p.id}
-                        label={`${p.planName} Valid Till`}
-                        value={<span className="font-bold text-[#059669]">{fmtDate(p.payoutEndDate)}</span>}
+                        label={`${p.planName} Period`}
+                        value={
+                          <span className="font-bold text-[#059669]">
+                            {p.payoutStartDate ? `${fmtDate(p.payoutStartDate)} → ` : ''}
+                            {fmtDate(p.payoutEndDate)} ({p.status === 'completed' ? 'Deactivated' : 'Auto-Deactivates'})
+                          </span>
+                        }
                       />
                     ))}
                   </div>
@@ -914,8 +919,13 @@ export default function ClientDashboardPage() {
                               )}
                               {plan.payoutStartDate && plan.payoutEndDate && (
                                 <p className="text-[11px] text-[#64748b] mt-0.5">
-                                  Valid Till: <strong className="text-[#059669]">{fmtDate(plan.payoutEndDate)}</strong> ({fmtDate(plan.payoutStartDate)} – {fmtDate(plan.payoutEndDate)})
-                                  {plan.upgradedTo ? ' · Preserved Historical Record' : plan.status === 'completed' ? ' · Completed' : ''}
+                                  Start: <strong className="text-[#0b1e3f]">{fmtDate(plan.payoutStartDate)}</strong>
+                                  {' · '}
+                                  {plan.status === 'completed' ? 'Deactivated on' : 'Auto-Deactivates'}:{' '}
+                                  <strong className={plan.status === 'completed' ? 'text-[#64748b]' : 'text-[#059669]'}>
+                                    {fmtDate(plan.payoutEndDate)}
+                                  </strong>
+                                  {plan.upgradedTo ? ' · Preserved Historical Record' : ''}
                                 </p>
                               )}
                             </div>
