@@ -910,6 +910,10 @@ exports.assignClient = async (req, res, next) => {
     }
 
     await client.update({ originating_employee_id: resolvedEmployeeId })
+    await ClientPlanRequest.update(
+      { assigned_employee_id: resolvedEmployeeId },
+      { where: { client_id: client.id } }
+    )
 
     await audit({
       actorUserId: req.userId,

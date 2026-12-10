@@ -1,7 +1,55 @@
 'use strict'
 const bcrypt = require('bcryptjs')
+const { Op } = require('sequelize')
 const { sequelize, User, Employee, Client, ClientPlanRequest } = require('../models/index')
 const { audit } = require('../utils/auditLogger')
+
+async function getEmployeeSalesStats(employeeIds = null) {
+  const idSet = Array.isArray(employeeIds) ? new Set(employeeIds) : null
+  const paidRows = await ClientPlanRequest.findAll({
+    where: { payment_status: 'success' },
+    include: [
+      {
+        model: Client,
+        as: 'client',
+        attributes: ['id', 'full_name', 'registration_id', 'originating_employee_id'],
+      },
+    ],
+    attributes: [
+      'id', 'request_number', 'plan_name', 'deal_amount', 'payment_amount',
+      'assigned_employee_id', 'payment_marked_at', 'created_at', 'client_id',
+    ],
+    order: [['created_at', 'DESC']],
+  })
+
+  const statsMap = new Map()
+  for (const pr of paidRows) {
+    const ownerEmpId = pr.assigned_employee_id || pr.client?.originating_employee_id || null
+    if (!ownerEmpId) continue
+    if (idSet && !idSet.has(ownerEmpId)) continue
+
+    const soldPaise = Number(pr.payment_amount || pr.deal_amount || 0)
+    if (!statsMap.has(ownerEmpId)) {
+      statsMap.set(ownerEmpId, { totalPlanSoldPaise: 0, soldPlansCount: 0, soldPlans: [] })
+    }
+    const entry = statsMap.get(ownerEmpId)
+    entry.totalPlanSoldPaise += soldPaise
+    entry.soldPlansCount += 1
+    if (entry.soldPlans.length < 50) {
+      entry.soldPlans.push({
+        id: pr.id,
+        requestNumber: pr.request_number,
+        planName: pr.plan_name,
+        clientName: pr.client?.full_name || 'Client',
+        registrationId: pr.client?.registration_id || '',
+        amountSoldPaise: soldPaise,
+        dealAmountPaise: Number(pr.deal_amount || 0),
+        soldAt: pr.payment_marked_at || pr.created_at,
+      })
+    }
+  }
+  return statsMap
+}
 
 function formatEmployee(e) {
   const u = e.user || {}
@@ -81,10 +129,30 @@ exports.listEmployees = async (req, res, next) => {
       order:   [['created_at', 'DESC']],
     })
 
+    const empIds = rows.map(e => e.id)
+    const salesMap = empIds.length ? await getEmployeeSalesStats(empIds) : new Map()
+
+    let pageTotalSoldPaise = 0
+    let pageTotalSoldCount = 0
+    const employeesOut = rows.map(e => {
+      const s = salesMap.get(e.id) || { totalPlanSoldPaise: 0, soldPlansCount: 0 }
+      pageTotalSoldPaise += s.totalPlanSoldPaise
+      pageTotalSoldCount += s.soldPlansCount
+      return {
+        ...formatEmployee(e),
+        totalPlanSoldPaise: s.totalPlanSoldPaise,
+        soldPlansCount: s.soldPlansCount,
+      }
+    })
+
     res.json({
       success: true,
       data: {
-        employees: rows.map(formatEmployee),
+        employees: employeesOut,
+        summary: {
+          totalPlanSoldPaise: pageTotalSoldPaise,
+          totalSoldPlansCount: pageTotalSoldCount,
+        },
         pagination: { page, pageSize, total: count, pages: Math.ceil(count / pageSize) },
       },
     })
@@ -107,10 +175,12 @@ exports.getEmployee = async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'Access denied' })
     }
 
-    const [assignedClientsCount, assignedPlanRequestsCount] = await Promise.all([
+    const [assignedClientsCount, assignedPlanRequestsCount, salesMap] = await Promise.all([
       Client.count({ where: { originating_employee_id: employee.id } }),
       ClientPlanRequest.count({ where: { assigned_employee_id: employee.id } }),
+      getEmployeeSalesStats([employee.id]),
     ])
+    const empSales = salesMap.get(employee.id) || { totalPlanSoldPaise: 0, soldPlansCount: 0, soldPlans: [] }
 
     res.json({
       success: true,
@@ -119,6 +189,9 @@ exports.getEmployee = async (req, res, next) => {
           ...formatEmployee(employee),
           assignedClientsCount,
           assignedPlanRequestsCount,
+          totalPlanSoldPaise: empSales.totalPlanSoldPaise,
+          soldPlansCount: empSales.soldPlansCount,
+          soldPlans: empSales.soldPlans,
         },
       },
     })

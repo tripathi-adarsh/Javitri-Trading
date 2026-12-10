@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Plus, Search, RefreshCw, UserX, UserCheck, Eye, X, Building2,
-  CreditCard, Wallet, User, Edit3, CheckCircle2, AlertCircle
+  CreditCard, Wallet, User, Edit3, CheckCircle2, AlertCircle,
+  TrendingUp, ChevronDown, MoreVertical
 } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import { api } from '../../utils/api.js'
@@ -11,6 +12,10 @@ import CreateEmployeeModal from '../../components/admin/CreateEmployeeModal.jsx'
 function fmtSalary(val) {
   if (val === null || val === undefined || val === '') return 'Not set'
   return `₹${Number(val).toLocaleString('en-IN')}/mo`
+}
+
+function fmtINR(paise) {
+  return `₹${(Number(paise || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
 }
 
 function DrawerSection({ icon: Icon, title, children }) {
@@ -34,10 +39,117 @@ function DetailRow({ label, value }) {
   )
 }
 
-function EmployeeDetailsDrawer({ employee, token, onClose, onUpdated }) {
+function EmployeeActionsDropdown({ emp, loadingStatus, onViewProfile, onEditDetails, onToggleStatus }) {
+  const [open, setOpen] = useState(false)
+  const [coords, setCoords] = useState({ top: 0, right: 0, openUp: false })
+  const btnRef = useRef(null)
+  const menuRef = useRef(null)
+
+  const toggle = (e) => {
+    e.stopPropagation()
+    if (!open && btnRef.current) {
+      const rect = btnRef.current.getBoundingClientRect()
+      const spaceBelow = window.innerHeight - rect.bottom
+      const openUp = spaceBelow < 150
+      setCoords({
+        top: openUp ? rect.top - 6 : rect.bottom + 6,
+        right: Math.max(8, window.innerWidth - rect.right),
+        openUp,
+      })
+    }
+    setOpen(v => !v)
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const close = (e) => {
+      if (btnRef.current?.contains(e.target) || menuRef.current?.contains(e.target)) return
+      setOpen(false)
+    }
+    const closeOnScroll = () => setOpen(false)
+    document.addEventListener('mousedown', close)
+    window.addEventListener('scroll', closeOnScroll, true)
+    window.addEventListener('resize', closeOnScroll)
+    return () => {
+      document.removeEventListener('mousedown', close)
+      window.removeEventListener('scroll', closeOnScroll, true)
+      window.removeEventListener('resize', closeOnScroll)
+    }
+  }, [open])
+
+  return (
+    <div className="inline-block text-left" onClick={e => e.stopPropagation()}>
+      <button
+        ref={btnRef}
+        type="button"
+        onClick={toggle}
+        disabled={loadingStatus}
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#f8fafc] text-[#0b1e3f] border border-[#cbd5e1] hover:bg-blue-50 hover:border-blue-300 hover:text-[#1d4ed8] transition-all cursor-pointer disabled:opacity-50"
+        aria-haspopup="menu"
+        aria-expanded={open}
+      >
+        <MoreVertical className="h-3.5 w-3.5 md:hidden" />
+        <span>{loadingStatus ? 'Updating…' : 'Actions'}</span>
+        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+
+      {open && (
+        <div
+          ref={menuRef}
+          style={{
+            position: 'fixed',
+            top: coords.top,
+            right: coords.right,
+            transform: coords.openUp ? 'translateY(-100%)' : 'none',
+            zIndex: 60,
+          }}
+          className="w-44 rounded-xl bg-white border border-[#e2e8f0] shadow-xl py-1.5 text-left"
+          role="menu"
+        >
+          <button
+            type="button"
+            onClick={() => { setOpen(false); onViewProfile(emp) }}
+            className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-bold text-[#059669] hover:bg-emerald-50 transition-colors cursor-pointer"
+            role="menuitem"
+          >
+            <Eye className="h-3.5 w-3.5 shrink-0" />
+            <span>View Profile</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setOpen(false); onEditDetails(emp) }}
+            className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-bold text-[#1d4ed8] hover:bg-blue-50 transition-colors cursor-pointer border-t border-[#f1f5f9]"
+            role="menuitem"
+          >
+            <Edit3 className="h-3.5 w-3.5 shrink-0" />
+            <span>Edit Details</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setOpen(false); onToggleStatus(emp) }}
+            className={`w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer border-t border-[#f1f5f9] ${
+              emp.isActive
+                ? 'text-red-600 hover:bg-red-50'
+                : 'text-[#059669] hover:bg-emerald-50'
+            }`}
+            role="menuitem"
+          >
+            {emp.isActive
+              ? <><UserX className="h-3.5 w-3.5 shrink-0" /><span>Deactivate</span></>
+              : <><UserCheck className="h-3.5 w-3.5 shrink-0" /><span>Activate</span></>}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function EmployeeDetailsDrawer({ employee, initialEditing = false, token, onClose, onUpdated }) {
   const [detail, setDetail]     = useState(employee)
   const [loading, setLoading]   = useState(true)
-  const [editing, setEditing]   = useState(false)
+  const [editing, setEditing]   = useState(Boolean(initialEditing))
   const [saving, setSaving]     = useState(false)
   const [saveMsg, setSaveMsg]   = useState({ type: '', text: '' })
   const [form, setForm]         = useState({})
@@ -81,10 +193,12 @@ function EmployeeDetailsDrawer({ employee, token, onClose, onUpdated }) {
 
   useEffect(() => {
     if (employee?.id) {
+      setEditing(Boolean(initialEditing))
+      setSaveMsg({ type: '', text: '' })
       syncForm(employee)
       loadDetail()
     }
-  }, [employee?.id])
+  }, [employee?.id, initialEditing])
 
   const handleSave = async (e) => {
     e.preventDefault()
@@ -170,8 +284,14 @@ function EmployeeDetailsDrawer({ employee, token, onClose, onUpdated }) {
               </div>
             )}
 
-            {/* Salary & Workload Highlight */}
-            <div className="grid grid-cols-3 gap-2.5 p-3.5 rounded-2xl bg-gradient-to-br from-[#f8fafc] to-emerald-50/50 border border-[#e2e8f0] text-center">
+            {/* Salary, Plan Sales & Workload Highlight */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3.5 rounded-2xl bg-gradient-to-br from-[#f8fafc] to-emerald-50/50 border border-[#e2e8f0] text-center">
+              <div>
+                <p className="text-[10px] font-bold uppercase text-[#64748b]">Plans Sold</p>
+                <p className="text-sm sm:text-base font-black text-[#1d4ed8] mt-0.5">
+                  {fmtINR(detail.totalPlanSoldPaise)}
+                </p>
+              </div>
               <div>
                 <p className="text-[10px] font-bold uppercase text-[#64748b]">Monthly Salary</p>
                 <p className="text-sm sm:text-base font-black text-[#059669] mt-0.5">
@@ -185,9 +305,9 @@ function EmployeeDetailsDrawer({ employee, token, onClose, onUpdated }) {
                 </p>
               </div>
               <div>
-                <p className="text-[10px] font-bold uppercase text-[#64748b]">Plan Requests</p>
-                <p className="text-sm sm:text-base font-black text-[#1d4ed8] mt-0.5">
-                  {detail.assignedPlanRequestsCount ?? 0}
+                <p className="text-[10px] font-bold uppercase text-[#64748b]">Sold Count</p>
+                <p className="text-sm sm:text-base font-black text-[#0b1e3f] mt-0.5">
+                  {detail.soldPlansCount ?? 0}
                 </p>
               </div>
             </div>
@@ -301,10 +421,14 @@ function EmployeeDetailsDrawer({ employee, token, onClose, onUpdated }) {
                   {detail.notes && <DetailRow label="Notes" value={detail.notes} />}
                 </DrawerSection>
 
-                <DrawerSection icon={Wallet} title="Salary Details">
+                <DrawerSection icon={Wallet} title="Salary &amp; Business Summary">
                   <DetailRow
                     label="Monthly Salary"
                     value={<span className="text-[#059669] font-extrabold">{fmtSalary(detail.salaryINR)}</span>}
+                  />
+                  <DetailRow
+                    label="Total Plans Sold"
+                    value={<span className="text-[#1d4ed8] font-extrabold">{fmtINR(detail.totalPlanSoldPaise)} ({detail.soldPlansCount ?? 0} plan{detail.soldPlansCount === 1 ? '' : 's'})</span>}
                   />
                 </DrawerSection>
 
@@ -331,6 +455,31 @@ function EmployeeDetailsDrawer({ employee, token, onClose, onUpdated }) {
                     value={<span className="font-mono font-bold text-[#1d4ed8]">{detail.bankIfscCode || 'Not added'}</span>}
                   />
                 </DrawerSection>
+
+                {detail.soldPlans?.length > 0 && (
+                  <DrawerSection icon={TrendingUp} title={`Sold Plans (${detail.soldPlans.length})`}>
+                    <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
+                      {detail.soldPlans.map(sp => (
+                        <div key={sp.id} className="rounded-xl p-2.5 bg-[#f8fafc] border border-[#e2e8f0] text-xs flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-bold text-[#0f172a] truncate">{sp.clientName} ({sp.registrationId})</p>
+                            <p className="text-[11px] text-[#64748b] truncate">
+                              {sp.planName} · <span className="font-mono">{sp.requestNumber}</span>
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="font-extrabold text-[#059669]">{fmtINR(sp.amountSoldPaise)}</p>
+                            {sp.soldAt && (
+                              <p className="text-[10px] text-[#64748b]">
+                                {new Date(sp.soldAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </DrawerSection>
+                )}
               </>
             )}
           </div>
@@ -343,11 +492,12 @@ function EmployeeDetailsDrawer({ employee, token, onClose, onUpdated }) {
 export default function EmployeesPage() {
   const { token } = useTrading()
   const [employees, setEmployees]       = useState([])
+  const [summary, setSummary]           = useState({ totalPlanSoldPaise: 0, totalSoldPlansCount: 0 })
   const [loading, setLoading]           = useState(true)
   const [search, setSearch]             = useState('')
   const [filter, setFilter]             = useState('all')
   const [showCreate, setShowCreate]     = useState(false)
-  const [selectedEmp, setSelectedEmp]   = useState(null)
+  const [drawerState, setDrawerState]   = useState({ employee: null, edit: false })
   const [page, setPage]                 = useState(1)
   const [totalPages, setTotalPages]     = useState(1)
   const [total, setTotal]               = useState(0)
@@ -363,6 +513,7 @@ export default function EmployeesPage() {
       if (filter !== 'all') params.set('status', filter)
       const res = await api.admin.employees.list(token, params.toString())
       setEmployees(res.data.employees || [])
+      setSummary(res.data.summary || { totalPlanSoldPaise: 0, totalSoldPlansCount: 0 })
       setTotalPages(res.data.pagination.pages || 1)
       setTotal(res.data.pagination.total || 0)
     } catch (e) {
@@ -403,12 +554,19 @@ export default function EmployeesPage() {
         <div>
           <h1 className="text-lg sm:text-2xl font-extrabold text-[#0f172a] tracking-tight">Employee Directory</h1>
           <p className="text-xs sm:text-sm text-[#64748b] font-medium mt-1">
-            {total} registered personnel · Click View Details to see or update Salary, Bank &amp; Aadhaar/PAN
+            {total} registered personnel · Track plan sales, salary, bank &amp; Aadhaar/PAN details
           </p>
         </div>
-        <Button size="md" onClick={() => setShowCreate(true)} className="w-full sm:w-auto justify-center">
-          <Plus className="h-4 w-4" /> Add New Employee
-        </Button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="px-3.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-xs">
+            <span className="text-[#64748b] font-semibold">Team Plans Sold: </span>
+            <strong className="text-[#1d4ed8] font-black">{fmtINR(summary.totalPlanSoldPaise)}</strong>
+            <span className="text-[#64748b] ml-1">({summary.totalSoldPlansCount || 0})</span>
+          </div>
+          <Button size="md" onClick={() => setShowCreate(true)} className="w-full sm:w-auto justify-center">
+            <Plus className="h-4 w-4" /> Add New Employee
+          </Button>
+        </div>
       </div>
 
       {error && (
@@ -463,41 +621,40 @@ export default function EmployeesPage() {
               No employees matching search criteria
             </div>
           ) : filtered.map(emp => (
-            <div key={emp.id} onClick={() => setSelectedEmp(emp)} className="p-4 space-y-2.5 hover:bg-[#f8fafc] cursor-pointer">
+            <div
+              key={emp.id}
+              onClick={() => setDrawerState({ employee: emp, edit: false })}
+              className="p-4 space-y-2.5 hover:bg-[#f8fafc] cursor-pointer"
+            >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="font-bold text-sm text-[#0f172a] truncate">{emp.fullName}</p>
                   <p className="font-mono text-xs font-bold text-[#059669]">{emp.employeeCode} · {emp.department || 'Operations'}</p>
                   <p className="text-xs text-[#64748b] truncate mt-0.5">{emp.email}</p>
-                  <p className="text-xs text-[#64748b]">{emp.phone} · Salary: <strong className="text-[#0b1e3f]">{fmtSalary(emp.salaryINR)}</strong></p>
+                  <p className="text-xs text-[#64748b]">{emp.phone}</p>
                 </div>
-                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border shrink-0 ${
-                  emp.isActive
-                    ? 'bg-emerald-50 text-[#059669] border-emerald-200'
-                    : 'bg-red-50 text-[#dc2626] border-red-200'
-                }`}>
-                  {emp.isActive ? 'Active' : 'Deactivated'}
-                </span>
+                <EmployeeActionsDropdown
+                  emp={emp}
+                  loadingStatus={actionLoading === emp.id}
+                  onViewProfile={(e) => setDrawerState({ employee: e, edit: false })}
+                  onEditDetails={(e) => setDrawerState({ employee: e, edit: true })}
+                  onToggleStatus={handleToggleStatus}
+                />
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#f1f5f9]" onClick={e => e.stopPropagation()}>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setSelectedEmp(emp)}
-                >
-                  <Eye className="h-3.5 w-3.5" /> View Details
-                </Button>
-                <Button
-                  size="sm"
-                  variant={emp.isActive ? 'danger' : 'outline'}
-                  loading={actionLoading === emp.id}
-                  onClick={() => handleToggleStatus(emp)}
-                >
-                  {emp.isActive
-                    ? <><UserX className="h-3.5 w-3.5" /> Deactivate</>
-                    : <><UserCheck className="h-3.5 w-3.5" /> Activate</>
-                  }
-                </Button>
+
+              <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] text-xs">
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-[#64748b]">Plans Sold</p>
+                  <p className="font-extrabold text-[#1d4ed8]">{fmtINR(emp.totalPlanSoldPaise)}</p>
+                  <p className="text-[10px] text-[#64748b]">{emp.soldPlansCount || 0} plan{emp.soldPlansCount === 1 ? '' : 's'}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-[#64748b]">Monthly Salary</p>
+                  <p className="font-extrabold text-[#059669]">{fmtSalary(emp.salaryINR)}</p>
+                  <span className={`inline-block mt-0.5 text-[10px] font-bold ${emp.isActive ? 'text-[#059669]' : 'text-red-600'}`}>
+                    {emp.isActive ? '● Active' : '● Deactivated'}
+                  </span>
+                </div>
               </div>
             </div>
           ))}
@@ -511,6 +668,7 @@ export default function EmployeesPage() {
                 <th className="py-3.5 px-6">Staff Code</th>
                 <th className="py-3.5 px-6">Contact Info</th>
                 <th className="py-3.5 px-6">Dept &amp; Salary</th>
+                <th className="py-3.5 px-6">Plans Sold</th>
                 <th className="py-3.5 px-6">Status</th>
                 <th className="py-3.5 px-6">Joined Date</th>
                 <th className="py-3.5 px-6 text-right">Actions</th>
@@ -520,7 +678,7 @@ export default function EmployeesPage() {
               {loading ? (
                 Array.from({ length: 5 }).map((_, i) => (
                   <tr key={i}>
-                    {Array.from({ length: 7 }).map((_, j) => (
+                    {Array.from({ length: 8 }).map((_, j) => (
                       <td key={j} className="py-4 px-6">
                         <div className="h-4 bg-[#f1f5f9] rounded animate-pulse" />
                       </td>
@@ -529,12 +687,12 @@ export default function EmployeesPage() {
                 ))
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-sm text-[#64748b]">
+                  <td colSpan={8} className="py-12 text-center text-sm text-[#64748b]">
                     No employees matching search criteria
                   </td>
                 </tr>
               ) : filtered.map(emp => (
-                <tr key={emp.id} onClick={() => setSelectedEmp(emp)} className="hover:bg-[#f8fafc] transition-colors cursor-pointer">
+                <tr key={emp.id} onClick={() => setDrawerState({ employee: emp, edit: false })} className="hover:bg-[#f8fafc] transition-colors cursor-pointer">
                   <td className="py-4 px-6">
                     <p className="font-bold text-[#0f172a] text-sm">{emp.fullName}</p>
                     <p className="text-[11px] text-[#64748b]">{emp.city || 'India'}</p>
@@ -551,6 +709,10 @@ export default function EmployeesPage() {
                     <p className="text-[11px] font-bold text-[#059669]">{fmtSalary(emp.salaryINR)}</p>
                   </td>
                   <td className="py-4 px-6">
+                    <p className="font-extrabold text-[#1d4ed8] text-sm">{fmtINR(emp.totalPlanSoldPaise)}</p>
+                    <p className="text-[11px] text-[#64748b]">{emp.soldPlansCount || 0} plan{emp.soldPlansCount === 1 ? '' : 's'}</p>
+                  </td>
+                  <td className="py-4 px-6">
                     <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold border ${
                       emp.isActive
                         ? 'bg-emerald-50 text-[#059669] border-emerald-200'
@@ -563,26 +725,13 @@ export default function EmployeesPage() {
                     {emp.createdAt ? new Date(emp.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
                   </td>
                   <td className="py-4 px-6 text-right" onClick={e => e.stopPropagation()}>
-                    <div className="inline-flex items-center justify-end gap-1.5">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => setSelectedEmp(emp)}
-                      >
-                        <Eye className="h-3.5 w-3.5" /> View Details
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant={emp.isActive ? 'danger' : 'outline'}
-                        loading={actionLoading === emp.id}
-                        onClick={() => handleToggleStatus(emp)}
-                      >
-                        {emp.isActive
-                          ? <><UserX className="h-3.5 w-3.5" /> Deactivate</>
-                          : <><UserCheck className="h-3.5 w-3.5" /> Activate</>
-                        }
-                      </Button>
-                    </div>
+                    <EmployeeActionsDropdown
+                      emp={emp}
+                      loadingStatus={actionLoading === emp.id}
+                      onViewProfile={(e) => setDrawerState({ employee: e, edit: false })}
+                      onEditDetails={(e) => setDrawerState({ employee: e, edit: true })}
+                      onToggleStatus={handleToggleStatus}
+                    />
                   </td>
                 </tr>
               ))}
@@ -611,11 +760,12 @@ export default function EmployeesPage() {
         />
       )}
 
-      {selectedEmp && (
+      {drawerState.employee && (
         <EmployeeDetailsDrawer
-          employee={selectedEmp}
+          employee={drawerState.employee}
+          initialEditing={drawerState.edit}
           token={token}
-          onClose={() => setSelectedEmp(null)}
+          onClose={() => setDrawerState({ employee: null, edit: false })}
           onUpdated={fetchEmployees}
         />
       )}

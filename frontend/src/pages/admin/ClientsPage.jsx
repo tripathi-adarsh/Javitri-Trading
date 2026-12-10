@@ -450,6 +450,7 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
   const [employees,   setEmployees]  = useState([])
   const [assignEmpId, setAssignEmpId] = useState('')
   const [assigning,   setAssigning]  = useState(false)
+  const [assignMsg,   setAssignMsg]  = useState('')
   const [showPwd,     setShowPwd]    = useState(true)
   const [customPwd,   setCustomPwd]  = useState('')
   const [resettingPwd, setResettingPwd] = useState(false)
@@ -497,7 +498,7 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
 
   useEffect(() => {
     if (!isAdmin) return
-    api.admin.employees.list(token, 'pageSize=100')
+    api.admin.employees.list(token, 'pageSize=100&status=active')
       .then(r => setEmployees(r.data?.employees || []))
       .catch(() => {})
   }, [token, isAdmin])
@@ -513,16 +514,18 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
     finally { setUpdating(false) }
   }
 
-  const assignToEmployee = async (auto = false) => {
+  const assignToEmployee = async () => {
     setAssigning(true)
+    setAssignMsg('')
     try {
-      await api.admin.clients.assign(
+      const res = await api.admin.clients.assign(
         client.id,
-        auto ? { auto: true } : { employeeId: assignEmpId || null },
+        { employeeId: assignEmpId || null },
         token
       )
+      setAssignMsg(res.message || 'Employee assignment updated.')
+      loadDetail()
       onKycUpdate()
-      onClose()
     } catch (e) { alert(e.message || 'Assign failed') }
     finally { setAssigning(false) }
   }
@@ -828,6 +831,77 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
                   )
                 })}
               </Section>
+            )}
+
+            {/* Admin Assign / Change Employee Section */}
+            {isAdmin && (
+              <div className="rounded-2xl p-4 bg-[#f8fafc] border border-[#e2e8f0] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#0f172a] flex items-center gap-1.5">
+                    <UserCheck className="h-4 w-4 text-[#059669]" />
+                    <span>Assign / Change Employee</span>
+                  </p>
+                  {detail.originatingEmployee ? (
+                    <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#059669] border border-emerald-200">
+                      Assigned
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-50 text-[#b45309] border border-amber-200">
+                      Not Assigned
+                    </span>
+                  )}
+                </div>
+
+                {detail.originatingEmployee ? (
+                  <div className="p-2.5 rounded-xl bg-white border border-emerald-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-[#64748b]">Currently Assigned To</p>
+                      <p className="font-extrabold text-[#0f172a]">
+                        {detail.originatingEmployee.user
+                          ? `${detail.originatingEmployee.user.first_name} ${detail.originatingEmployee.user.last_name}`
+                          : 'Employee'}
+                      </p>
+                    </div>
+                    <span className="font-mono text-xs font-bold text-[#059669] bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
+                      {detail.originatingEmployee.employee_code}
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#64748b]">No employee is assigned to this client yet. Select an employee below to assign.</p>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <select
+                    value={assignEmpId}
+                    onChange={e => setAssignEmpId(e.target.value)}
+                    className="w-full sm:flex-1 min-w-0 rounded-xl px-3.5 py-2.5 text-xs font-semibold bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]"
+                  >
+                    <option value="">— Unassigned —</option>
+                    {employees.map(emp => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.employeeCode} — {emp.fullName}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={assignToEmployee}
+                    disabled={assigning}
+                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer shadow-xs shrink-0"
+                  >
+                    {assigning
+                      ? 'Saving…'
+                      : (detail.originatingEmployee ? 'Change Employee' : 'Assign Employee')}
+                  </button>
+                </div>
+
+                {assignMsg && (
+                  <p className="text-[11px] font-bold text-[#059669] flex items-center gap-1.5">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>{assignMsg}</span>
+                  </p>
+                )}
+              </div>
             )}
 
             {/* KYC decision panel */}
