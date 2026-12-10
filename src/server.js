@@ -96,6 +96,16 @@ async function start() {
       type: DataTypes.STRING(15),
       allowNull: true,
     });
+    await ensureColumn('employees', 'designation', { type: DataTypes.STRING(100), allowNull: true });
+    await ensureColumn('employees', 'joining_date', { type: DataTypes.DATEONLY, allowNull: true });
+    await ensureColumn('employees', 'monthly_salary_inr', { type: DataTypes.INTEGER.UNSIGNED, allowNull: true });
+    await ensureColumn('employees', 'aadhaar_number', { type: DataTypes.STRING(20), allowNull: true });
+    await ensureColumn('employees', 'pan_number', { type: DataTypes.STRING(20), allowNull: true });
+    await ensureColumn('employees', 'bank_account_holder', { type: DataTypes.STRING(200), allowNull: true });
+    await ensureColumn('employees', 'bank_name', { type: DataTypes.STRING(150), allowNull: true });
+    await ensureColumn('employees', 'bank_account_number', { type: DataTypes.STRING(40), allowNull: true });
+    await ensureColumn('employees', 'bank_ifsc_code', { type: DataTypes.STRING(20), allowNull: true });
+    await ensureColumn('employees', 'address', { type: DataTypes.STRING(500), allowNull: true });
 
     // Backfill unmasked PAN and Bank Account numbers from encrypted values for existing records
     try {

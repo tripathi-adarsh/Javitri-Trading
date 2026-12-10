@@ -68,24 +68,8 @@ exports.registerClient = async (req, res, next) => {
       clientType,
     } = req.body
 
-    // ── 1. Auto-assign employee via round-robin ───────────────────────────────
-    let employeeId = null
-    const employees = await Employee.findAll({
-      include: [{ model: User, as: 'user', where: { is_active: true }, attributes: ['id'] }],
-      transaction: t,
-    })
-    if (employees.length > 0) {
-      const { ClientPlanRequest } = require('../models/index')
-      const counts = await Promise.all(employees.map(async emp => {
-        const count = await ClientPlanRequest.count({
-          where: { assigned_employee_id: emp.id },
-          transaction: t,
-        })
-        return { emp, count }
-      }))
-      counts.sort((a, b) => a.count - b.count)
-      employeeId = counts[0].emp.id
-    }
+    // ── 1. No auto-assignment: Admin manually assigns employee when needed ──
+    const employeeId = null
 
     // ── 2. Check for duplicate client (email or mobile) ───────────────────────
     const [byEmail, byMobile] = await Promise.all([

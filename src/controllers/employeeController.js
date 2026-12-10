@@ -1,7 +1,39 @@
 'use strict'
 const bcrypt = require('bcryptjs')
-const { sequelize, User, Employee } = require('../models/index')
+const { sequelize, User, Employee, Client, ClientPlanRequest } = require('../models/index')
 const { audit } = require('../utils/auditLogger')
+
+function formatEmployee(e) {
+  const u = e.user || {}
+  const fallbackPan = u.pan && !String(u.pan).startsWith('EMPLO') ? u.pan : null
+  return {
+    id:                e.id,
+    employeeCode:      e.employee_code,
+    userId:            e.user_id,
+    fullName:          `${u.first_name || ''} ${u.last_name || ''}`.trim(),
+    firstName:         u.first_name || '',
+    lastName:          u.last_name || '',
+    email:             u.email || '',
+    phone:             u.phone || '',
+    isActive:          Boolean(u.is_active),
+    dob:               u.dob || null,
+    city:              u.city || null,
+    state:             u.state || null,
+    department:        e.department || null,
+    designation:       e.designation || null,
+    joiningDate:       e.joining_date || null,
+    address:           e.address || null,
+    notes:             e.notes || null,
+    salaryINR:         e.monthly_salary_inr !== null && e.monthly_salary_inr !== undefined ? Number(e.monthly_salary_inr) : null,
+    aadhaarNumber:     e.aadhaar_number || null,
+    panNumber:         e.pan_number || fallbackPan,
+    bankAccountHolder: e.bank_account_holder || null,
+    bankName:          e.bank_name || null,
+    bankAccountNumber: e.bank_account_number || null,
+    bankIfscCode:      e.bank_ifsc_code || null,
+    createdAt:         e.created_at,
+  }
+}
 
 // ── Generate unique employee code ─────────────────────────────────────────────
 async function generateEmployeeCode (t) {
@@ -40,7 +72,7 @@ exports.listEmployees = async (req, res, next) => {
       include: [{
         model:      User,
         as:         'user',
-        attributes: ['id', 'first_name', 'last_name', 'email', 'phone', 'is_active', 'created_at'],
+        attributes: ['id', 'first_name', 'last_name', 'email', 'phone', 'dob', 'city', 'state', 'pan', 'is_active', 'created_at'],
         where:      Object.keys(userWhere).length ? userWhere : undefined,
       }],
       where,
@@ -52,17 +84,7 @@ exports.listEmployees = async (req, res, next) => {
     res.json({
       success: true,
       data: {
-        employees: rows.map(e => ({
-          id:            e.id,
-          employeeCode:  e.employee_code,
-          userId:        e.user_id,
-          fullName:      `${e.user.first_name} ${e.user.last_name}`,
-          email:         e.user.email,
-          phone:         e.user.phone,
-          isActive:      e.user.is_active,
-          department:    e.department,
-          createdAt:     e.created_at,
-        })),
+        employees: rows.map(formatEmployee),
         pagination: { page, pageSize, total: count, pages: Math.ceil(count / pageSize) },
       },
     })
@@ -85,7 +107,21 @@ exports.getEmployee = async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'Access denied' })
     }
 
-    res.json({ success: true, data: { employee } })
+    const [assignedClientsCount, assignedPlanRequestsCount] = await Promise.all([
+      Client.count({ where: { originating_employee_id: employee.id } }),
+      ClientPlanRequest.count({ where: { assigned_employee_id: employee.id } }),
+    ])
+
+    res.json({
+      success: true,
+      data: {
+        employee: {
+          ...formatEmployee(employee),
+          assignedClientsCount,
+          assignedPlanRequestsCount,
+        },
+      },
+    })
   } catch (err) {
     next(err)
   }
@@ -98,7 +134,9 @@ exports.createEmployee = async (req, res, next) => {
   try {
     const {
       firstName, lastName, email, phone,
-      dob, city, state, department, notes,
+      dob, city, state, department, designation, joiningDate, address, notes,
+      salaryINR, aadhaarNumber, panNumber,
+      bankAccountHolder, bankName, bankAccountNumber, bankIfscCode,
     } = req.body
 
     // Check for duplicate email / phone
@@ -111,8 +149,7 @@ exports.createEmployee = async (req, res, next) => {
 
     // Generate a temporary password — admin must reset this
     const tempPassword = `JVT@${Date.now().toString(36).toUpperCase()}`
-    const rounds       = parseInt(process.env.BCRYPT_ROUNDS) || 12
-    const passwordHash = await bcrypt.hash(tempPassword, rounds)
+    const cleanPan = panNumber?.trim() ? panNumber.trim().toUpperCase() : null
 
     const user = await User.create({
       first_name:          firstName.trim(),
@@ -120,7 +157,7 @@ exports.createEmployee = async (req, res, next) => {
       email:               email.toLowerCase().trim(),
       phone,
       dob:                 dob || '1990-01-01',
-      pan:                 `EMPLO${require('crypto').randomBytes(2).toString('hex').toUpperCase()}E`, // placeholder PAN
+      pan:                 cleanPan || `EMPLO${require('crypto').randomBytes(2).toString('hex').toUpperCase()}E`,
       city:                city?.trim() || 'Surat',
       state:               state || 'gj',
       annual_income:       'not_specified',
@@ -132,15 +169,30 @@ exports.createEmployee = async (req, res, next) => {
 
     const employeeCode = await generateEmployeeCode(t)
 
+    const parsedSalary = salaryINR !== undefined && salaryINR !== '' && salaryINR !== null
+      ? Math.max(0, Math.round(Number(salaryINR)))
+      : null
+
     const employee = await Employee.create({
       user_id:             user.id,
       employee_code:       employeeCode,
       created_by_user_id:  req.userId,
-      department:          department || null,
-      notes:               notes || null,
+      department:          department?.trim() || null,
+      designation:         designation?.trim() || null,
+      joining_date:        joiningDate || null,
+      monthly_salary_inr:  Number.isFinite(parsedSalary) ? parsedSalary : null,
+      aadhaar_number:      aadhaarNumber?.trim() || null,
+      pan_number:          cleanPan,
+      bank_account_holder: bankAccountHolder?.trim() || null,
+      bank_name:           bankName?.trim() || null,
+      bank_account_number: bankAccountNumber?.trim() || null,
+      bank_ifsc_code:      bankIfscCode?.trim() ? bankIfscCode.trim().toUpperCase() : null,
+      address:             address?.trim() || null,
+      notes:               notes?.trim() || null,
     }, { transaction: t })
 
     await t.commit()
+    employee.user = user
 
     await audit({
       actorUserId: req.userId,
@@ -155,15 +207,7 @@ exports.createEmployee = async (req, res, next) => {
       success: true,
       message: 'Employee created successfully. Temporary password has been generated — share it securely with the employee.',
       data: {
-        employee: {
-          id:            employee.id,
-          employeeCode,
-          userId:        user.id,
-          fullName:      `${user.first_name} ${user.last_name}`,
-          email:         user.email,
-          phone:         user.phone,
-          isActive:      user.is_active,
-        },
+        employee: formatEmployee(employee),
         // Temporary password returned ONCE — must be changed on first login.
         // IMPORTANT: In production, deliver this via secure email instead of API response.
         // This is only acceptable when email service is not yet configured.
@@ -187,21 +231,41 @@ exports.updateEmployee = async (req, res, next) => {
     })
     if (!employee) { await t.rollback(); return res.status(404).json({ success: false, message: 'Employee not found' }) }
 
-    const { firstName, lastName, phone, city, state, department, notes } = req.body
+    const {
+      firstName, lastName, phone, dob, city, state,
+      department, designation, joiningDate, address, notes,
+      salaryINR, aadhaarNumber, panNumber,
+      bankAccountHolder, bankName, bankAccountNumber, bankIfscCode,
+    } = req.body
 
-    if (firstName || lastName || phone || city || state) {
+    if (firstName || lastName || phone || dob || city || state || panNumber) {
       const userUpdates = {}
       if (firstName) userUpdates.first_name = firstName.trim()
       if (lastName)  userUpdates.last_name  = lastName.trim()
       if (phone)     userUpdates.phone      = phone
+      if (dob)       userUpdates.dob        = dob
       if (city)      userUpdates.city       = city.trim()
       if (state)     userUpdates.state      = state
+      if (panNumber?.trim()) userUpdates.pan = panNumber.trim().toUpperCase()
       await employee.user.update(userUpdates, { transaction: t })
     }
 
     const empUpdates = {}
-    if (department !== undefined) empUpdates.department = department
-    if (notes      !== undefined) empUpdates.notes      = notes
+    if (department        !== undefined) empUpdates.department          = department?.trim() || null
+    if (designation       !== undefined) empUpdates.designation         = designation?.trim() || null
+    if (joiningDate       !== undefined) empUpdates.joining_date        = joiningDate || null
+    if (address           !== undefined) empUpdates.address             = address?.trim() || null
+    if (notes             !== undefined) empUpdates.notes               = notes?.trim() || null
+    if (aadhaarNumber     !== undefined) empUpdates.aadhaar_number      = aadhaarNumber?.trim() || null
+    if (panNumber         !== undefined) empUpdates.pan_number          = panNumber?.trim() ? panNumber.trim().toUpperCase() : null
+    if (bankAccountHolder !== undefined) empUpdates.bank_account_holder = bankAccountHolder?.trim() || null
+    if (bankName          !== undefined) empUpdates.bank_name           = bankName?.trim() || null
+    if (bankAccountNumber !== undefined) empUpdates.bank_account_number = bankAccountNumber?.trim() || null
+    if (bankIfscCode      !== undefined) empUpdates.bank_ifsc_code      = bankIfscCode?.trim() ? bankIfscCode.trim().toUpperCase() : null
+    if (salaryINR !== undefined) {
+      const parsed = salaryINR !== '' && salaryINR !== null ? Math.max(0, Math.round(Number(salaryINR))) : null
+      empUpdates.monthly_salary_inr = parsed !== null && Number.isFinite(parsed) ? parsed : null
+    }
     if (Object.keys(empUpdates).length) await employee.update(empUpdates, { transaction: t })
 
     await t.commit()
@@ -215,7 +279,7 @@ exports.updateEmployee = async (req, res, next) => {
       req,
     })
 
-    res.json({ success: true, message: 'Employee updated', data: { employee } })
+    res.json({ success: true, message: 'Employee updated', data: { employee: formatEmployee(employee) } })
   } catch (err) {
     await t.rollback()
     next(err)

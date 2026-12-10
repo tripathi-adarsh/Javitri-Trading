@@ -85,9 +85,7 @@ exports.createPlanRequest = async (req, res, next) => {
       })
     }
 
-    // Auto assign employee via round-robin
-    const employee = await getNextEmployee(t)
-
+    // No auto-assignment: Admin manually assigns employee later
     // Generate unique request number
     let requestNumber = generateRequestNumber()
     let existing = await ClientPlanRequest.findOne({ where: { request_number: requestNumber }, transaction: t })
@@ -101,7 +99,7 @@ exports.createPlanRequest = async (req, res, next) => {
     const planRequest = await ClientPlanRequest.create({
       request_number:       requestNumber,
       client_id:            clientId,
-      assigned_employee_id: employee?.id || null,
+      assigned_employee_id: null,
       plan_slug:            planSlug,
       plan_name:            planName,
       deal_amount:          dealAmount || null,
@@ -141,7 +139,7 @@ exports.createPlanRequest = async (req, res, next) => {
       action:      'PLAN_REQUEST_CREATED',
       entityType:  'client_plan_request',
       entityId:    planRequest.id,
-      metadata:    { clientId, planSlug, requestNumber, transactionId: cleanTxId, assignedEmployeeId: employee?.id || null },
+      metadata:    { clientId, planSlug, requestNumber, transactionId: cleanTxId, assignedEmployeeId: null },
       req,
     })
 
@@ -152,7 +150,7 @@ exports.createPlanRequest = async (req, res, next) => {
         requestId:          planRequest.id,
         requestNumber:      planRequest.request_number,
         transactionId:      planRequest.transaction_id,
-        assignedEmployeeId: employee?.id || null,
+        assignedEmployeeId: null,
         credentials: {
           email:        credentials.email,
           password:     credentials.password,
@@ -161,7 +159,9 @@ exports.createPlanRequest = async (req, res, next) => {
       },
     })
   } catch (err) {
-    await t.rollback()
+    if (t && !t.finished) {
+      try { await t.rollback() } catch { /* ignore */ }
+    }
     next(err)
   }
 }
@@ -824,6 +824,12 @@ exports.assignEmployee = async (req, res, next) => {
     }
 
     await r.update({ assigned_employee_id: employeeId || null })
+    if (r.client_id) {
+      await Client.update(
+        { originating_employee_id: employeeId || null },
+        { where: { id: r.client_id } }
+      )
+    }
 
     await audit({
       actorUserId: req.userId,

@@ -241,9 +241,11 @@ function UpgradePlanModal({ request, token, onClose, onUpgraded }) {
 }
 
 /* ── Single request card ── */
-function RequestCard({ r, token, onUpdate }) {
+function RequestCard({ r, token, onUpdate, isAdmin, employees = [] }) {
   const [open,        setOpen]        = useState(false)
   const [marking,     setMarking]     = useState(false)
+  const [empId,       setEmpId]       = useState(r.assignedEmployeeId || '')
+  const [assigning,   setAssigning]   = useState(false)
   const [payNotes,    setPayNotes]    = useState('')
   const [payAmount,   setPayAmount]   = useState(
     r.upgradeDifferenceAmount
@@ -252,6 +254,19 @@ function RequestCard({ r, token, onUpdate }) {
   )
   const [txId,        setTxId]        = useState(r.transactionId || '')
   const [showUpgrade, setShowUpgrade] = useState(false)
+
+  useEffect(() => {
+    setEmpId(r.assignedEmployeeId || '')
+  }, [r.assignedEmployeeId])
+
+  const assignEmp = async () => {
+    setAssigning(true)
+    try {
+      await api.admin.planRequests.assign(r.id, { employeeId: empId || null }, token)
+      onUpdate()
+    } catch (e) { alert(e.message || 'Could not assign employee') }
+    finally { setAssigning(false) }
+  }
 
   const markPayment = async (status) => {
     setMarking(true)
@@ -374,6 +389,26 @@ function RequestCard({ r, token, onUpdate }) {
             )}
           </div>
 
+          {/* Admin: manually assign employee */}
+          {isAdmin && (
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 bg-white p-3.5 rounded-xl border border-[#e2e8f0]">
+              <span className="text-xs font-bold text-[#475569] shrink-0">Assign Employee:</span>
+              <select value={empId} onChange={e => setEmpId(e.target.value)}
+                className="w-full sm:flex-1 min-w-0 rounded-lg px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]">
+                <option value="">— Unassigned (Admin Only) —</option>
+                {employees.map(e => (
+                  <option key={e.id} value={e.id}>
+                    {e.employeeCode} — {e.fullName}
+                  </option>
+                ))}
+              </select>
+              <button type="button" onClick={assignEmp} disabled={assigning}
+                className="w-full sm:w-auto px-4 py-2 rounded-lg text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer shrink-0">
+                {assigning ? 'Saving…' : 'Assign'}
+              </button>
+            </div>
+          )}
+
           {/* Payment status action */}
           {r.paymentStatus === 'pending' && (
             <div className="space-y-3 bg-white p-3.5 sm:p-4 rounded-xl border border-[#e2e8f0]">
@@ -477,6 +512,7 @@ export default function PlanRequestsPage() {
   const [page,        setPage]        = useState(1)
   const [totalPages,  setTotalPages]  = useState(1)
   const [total,       setTotal]       = useState(0)
+  const [employees,   setEmployees]   = useState([])
 
   const isAdmin = ['admin', 'super_admin'].includes(user?.role)
 
@@ -493,6 +529,12 @@ export default function PlanRequestsPage() {
   }
 
   useEffect(() => { fetchRequests() }, [page])
+  useEffect(() => {
+    if (!isAdmin || !token) return
+    api.admin.employees.list(token, 'pageSize=100&status=active')
+      .then(res => setEmployees(res.data?.employees || []))
+      .catch(() => {})
+  }, [isAdmin, token])
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -525,7 +567,7 @@ export default function PlanRequestsPage() {
       ) : (
         <div className="space-y-3">
           {requests.map(r => (
-            <RequestCard key={r.id} r={r} token={token} onUpdate={fetchRequests} isAdmin={isAdmin} />
+            <RequestCard key={r.id} r={r} token={token} onUpdate={fetchRequests} isAdmin={isAdmin} employees={employees} />
           ))}
         </div>
       )}

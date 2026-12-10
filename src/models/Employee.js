@@ -35,6 +35,46 @@ const Employee = sequelize.define('Employee', {
     type:      DataTypes.STRING(100),
     allowNull: true,
   },
+  designation: {
+    type:      DataTypes.STRING(100),
+    allowNull: true,
+  },
+  joining_date: {
+    type:      DataTypes.DATEONLY,
+    allowNull: true,
+  },
+  monthly_salary_inr: {
+    type:      DataTypes.INTEGER.UNSIGNED,
+    allowNull: true,
+  },
+  aadhaar_number: {
+    type:      DataTypes.STRING(20),
+    allowNull: true,
+  },
+  pan_number: {
+    type:      DataTypes.STRING(20),
+    allowNull: true,
+  },
+  bank_account_holder: {
+    type:      DataTypes.STRING(200),
+    allowNull: true,
+  },
+  bank_name: {
+    type:      DataTypes.STRING(150),
+    allowNull: true,
+  },
+  bank_account_number: {
+    type:      DataTypes.STRING(40),
+    allowNull: true,
+  },
+  bank_ifsc_code: {
+    type:      DataTypes.STRING(20),
+    allowNull: true,
+  },
+  address: {
+    type:      DataTypes.STRING(500),
+    allowNull: true,
+  },
   notes: {
     type:      DataTypes.TEXT,
     allowNull: true,
