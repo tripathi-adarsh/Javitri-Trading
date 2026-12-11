@@ -1,10 +1,10 @@
 'use strict'
 const crypto  = require('crypto')
 const { Op }  = require('sequelize')
-const { sequelize, Client, ClientKYC, ClientBankAccount, ClientPlanRequest, DailyPayout, PaymentRequest, Plan, Employee, User } = require('../models/index')
+const { sequelize, Client, ClientKYC, ClientBankAccount, ClientPlanRequest, DailyPayout, PaymentRequest, WalletTransaction, Plan, Employee, User } = require('../models/index')
 const { audit } = require('../utils/auditLogger')
 const { ensureClientUserAccount } = require('../utils/clientAccount')
-const { syncDailyWalletPayouts, getWalletTotalsByClientIds, resolvePlanForPaymentRequest, getPlanWindow, toISTDateISO, getIST9AMDate, addDaysISO } = require('../utils/walletService')
+const { syncDailyWalletPayouts, getWalletTotalsByClientIds, resolvePlanForPaymentRequest, getPlanWindow, buildPlanWindowContext, toISTDateISO, getIST9AMDate, addDaysISO } = require('../utils/walletService')
 const { resolveFullAccountNumber } = require('../utils/encryption')
 const { buildPayoutLedgerPdfBuffer } = require('../utils/payoutLedgerPdf')
 
@@ -196,7 +196,7 @@ exports.listPlanRequests = async (req, res, next) => {
           attributes: ['id', 'registration_id', 'full_name', 'mobile', 'email'],
           include: [{
             model: ClientKYC, as: 'kyc',
-            attributes: ['nominee_name', 'nominee_relation', 'nominee_mobile'],
+            attributes: ['nominee_name', 'nominee_relation', 'nominee_mobile', 'verification_status', 'verified_at', 'updated_at'],
           }],
         },
         {
@@ -218,6 +218,21 @@ exports.listPlanRequests = async (req, res, next) => {
       order:   [['created_at', 'DESC']],
     })
 
+    const clientIds = [...new Set(rows.map(r => r.client_id).filter(Boolean))]
+    const [allClientPlans, allDailyCredits] = clientIds.length
+      ? await Promise.all([
+          ClientPlanRequest.findAll({
+            where: { client_id: clientIds, payment_status: 'success' },
+            attributes: ['id', 'client_id', 'upgraded_from_request_id', 'payment_marked_at', 'wallet_start_date', 'updated_at', 'created_at'],
+          }),
+          WalletTransaction.findAll({
+            where: { client_id: clientIds, source: 'daily_payout', transaction_type: 'credit' },
+            attributes: ['plan_request_id', 'credit_date', 'source', 'transaction_type'],
+          }),
+        ])
+      : [[], []]
+    const windowCtx = buildPlanWindowContext(allClientPlans, allDailyCredits)
+
     res.json({
       success: true,
       data: {
@@ -233,7 +248,7 @@ exports.listPlanRequests = async (req, res, next) => {
           }
 
           const windowInfo = r.payment_status === 'success' && r.status !== 'cancelled'
-            ? getPlanWindow(r)
+            ? getPlanWindow(r, { ...windowCtx, kyc })
             : null
 
           return {
@@ -450,11 +465,7 @@ async function performPlanUpgrade({
       dupNum = await ClientPlanRequest.findOne({ where: { request_number: requestNumber }, transaction: t })
     }
 
-    let assignedEmpId = oldReq.assigned_employee_id
-    if (!assignedEmpId) {
-      const emp = await getNextEmployee(t)
-      assignedEmpId = emp?.id || null
-    }
+    const assignedEmpId = oldReq.assigned_employee_id || null
 
     const diffPaise = Math.max(0, newDeal - oldDeal)
     const cleanTxId = transactionId?.trim() || null

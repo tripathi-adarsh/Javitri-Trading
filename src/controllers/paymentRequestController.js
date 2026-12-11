@@ -18,6 +18,7 @@ const { resolveFullPan, resolveFullAccountNumber } = require('../utils/encryptio
 const {
   toISTDateISO,
   getPlanWindow,
+  buildPlanWindowContext,
   syncDailyWalletPayouts,
   getReservedAmountsByClientIds,
   getWalletTotalsByClientIds,
@@ -100,7 +101,7 @@ exports.getMyProfile = async (req, res, next) => {
     await syncDailyWalletPayouts({ clientId: client.id })
     client = await findClientForUser(req.user)
 
-    const [planRequests, paymentRequests, walletTransactions] = await Promise.all([
+    const [planRequests, paymentRequests, walletTransactions, allDailyCredits] = await Promise.all([
       ClientPlanRequest.findAll({
         where: { client_id: client.id },
         include: [
@@ -140,7 +141,16 @@ exports.getMyProfile = async (req, res, next) => {
         order: [['created_at', 'DESC']],
         limit: 100,
       }),
+      WalletTransaction.findAll({
+        where: { client_id: client.id, source: 'daily_payout', transaction_type: 'credit' },
+        attributes: ['plan_request_id', 'credit_date', 'source', 'transaction_type'],
+      }),
     ])
+
+    const windowCtx = {
+      ...buildPlanWindowContext(planRequests, allDailyCredits),
+      kyc: client.kyc,
+    }
 
     let totalDealAmountPaise = 0
     let totalPlanPaidPaise = 0
@@ -164,7 +174,7 @@ exports.getMyProfile = async (req, res, next) => {
         totalDealAmountPaise += deal
       }
 
-      const windowInfo = pr.payment_status === 'success' ? getPlanWindow(pr) : null
+      const windowInfo = pr.payment_status === 'success' ? getPlanWindow(pr, windowCtx) : null
 
       return {
         id: pr.id,
@@ -311,7 +321,7 @@ exports.getMyProfile = async (req, res, next) => {
     const hasConfirmedPlanPayment = planRequests.some(
       pr => pr.payment_status === 'success' && pr.status !== 'cancelled'
     )
-    const schedule = getNextWalletScheduleInfo(kycStatus, planRequests)
+    const schedule = getNextWalletScheduleInfo(kycStatus, planRequests, new Date(), windowCtx)
 
     const windowStatus = getPayoutRequestWindowStatusIST(new Date())
 

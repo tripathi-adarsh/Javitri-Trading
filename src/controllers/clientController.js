@@ -7,7 +7,7 @@ const { sequelize, Client, ClientKYC, ClientBankAccount, ClientPlanRequest, Wall
 const { encrypt, safeEncrypt, safeDecrypt, resolveFullPan, resolveFullAccountNumber } = require('../utils/encryption')
 const { audit } = require('../utils/auditLogger')
 const { ensureClientUserAccount, generateClientPassword } = require('../utils/clientAccount')
-const { syncDailyWalletPayouts, getReservedAmountsByClientIds, getWalletTotalsByClientIds, getNextWalletScheduleInfo, getPlanWindow } = require('../utils/walletService')
+const { syncDailyWalletPayouts, getReservedAmountsByClientIds, getWalletTotalsByClientIds, getNextWalletScheduleInfo, getPlanWindow, buildPlanWindowContext } = require('../utils/walletService')
 const { isEmailConfigured, getEmailConfig, sendClientWelcomeEmail } = require('../utils/emailService')
 
 /**
@@ -477,7 +477,7 @@ exports.getClient = async (req, res, next) => {
       ],
     })
 
-    const [planRequests, walletTransactions, reservedMap, totalsMap] = await Promise.all([
+    const [planRequests, walletTransactions, allDailyCredits, reservedMap, totalsMap] = await Promise.all([
       ClientPlanRequest.findAll({
         where: { client_id: client.id },
         include: [
@@ -490,6 +490,10 @@ exports.getClient = async (req, res, next) => {
         where: { client_id: client.id },
         order: [['created_at', 'DESC']],
         limit: 50,
+      }),
+      WalletTransaction.findAll({
+        where: { client_id: client.id, source: 'daily_payout', transaction_type: 'credit' },
+        attributes: ['plan_request_id', 'credit_date', 'source', 'transaction_type'],
       }),
       getReservedAmountsByClientIds([client.id]),
       getWalletTotalsByClientIds([client.id]),
@@ -536,7 +540,16 @@ exports.getClient = async (req, res, next) => {
       totalDebitedPaise: 0,
       totalEarningPaise: 0,
     }
-    const schedule = getNextWalletScheduleInfo(client.kyc?.verification_status || 'not_started', planRequests)
+    const windowCtx = {
+      ...buildPlanWindowContext(planRequests, allDailyCredits),
+      kyc: client.kyc,
+    }
+    const schedule = getNextWalletScheduleInfo(
+      client.kyc?.verification_status || 'not_started',
+      planRequests,
+      new Date(),
+      windowCtx
+    )
 
     clientData.wallet = {
       balancePaise: walletBalancePaise,
@@ -586,7 +599,7 @@ exports.getClient = async (req, res, next) => {
 
     clientData.planRequests = planRequests.map(pr => {
       const windowInfo = pr.payment_status === 'success' && pr.status !== 'cancelled'
-        ? getPlanWindow(pr)
+        ? getPlanWindow(pr, windowCtx)
         : null
       return {
         id:                      pr.id,

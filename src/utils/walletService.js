@@ -70,22 +70,110 @@ function isTradingWeekday(dateISO) {
 }
 
 /**
- * Returns the activation Date (when plan payment was marked success) and the
- * 3-month expiration Date in IST (capped at upgraded_at if upgraded early).
+ * Given the earliest instant a plan became eligible (both KYC verified & payment marked success),
+ * returns the first calendar date (YYYY-MM-DD IST) a 9:00 AM IST wallet credit can occur.
  */
-function getPlanWindow(planReq) {
+function getFirstScheduledCreditDateISO(eligibleAt, minStartDateISO = null) {
+  let iso = toISTDateISO(eligibleAt)
+  if (minStartDateISO && String(minStartDateISO) > iso) {
+    iso = String(minStartDateISO)
+  } else if (eligibleAt > getIST9AMDate(iso)) {
+    iso = addDaysISO(iso, 1)
+  }
+  for (let i = 0; i < 7; i++) {
+    if (isTradingWeekday(iso)) break
+    iso = addDaysISO(iso, 1)
+  }
+  return iso
+}
+
+/**
+ * Walks upgraded_from_request_id pointers back to the original root plan of the chain.
+ */
+function resolveRootPlan(planReq, plansById = null) {
+  if (!planReq) return null
+  if (!plansById || typeof plansById.get !== 'function') return planReq
+  let current = planReq
+  const visited = new Set([current.id])
+  while (current.upgraded_from_request_id) {
+    const parent = plansById.get(current.upgraded_from_request_id)
+    if (!parent || visited.has(parent.id)) break
+    visited.add(parent.id)
+    current = parent
+  }
+  return current
+}
+
+/**
+ * Collects all plan IDs in the upgrade chain starting from root up to (and including) planReq.
+ */
+function getChainPlanIds(planReq, plansById = null) {
+  const ids = []
+  if (!planReq) return ids
+  if (!plansById || typeof plansById.get !== 'function') return [planReq.id]
+  let current = planReq
+  const visited = new Set()
+  while (current && !visited.has(current.id)) {
+    visited.add(current.id)
+    ids.push(current.id)
+    current = current.upgraded_from_request_id ? plansById.get(current.upgraded_from_request_id) : null
+  }
+  return ids
+}
+
+/**
+ * Returns the activation Date for this specific plan request AND the 3-month cycle
+ * start/end Dates anchored to when the client's wallet payouts actually started
+ * (preserved across any plan upgrades).
+ */
+function getPlanWindow(planReq, options = {}) {
+  const { plansById = null, kyc = null, earliestCreditDateByPlanId = null } = options || {}
   const activationAt = new Date(
     planReq.payment_marked_at || planReq.updated_at || planReq.created_at
   )
-  let expiresAt = addMonthsIST(activationAt, PLAN_PAYOUT_MONTHS)
+  const rootPlan = resolveRootPlan(planReq, plansById)
+  const rootActivationAt = new Date(
+    rootPlan.payment_marked_at || rootPlan.updated_at || rootPlan.created_at
+  )
+
+  // Check if any daily wallet credit transaction has already posted in this upgrade chain
+  let earliestWalletDateISO = null
+  if (earliestCreditDateByPlanId && typeof earliestCreditDateByPlanId.get === 'function') {
+    for (const pid of getChainPlanIds(planReq, plansById)) {
+      const dt = earliestCreditDateByPlanId.get(pid)
+      if (dt && (!earliestWalletDateISO || String(dt) < earliestWalletDateISO)) {
+        earliestWalletDateISO = String(dt)
+      }
+    }
+  }
+
+  let cycleStartDateISO = earliestWalletDateISO
+  if (!cycleStartDateISO) {
+    let rootEligibleAt = rootActivationAt
+    if (kyc && kyc.verification_status === 'verified') {
+      const kycVerifiedAt = new Date(
+        kyc.verified_at || kyc.updated_at || rootPlan.created_at
+      )
+      if (kycVerifiedAt > rootEligibleAt) {
+        rootEligibleAt = kycVerifiedAt
+      }
+    }
+    cycleStartDateISO = getFirstScheduledCreditDateISO(rootEligibleAt, rootPlan.wallet_start_date)
+  }
+
+  const cycleStartAt = getIST9AMDate(cycleStartDateISO)
+  let expiresAt = addMonthsIST(cycleStartAt, PLAN_PAYOUT_MONTHS)
   if (planReq.upgraded_at) {
     const upgAt = new Date(planReq.upgraded_at)
     if (upgAt < expiresAt) expiresAt = upgAt
   }
+
   return {
     activationAt,
+    cycleStartAt,
     expiresAt,
-    activationDateISO: toISTDateISO(activationAt),
+    activationDateISO: cycleStartDateISO,
+    planActivationDateISO: toISTDateISO(activationAt),
     expiresDateISO: toISTDateISO(expiresAt),
   }
 }
@@ -131,20 +219,42 @@ async function syncDailyWalletPayouts({ clientId = null, now = new Date() } = {}
 
   const planIds = eligiblePlans.map(p => p.id)
 
-  const [existingLegacyPayouts, existingWalletCredits] = await Promise.all([
+  const allClientIds = [...new Set(eligiblePlans.map(p => p.client_id).filter(Boolean))]
+  const [existingLegacyPayouts, existingWalletCredits, allClientPlans] = await Promise.all([
     DailyPayout.findAll({
       where: { plan_request_id: { [Op.in]: planIds } },
       attributes: ['plan_request_id', 'payout_date'],
     }),
     WalletTransaction.findAll({
       where: {
-        plan_request_id: { [Op.in]: planIds },
+        client_id: { [Op.in]: allClientIds },
         source: 'daily_payout',
         transaction_type: 'credit',
       },
-      attributes: ['credit_key'],
+      attributes: ['plan_request_id', 'credit_date', 'credit_key'],
+    }),
+    ClientPlanRequest.findAll({
+      where: { client_id: { [Op.in]: allClientIds }, payment_status: 'success' },
+      attributes: ['id', 'client_id', 'upgraded_from_request_id', 'payment_marked_at', 'wallet_start_date', 'updated_at', 'created_at'],
     }),
   ])
+
+  const plansById = new Map()
+  for (const cp of allClientPlans) {
+    plansById.set(cp.id, cp)
+  }
+  for (const ep of eligiblePlans) {
+    if (!plansById.has(ep.id)) plansById.set(ep.id, ep)
+  }
+
+  const earliestCreditDateByPlanId = new Map()
+  for (const wt of existingWalletCredits) {
+    if (wt.plan_request_id && wt.credit_date) {
+      const prev = earliestCreditDateByPlanId.get(wt.plan_request_id)
+      const d = String(wt.credit_date)
+      if (!prev || d < prev) earliestCreditDateByPlanId.set(wt.plan_request_id, d)
+    }
+  }
 
   const legacyPaidSet = new Set(
     existingLegacyPayouts.map(dp => `${dp.plan_request_id}::${dp.payout_date}`)
@@ -165,7 +275,11 @@ async function syncDailyWalletPayouts({ clientId = null, now = new Date() } = {}
     const kycVerifiedAt = new Date(
       kyc.verified_at || client.reviewed_at || kyc.updated_at || planReq.created_at
     )
-    const { activationAt, expiresAt, expiresDateISO } = getPlanWindow(planReq)
+    const { activationAt, expiresAt, expiresDateISO } = getPlanWindow(planReq, {
+      plansById,
+      kyc,
+      earliestCreditDateByPlanId,
+    })
     const eligibleAt = new Date(Math.max(kycVerifiedAt.getTime(), activationAt.getTime()))
 
     let startDateISO = toISTDateISO(eligibleAt)
@@ -329,17 +443,43 @@ async function getWalletTotalsByClientIds(clientIds = []) {
 }
 
 /**
+ * Builds lookup maps ({ plansById, earliestCreditDateByPlanId }) from plan requests & wallet transactions
+ * so getPlanWindow() can resolve root wallet start dates across upgrade chains cleanly.
+ */
+function buildPlanWindowContext(planRequests = [], walletTransactions = []) {
+  const plansById = new Map()
+  for (const p of (planRequests || [])) {
+    if (p?.id) plansById.set(p.id, p)
+  }
+  const earliestCreditDateByPlanId = new Map()
+  for (const wt of (walletTransactions || [])) {
+    if (wt?.source === 'daily_payout' && wt?.transaction_type === 'credit' && wt?.plan_request_id && wt?.credit_date) {
+      const prev = earliestCreditDateByPlanId.get(wt.plan_request_id)
+      const d = String(wt.credit_date)
+      if (!prev || d < prev) earliestCreditDateByPlanId.set(wt.plan_request_id, d)
+    }
+  }
+  return { plansById, earliestCreditDateByPlanId }
+}
+
+/**
  * Computes schedule info for the next automatic 9:00 AM IST Mon–Fri wallet credit
  * within active plans' 3-month windows.
  */
-function getNextWalletScheduleInfo(kycStatus, planRequests = [], now = new Date()) {
+function getNextWalletScheduleInfo(kycStatus, planRequests = [], now = new Date(), options = {}) {
   const kycVerified = kycStatus === 'verified'
+  const plansById = options?.plansById || new Map((planRequests || []).map(pr => [pr.id, pr]))
+  const ctx = {
+    plansById,
+    kyc: options?.kyc || null,
+    earliestCreditDateByPlanId: options?.earliestCreditDateByPlanId || null,
+  }
   const activePaidPlans = planRequests.filter(p => {
     if (p.payment_status !== 'success') return false
     if (p.status === 'cancelled' || p.status === 'completed') return false
     if (p.upgraded_to_request_id) return false
     if (Number(p.daily_amount || 0) <= 0) return false
-    const { expiresAt } = getPlanWindow(p)
+    const { expiresAt } = getPlanWindow(p, ctx)
     return now <= expiresAt
   })
 
@@ -465,6 +605,8 @@ module.exports = {
   addDaysISO,
   addMonthsIST,
   isTradingWeekday,
+  getFirstScheduledCreditDateISO,
+  buildPlanWindowContext,
   getPlanWindow,
   syncDailyWalletPayouts,
   getReservedAmountsByClientIds,
