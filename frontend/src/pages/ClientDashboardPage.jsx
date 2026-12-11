@@ -49,7 +49,7 @@ function getClientPayoutWindowIST() {
   const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000)
   const mins = ist.getUTCHours() * 60 + ist.getUTCMinutes()
   const beforeOpen = mins < 9 * 60
-  const afterCutoff = mins > 15 * 60
+  const afterCutoff = mins > 18 * 60
   return { open: !beforeOpen && !afterCutoff, beforeOpen, afterCutoff }
 }
 
@@ -183,8 +183,8 @@ export default function ClientDashboardPage() {
       setReqFeedback({
         type: 'error',
         msg: requestWindowBeforeOpen
-          ? 'Payout requests open at 9:00 AM IST. Requests are accepted only between 9:00 AM and 3:00 PM IST.'
-          : 'Today’s payout request window (9:00 AM – 3:00 PM IST) is closed. After 3:00 PM, please wait until 9:00 AM the next day.',
+          ? 'Payout requests open at 9:00 AM IST. Requests are accepted only between 9:00 AM and 6:00 PM IST.'
+          : 'Today’s payout request window (9:00 AM – 6:00 PM IST) is closed. After 6:00 PM, please wait until 9:00 AM the next day.',
       })
       return
     }
@@ -285,8 +285,8 @@ export default function ClientDashboardPage() {
     }
     if (!requestWindowOpen) {
       return requestWindowBeforeOpen
-        ? 'Payout requests open at 9:00 AM IST. Requests are accepted only between 9:00 AM and 3:00 PM IST.'
-        : 'Today’s payout request window (9:00 AM – 3:00 PM IST) has closed. After 3:00 PM, please wait until 9:00 AM tomorrow.'
+        ? 'Payout requests open at 9:00 AM IST. Requests are accepted only between 9:00 AM and 6:00 PM IST.'
+        : 'Today’s payout request window (9:00 AM – 6:00 PM IST) has closed. After 6:00 PM, please wait until 9:00 AM tomorrow.'
     }
     return null
   }
@@ -296,7 +296,7 @@ export default function ClientDashboardPage() {
     if (!kycVerified) return 'KYC Verification Required'
     if (!hasConfirmedPayment) return 'Payment Confirmation Required'
     if (!canRequestToday) return 'Daily Limit Used · Try Tomorrow'
-    if (!requestWindowOpen) return requestWindowBeforeOpen ? 'Opens at 9:00 AM IST' : 'Closed After 3 PM · Wait Till Tomorrow'
+    if (!requestWindowOpen) return requestWindowBeforeOpen ? 'Opens at 9:00 AM IST' : 'Closed After 6 PM · Wait Till Tomorrow'
     if (availablePaise <= 0) return 'No Available Balance'
     if (exceedsAvailable) return 'Exceeds Available Balance'
     if (enteredPaise > 0) return `Request ${fmtINR(enteredPaise)}`
@@ -507,7 +507,7 @@ export default function ClientDashboardPage() {
               <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#f1f5f9]">
                 <div>
                   <h2 className="text-sm sm:text-base font-extrabold text-[#0b1e3f]">Request Payout</h2>
-                  <p className="text-[11px] text-[#64748b]">Max 1 request/day · Timing: 9:00 AM – 3:00 PM IST</p>
+                  <p className="text-[11px] text-[#64748b]">Max 1 request/day · Timing: 9:00 AM – 6:00 PM IST</p>
                 </div>
                 <div className="text-right">
                   <p className="text-[10px] font-semibold uppercase text-[#64748b]">Available</p>
@@ -531,7 +531,7 @@ export default function ClientDashboardPage() {
                 <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200 text-[11px] text-[#0b1e3f] font-medium flex items-start gap-2">
                   <Clock className="h-3.5 w-3.5 text-[#1d4ed8] shrink-0 mt-0.5" />
                   <span>
-                    Payout requests are accepted strictly between <strong>9:00 AM and 3:00 PM IST</strong>. After 3:00 PM, please wait until the next day (9:00 AM IST).
+                    Payout requests are accepted strictly between <strong>9:00 AM and 6:00 PM IST</strong>. After 6:00 PM, please wait until the next day (9:00 AM IST).
                   </span>
                 </div>
               )}

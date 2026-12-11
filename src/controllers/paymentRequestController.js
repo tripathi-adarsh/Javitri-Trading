@@ -38,7 +38,7 @@ function getISTMinutesOfDay(date = new Date()) {
 function getPayoutRequestWindowStatusIST(date = new Date()) {
   const mins = getISTMinutesOfDay(date)
   const beforeOpen = mins < 9 * 60
-  const afterCutoff = mins > 15 * 60 // Strictly after 3:00 PM IST
+  const afterCutoff = mins > 18 * 60 // Strictly after 6:00 PM IST
   const open = !beforeOpen && !afterCutoff
   return { open, beforeOpen, afterCutoff }
 }
@@ -390,7 +390,7 @@ exports.getMyProfile = async (req, res, next) => {
           requestWindowOpen: windowStatus.open,
           requestWindowBeforeOpen: windowStatus.beforeOpen,
           requestWindowAfterCutoff: windowStatus.afterCutoff,
-          requestWindowLabel: '9:00 AM – 3:00 PM IST',
+          requestWindowLabel: '9:00 AM – 6:00 PM IST',
           canSubmitPayoutRequest: kycVerified && hasConfirmedPlanPayment && !todayRequest && availableWalletPaise > 0 && windowStatus.open,
         },
         summary: {
@@ -426,14 +426,14 @@ exports.createMyPaymentRequest = async (req, res, next) => {
     // Sync any due daily 9:00 AM IST wallet credits before validating balance
     await syncDailyWalletPayouts({ clientId: client.id })
 
-    // Strict Payout Request Window: 9:00 AM to 3:00 PM IST only
+    // Strict Payout Request Window: 9:00 AM to 6:00 PM IST only
     const windowStatus = getPayoutRequestWindowStatusIST(new Date())
     if (!windowStatus.open) {
       return res.status(403).json({
         success: false,
         message: windowStatus.beforeOpen
-          ? 'Payout requests open at 9:00 AM IST. Requests are accepted only between 9:00 AM and 3:00 PM IST.'
-          : 'Today’s payout request window (9:00 AM – 3:00 PM IST) is closed. After 3:00 PM, please wait until 9:00 AM the next day.',
+          ? 'Payout requests open at 9:00 AM IST. Requests are accepted only between 9:00 AM and 6:00 PM IST.'
+          : 'Today’s payout request window (9:00 AM – 6:00 PM IST) is closed. After 6:00 PM, please wait until 9:00 AM the next day.',
       })
     }
 
