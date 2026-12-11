@@ -3,7 +3,7 @@ const router = require('express').Router()
 const { AuditLog, User } = require('../models/index')
 const { authenticate, requireAdmin } = require('../middleware/auth')
 
-// GET /api/v1/audit-logs — admin only, paginated
+// GET /api/v1/audit-logs — admin only
 router.get('/', authenticate, requireAdmin, async (req, res, next) => {
   try {
     const page     = Math.max(1, parseInt(req.query.page)  || 1)
