@@ -452,7 +452,13 @@ export default function ClientDashboardPage() {
             icon={TrendingUp}
             label="My Earning"
             value={fmtINR(wallet.totalEarningPaise ?? wallet.totalCreditedPaise)}
-            sub="Total payout earnings"
+            sub={
+              (wallet.totalEarningPaise ?? 0) > (wallet.totalCreditedPaise ?? 0)
+                ? `Wallet: ${fmtINR(wallet.totalCreditedPaise)} + Prior: ${fmtINR((wallet.totalEarningPaise ?? 0) - (wallet.totalCreditedPaise ?? 0))}`
+                : (wallet.totalDebitedPaise ?? 0) > 0
+                  ? `Withdrawn: ${fmtINR(wallet.totalDebitedPaise)}`
+                  : 'Total payout earnings'
+            }
           />
           <MetricCard
             icon={CheckCircle2}

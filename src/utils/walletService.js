@@ -179,6 +179,43 @@ function getPlanWindow(planReq, options = {}) {
 }
 
 /**
+ * Builds lookup sets identifying DailyPayout rows that mirror wallet-debited PaymentRequests,
+ * so withdrawals are never mistaken for new earnings or pre-wallet legacy payouts.
+ */
+async function buildWalletWithdrawalMirrorLookup(debitedPaymentReqIds = []) {
+  const uniqueIds = [...new Set((debitedPaymentReqIds || []).filter(Boolean))]
+  const walletWithdrawalKeys = new Set()
+  const debitedReqNumbers = new Set()
+  if (!uniqueIds.length) {
+    return { walletWithdrawalKeys, debitedReqNumbers }
+  }
+  const paidReqs = await PaymentRequest.findAll({
+    where: { id: { [Op.in]: uniqueIds } },
+    attributes: ['id', 'request_number', 'plan_request_id', 'payout_date', 'created_at'],
+  })
+  for (const pr of paidReqs) {
+    if (pr.request_number) debitedReqNumbers.add(pr.request_number)
+    if (pr.plan_request_id) {
+      const pDate = pr.payout_date || (pr.created_at ? toISTDateISO(new Date(pr.created_at)) : null)
+      if (pDate) walletWithdrawalKeys.add(`${pr.plan_request_id}::${pDate}`)
+    }
+  }
+  return { walletWithdrawalKeys, debitedReqNumbers }
+}
+
+function isWalletWithdrawalMirror(dp, lookup) {
+  if (!dp || !lookup) return false
+  const key = dp.plan_request_id && dp.payout_date ? `${dp.plan_request_id}::${dp.payout_date}` : null
+  if (key && lookup.walletWithdrawalKeys?.has(key)) return true
+  if (dp.notes && lookup.debitedReqNumbers?.size) {
+    for (const reqNo of lookup.debitedReqNumbers) {
+      if (dp.notes.includes(reqNo)) return true
+    }
+  }
+  return false
+}
+
+/**
  * Idempotently credits daily payouts to client wallets at/after 9:00 AM IST:
  * - Only when BOTH client KYC is verified AND plan payment is success
  * - Only Monday to Friday (Saturday & Sunday closed)
@@ -220,10 +257,10 @@ async function syncDailyWalletPayouts({ clientId = null, now = new Date() } = {}
   const planIds = eligiblePlans.map(p => p.id)
 
   const allClientIds = [...new Set(eligiblePlans.map(p => p.client_id).filter(Boolean))]
-  const [existingLegacyPayouts, existingWalletCredits, allClientPlans] = await Promise.all([
+  const [existingLegacyPayouts, existingWalletCredits, existingWalletDebits, allClientPlans] = await Promise.all([
     DailyPayout.findAll({
       where: { plan_request_id: { [Op.in]: planIds } },
-      attributes: ['plan_request_id', 'payout_date'],
+      attributes: ['plan_request_id', 'payout_date', 'notes'],
     }),
     WalletTransaction.findAll({
       where: {
@@ -233,11 +270,23 @@ async function syncDailyWalletPayouts({ clientId = null, now = new Date() } = {}
       },
       attributes: ['plan_request_id', 'credit_date', 'credit_key'],
     }),
+    WalletTransaction.findAll({
+      where: {
+        client_id: { [Op.in]: allClientIds },
+        transaction_type: 'debit',
+        payment_request_id: { [Op.ne]: null },
+      },
+      attributes: ['payment_request_id'],
+    }),
     ClientPlanRequest.findAll({
       where: { client_id: { [Op.in]: allClientIds }, payment_status: 'success' },
       attributes: ['id', 'client_id', 'upgraded_from_request_id', 'payment_marked_at', 'wallet_start_date', 'updated_at', 'created_at'],
     }),
   ])
+
+  const withdrawalLookup = await buildWalletWithdrawalMirrorLookup(
+    existingWalletDebits.map(d => d.payment_request_id)
+  )
 
   const plansById = new Map()
   for (const cp of allClientPlans) {
@@ -257,7 +306,9 @@ async function syncDailyWalletPayouts({ clientId = null, now = new Date() } = {}
   }
 
   const legacyPaidSet = new Set(
-    existingLegacyPayouts.map(dp => `${dp.plan_request_id}::${dp.payout_date}`)
+    existingLegacyPayouts
+      .filter(dp => !isWalletWithdrawalMirror(dp, withdrawalLookup))
+      .map(dp => `${dp.plan_request_id}::${dp.payout_date}`)
   )
   const existingKeys = new Set(
     existingWalletCredits.map(wt => wt.credit_key).filter(Boolean)
@@ -400,16 +451,17 @@ async function getWalletTotalsByClientIds(clientIds = []) {
   const [txns, legacyPayouts] = await Promise.all([
     WalletTransaction.findAll({
       where: { client_id: { [Op.in]: clientIds } },
-      attributes: ['client_id', 'transaction_type', 'plan_request_id', 'credit_date', 'amount_paise'],
+      attributes: ['client_id', 'transaction_type', 'plan_request_id', 'payment_request_id', 'credit_date', 'amount_paise'],
     }),
     DailyPayout.findAll({
       where: { client_id: { [Op.in]: clientIds } },
-      attributes: ['client_id', 'plan_request_id', 'payout_date', 'amount'],
+      attributes: ['client_id', 'plan_request_id', 'payout_date', 'amount', 'notes'],
     }),
   ])
 
   const totals = {}
   const creditKeys = new Set()
+  const debitedPaymentReqIds = []
 
   const ensure = (cid) => {
     if (!totals[cid]) {
@@ -429,12 +481,18 @@ async function getWalletTotalsByClientIds(clientIds = []) {
       }
     } else if (wt.transaction_type === 'debit') {
       entry.totalDebitedPaise += amt
+      if (wt.payment_request_id) {
+        debitedPaymentReqIds.push(wt.payment_request_id)
+      }
     }
   }
+
+  const withdrawalLookup = await buildWalletWithdrawalMirrorLookup(debitedPaymentReqIds)
 
   for (const dp of legacyPayouts) {
     const key = dp.plan_request_id && dp.payout_date ? `${dp.plan_request_id}::${dp.payout_date}` : null
     if (key && creditKeys.has(key)) continue
+    if (isWalletWithdrawalMirror(dp, withdrawalLookup)) continue
     const entry = ensure(dp.client_id)
     entry.totalEarningPaise += Number(dp.amount || 0)
   }
