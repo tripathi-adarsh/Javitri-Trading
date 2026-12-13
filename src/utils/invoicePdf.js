@@ -186,8 +186,13 @@ function buildInvoicePdfBuffer(invoice) {
 
       const isGst = invoice.invoice_type === 'gst'
       const isInterState = Number(invoice.igst_paise || 0) > 0 || invoice.gst_supply_type === 'inter_state'
-      const isSplitInterState = isInterState && Number(invoice.cgst_paise || 0) > 0
       const totalTaxPaise = Number(invoice.cgst_paise || 0) + Number(invoice.sgst_paise || 0) + Number(invoice.igst_paise || 0)
+      const displayCgstPaise = isInterState
+        ? (Number(invoice.cgst_paise || 0) > 0 ? Number(invoice.cgst_paise) : Math.floor(totalTaxPaise / 2))
+        : Number(invoice.cgst_paise || 0)
+      const displaySgstOrIgstPaise = isInterState
+        ? (Number(invoice.cgst_paise || 0) > 0 ? Number(invoice.igst_paise || 0) : totalTaxPaise - displayCgstPaise)
+        : Number(invoice.sgst_paise || 0)
       const logoPath = path.join(__dirname, '..', '..', 'frontend', 'public', 'logo.jpeg')
       const signPath = path.join(__dirname, '..', '..', 'frontend', 'public', 'signature.png')
       const stampPath = path.join(__dirname, '..', '..', 'frontend', 'public', 'stamp.png')
@@ -441,35 +446,20 @@ function buildInvoicePdfBuffer(invoice) {
         const taxRowH = 20
         doc.rect(px, leftY, leftColW, taxHdrH).fill(headTint)
         doc.fillColor(navy).font('Helvetica-Bold').fontSize(6.9)
-        if (isInterState && !isSplitInterState) {
-          doc.text('SAC', px + 6, leftY + 5.5, { width: 44 })
-          doc.text('TAXABLE VAL', px + 50, leftY + 5.5, { width: 76, align: 'right' })
-          doc.text('IGST (18%)', px + 128, leftY + 5.5, { width: 74, align: 'right' })
-          doc.text('TOTAL TAX', px + 204, leftY + 5.5, { width: leftColW - 212, align: 'right' })
-        } else {
-          doc.text('SAC', px + 6, leftY + 5.5, { width: 38 })
-          doc.text('TAXABLE', px + 44, leftY + 5.5, { width: 64, align: 'right' })
-          doc.text('CGST (9%)', px + 110, leftY + 5.5, { width: 58, align: 'right' })
-          doc.text(isInterState ? 'IGST (9%)' : 'SGST (9%)', px + 170, leftY + 5.5, { width: 58, align: 'right' })
-          doc.text('TOTAL TAX', px + 230, leftY + 5.5, { width: leftColW - 236, align: 'right' })
-        }
+        doc.text('SAC', px + 6, leftY + 5.5, { width: 38 })
+        doc.text('TAXABLE', px + 44, leftY + 5.5, { width: 64, align: 'right' })
+        doc.text('CGST (9%)', px + 110, leftY + 5.5, { width: 58, align: 'right' })
+        doc.text(isInterState ? 'IGST (9%)' : 'SGST (9%)', px + 170, leftY + 5.5, { width: 58, align: 'right' })
+        doc.text('TOTAL TAX', px + 230, leftY + 5.5, { width: leftColW - 236, align: 'right' })
 
         const rY = leftY + taxHdrH
         doc.fillColor(slate).font('Helvetica').fontSize(7.4)
-        if (isInterState && !isSplitInterState) {
-          doc.text(invoice.sac_code || '997159', px + 6, rY + 6, { width: 44 })
-          doc.text(fmtRs(invoice.base_amount_paise), px + 50, rY + 6, { width: 76, align: 'right' })
-          doc.text(fmtRs(invoice.igst_paise), px + 128, rY + 6, { width: 74, align: 'right' })
-          doc.fillColor(ink).font('Helvetica-Bold')
-            .text(fmtRs(totalTaxPaise), px + 204, rY + 6, { width: leftColW - 212, align: 'right' })
-        } else {
-          doc.text(invoice.sac_code || '997159', px + 6, rY + 6, { width: 38 })
-          doc.text(fmtRs(invoice.base_amount_paise), px + 44, rY + 6, { width: 64, align: 'right' })
-          doc.text(fmtRs(invoice.cgst_paise), px + 110, rY + 6, { width: 58, align: 'right' })
-          doc.text(fmtRs(isInterState ? invoice.igst_paise : invoice.sgst_paise), px + 170, rY + 6, { width: 58, align: 'right' })
-          doc.fillColor(ink).font('Helvetica-Bold')
-            .text(fmtRs(totalTaxPaise), px + 230, rY + 6, { width: leftColW - 236, align: 'right' })
-        }
+        doc.text(invoice.sac_code || '997159', px + 6, rY + 6, { width: 38 })
+        doc.text(fmtRs(invoice.base_amount_paise), px + 44, rY + 6, { width: 64, align: 'right' })
+        doc.text(fmtRs(displayCgstPaise), px + 110, rY + 6, { width: 58, align: 'right' })
+        doc.text(fmtRs(displaySgstOrIgstPaise), px + 170, rY + 6, { width: 58, align: 'right' })
+        doc.fillColor(ink).font('Helvetica-Bold')
+          .text(fmtRs(totalTaxPaise), px + 230, rY + 6, { width: leftColW - 236, align: 'right' })
 
         doc.rect(px, leftY, leftColW, taxHdrH + taxRowH).lineWidth(0.6).strokeColor(border).stroke()
         doc.moveTo(px, rY).lineTo(px + leftColW, rY).lineWidth(0.5).strokeColor(border).stroke()
@@ -520,15 +510,8 @@ function buildInvoicePdfBuffer(invoice) {
         [isGst ? 'Taxable Amount' : 'Subtotal', fmtRs(invoice.base_amount_paise)],
       ]
       if (isGst) {
-        if (isInterState && !isSplitInterState) {
-          sumRows.push(['IGST @ 18%', fmtRs(invoice.igst_paise)])
-        } else if (isInterState) {
-          sumRows.push(['CGST @ 9%', fmtRs(invoice.cgst_paise)])
-          sumRows.push(['IGST @ 9%', fmtRs(invoice.igst_paise)])
-        } else {
-          sumRows.push(['CGST @ 9%', fmtRs(invoice.cgst_paise)])
-          sumRows.push(['SGST @ 9%', fmtRs(invoice.sgst_paise)])
-        }
+        sumRows.push(['CGST @ 9%', fmtRs(displayCgstPaise)])
+        sumRows.push([isInterState ? 'IGST @ 9%' : 'SGST @ 9%', fmtRs(displaySgstOrIgstPaise)])
       }
       sumRows.push(['Round Off', 'Rs. 0.00'])
 
@@ -564,7 +547,8 @@ function buildInvoicePdfBuffer(invoice) {
 
       const declHdrH = 19
       const declBoxH = Math.max(declHdrH + 14 + measuredTermsH, 168)
-      const declBoxY = Math.min(Math.max(leftY + 8, rightBottom + 12, pageH - 36 - declBoxH), pageH - 30 - declBoxH)
+      // Place directly below the lower summary (avoid big empty gap above Terms & Conditions)
+      const declBoxY = Math.min(Math.max(leftY + 10, rightBottom + 12), pageH - 32 - declBoxH)
       const declSplitX = px + termsLeftW
 
       doc.rect(px, declBoxY, iw, declBoxH).fillAndStroke('#FFFFFF', border)
@@ -586,24 +570,29 @@ function buildInvoicePdfBuffer(invoice) {
       const sigBoxW = (px + iw) - declSplitX
       const sigAreaTop = declBoxY + declHdrH + 10
       const sigAreaH = declBoxH - declHdrH - 54
-      // Draw company circular stamp + new signature inside Authorised Signatory box
-      if (fs.existsSync(stampPath)) {
+      // Render company stamp & new signature side-by-side (matching preview, zero overlap)
+      const hasStamp = fs.existsSync(stampPath)
+      const hasSign = fs.existsSync(signPath)
+      const stampSize = 58
+      const signW = 92
+      const signH = 40
+      const sigGap = hasStamp && hasSign ? 8 : 0
+      const totalSigGroupW = (hasStamp ? stampSize : 0) + sigGap + (hasSign ? signW : 0)
+      const groupStartX = declSplitX + Math.max(6, (sigBoxW - totalSigGroupW) / 2)
+
+      if (hasStamp) {
         try {
-          const stampSize = 62
-          const stampX = declSplitX + (sigBoxW - stampSize) / 2 - 22
           const stampY = sigAreaTop + Math.max(0, (sigAreaH - stampSize) / 2)
           doc.save()
           doc.opacity(0.92)
-          doc.image(stampPath, stampX, stampY, { fit: [stampSize, stampSize] })
+          doc.image(stampPath, groupStartX, stampY, { fit: [stampSize, stampSize] })
           doc.restore()
         } catch { /* ignore */ }
       }
-      if (fs.existsSync(signPath)) {
+      if (hasSign) {
         try {
-          const signW = 96
-          const signH = 40
-          const signX = declSplitX + (sigBoxW - signW) / 2 + 18
-          const signY = sigAreaTop + Math.max(4, (sigAreaH - signH) / 2 + 4)
+          const signX = groupStartX + (hasStamp ? stampSize + sigGap : 0)
+          const signY = sigAreaTop + Math.max(0, (sigAreaH - signH) / 2)
           doc.image(signPath, signX, signY, { fit: [signW, signH] })
         } catch { /* ignore */ }
       }

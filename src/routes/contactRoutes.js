@@ -23,25 +23,25 @@ router.post('/', contactLimiter, [
   body('message').trim().isLength({ min: 10, max: 5000 }).withMessage('Message must be 10–5000 chars'),
 ], validate, ctrl.submitContact)
 
-// GET /api/v1/contact — admin only
+// GET /api/v1/contact — admin
 router.get('/', authenticate, requireAdmin, ctrl.listMessages)
 
-// GET /api/v1/contact/stats — admin only
+// GET /api/v1/contact/stats — admin
 router.get('/stats', authenticate, requireAdmin, ctrl.getContactStats)
 
-// GET /api/v1/contact/:id — admin only
+// GET /api/v1/contact/:id — admin 
 router.get('/:id', authenticate, requireAdmin, [
   param('id').isUUID().withMessage('Invalid message ID'),
 ], validate, ctrl.getMessage)
 
-// PATCH /api/v1/contact/:id — admin only (update status / add notes)
+// PATCH /api/v1/contact/:id — admin  (update status / add notes)
 router.patch('/:id', authenticate, requireAdmin, [
   param('id').isUUID().withMessage('Invalid message ID'),
   body('status').optional().isIn(['new', 'read', 'archived']),
   body('adminNotes').optional().trim().isLength({ max: 5000 }),
 ], validate, ctrl.updateMessage)
 
-// DELETE /api/v1/contact/:id — admin only
+// DELETE /api/v1/contact/:id — admin
 router.delete('/:id', authenticate, requireAdmin, [
   param('id').isUUID().withMessage('Invalid message ID'),
 ], validate, ctrl.deleteMessage)

@@ -401,7 +401,9 @@ function RequestCard({ r, token, onUpdate, isAdmin, employees = [] }) {
             <div className="col-span-1 sm:col-span-2 flex flex-wrap justify-between gap-2 py-1">
               <span className="text-[#64748b] font-semibold">Assigned Account Manager</span>
               <span className="font-bold text-[#059669]">
-                {r.assignedEmployeeCode || '—'} {r.assignedEmployeeName ? `(${r.assignedEmployeeName})` : '(Direct)'}
+                {r.isReferredClient
+                  ? 'Referral Client'
+                  : `${r.assignedEmployeeCode || '—'} ${r.assignedEmployeeName ? `(${r.assignedEmployeeName})` : '(Direct)'}`}
               </span>
             </div>
             {r.transactionId && (
@@ -478,24 +480,31 @@ function RequestCard({ r, token, onUpdate, isAdmin, employees = [] }) {
             </div>
           )}
 
-          {/* Admin: manually assign employee */}
+          {/* Admin: manually assign employee (blocked for referral-registered clients) */}
           {isAdmin && (
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2 bg-white p-3.5 rounded-xl border border-[#e2e8f0]">
-              <span className="text-xs font-bold text-[#475569] shrink-0">Assign Employee:</span>
-              <select value={empId} onChange={e => setEmpId(e.target.value)}
-                className="w-full sm:flex-1 min-w-0 rounded-lg px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]">
-                <option value="">— Unassigned (Admin Only) —</option>
-                {employees.map(e => (
-                  <option key={e.id} value={e.id}>
-                    {e.employeeCode} — {e.fullName}
-                  </option>
-                ))}
-              </select>
-              <button type="button" onClick={assignEmp} disabled={assigning}
-                className="w-full sm:w-auto px-4 py-2 rounded-lg text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer shrink-0">
-                {assigning ? 'Saving…' : 'Assign'}
-              </button>
-            </div>
+            r.isReferredClient ? (
+              <div className="flex items-center justify-between gap-2 bg-amber-50/70 p-3.5 rounded-xl border border-amber-200 text-xs">
+                <span className="font-bold text-[#92400e]">Assigned : Admin - Referral Client</span>
+                <span className="text-[11px] font-semibold text-[#b45309]">Cannot be assigned to an employee</span>
+              </div>
+            ) : (
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 bg-white p-3.5 rounded-xl border border-[#e2e8f0]">
+                <span className="text-xs font-bold text-[#475569] shrink-0">Assign Employee:</span>
+                <select value={empId} onChange={e => setEmpId(e.target.value)}
+                  className="w-full sm:flex-1 min-w-0 rounded-lg px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]">
+                  <option value=""> Admin - Referal </option>
+                  {employees.map(e => (
+                    <option key={e.id} value={e.id}>
+                      {e.employeeCode} — {e.fullName}
+                    </option>
+                  ))}
+                </select>
+                <button type="button" onClick={assignEmp} disabled={assigning}
+                  className="w-full sm:w-auto px-4 py-2 rounded-lg text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer shrink-0">
+                  {assigning ? 'Saving…' : 'Assign'}
+                </button>
+              </div>
+            )
           )}
 
           {/* Payment status action */}

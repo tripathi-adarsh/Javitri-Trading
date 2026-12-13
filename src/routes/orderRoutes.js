@@ -21,7 +21,7 @@ router.post('/', authenticate, [
 // GET /api/v1/orders  — authenticated user's own orders
 router.get('/', authenticate, ctrl.getMyOrders)
 
-// GET /api/v1/orders/admin  — admin only
+// GET /api/v1/orders/admin  — admin
 router.get('/admin', authenticate, requireAdmin, ctrl.getAllOrders)
 
 module.exports = router

@@ -211,7 +211,7 @@ exports.listPlanRequests = async (req, res, next) => {
       include: [
         {
           model: Client, as: 'client',
-          attributes: ['id', 'registration_id', 'full_name', 'mobile', 'email'],
+          attributes: ['id', 'registration_id', 'full_name', 'mobile', 'email', 'referred_by_client_id'],
           include: [{
             model: ClientKYC, as: 'kyc',
             attributes: ['nominee_name', 'nominee_relation', 'nominee_mobile', 'verification_status', 'verified_at', 'updated_at'],
@@ -349,6 +349,7 @@ exports.listPlanRequests = async (req, res, next) => {
               upgradedAt:    r.upgradedTo.upgraded_at,
             } : null,
             upgradeTrack: buildUpgradeTrack(r),
+            isReferredClient:     Boolean(r.client?.referred_by_client_id),
             assignedEmployeeId:   r.assigned_employee_id,
             assignedEmployeeCode: r.assignedEmployee?.employee_code,
             assignedEmployeeName: r.assignedEmployee?.user
@@ -916,6 +917,16 @@ exports.assignEmployee = async (req, res, next) => {
     const { employeeId } = req.body
     const r = await ClientPlanRequest.findByPk(req.params.id)
     if (!r) return res.status(404).json({ success: false, message: 'Plan request not found' })
+
+    if (employeeId && r.client_id) {
+      const client = await Client.findByPk(r.client_id, { attributes: ['id', 'referred_by_client_id'] })
+      if (client?.referred_by_client_id) {
+        return res.status(422).json({
+          success: false,
+          message: 'Plans registered via a referral link are managed by Admin and cannot be assigned to an employee.',
+        })
+      }
+    }
 
     // Validate employee is active if assigning
     if (employeeId) {

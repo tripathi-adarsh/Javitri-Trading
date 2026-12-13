@@ -73,7 +73,7 @@ router.get('/:id/daily-payouts', authenticate, requireEmployee, [
   param('id').isUUID(),
 ], validate, ctrl.getDailyPayouts)
 
-// PATCH /api/v1/plan-requests/:id/assign — admin only
+// PATCH /api/v1/plan-requests/:id/assign — admin
 router.patch('/:id/assign', authenticate, requireAdmin, [
   param('id').isUUID(),
   body('employeeId').optional({ nullable: true }).isUUID(),

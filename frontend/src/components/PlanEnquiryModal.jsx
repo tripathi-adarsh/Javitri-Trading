@@ -210,24 +210,7 @@ export default function PlanEnquiryModal({
           setStep(5)
           return
         }
-        const trimmedRef = referralCode.trim().toUpperCase()
-        if (trimmedRef && !lockReferralCode) {
-          try {
-            const refRes = await api.public.validateReferralCode(trimmedRef)
-            setReferralStatus({
-              state: 'valid',
-              msg: refRes?.data?.referrerName
-                ? `Valid referral code (${refRes.data.referrerName})`
-                : 'Referral code verified',
-            })
-          } catch (refErr) {
-            setReferralStatus({
-              state: 'error',
-              msg: refErr?.message || 'Invalid referral code. Please check it or leave it blank.',
-            })
-            return
-          }
-        }
+        // Step 1 (Personal): manual referral code input removed; referral only applies via ?ref= link
       } catch { /* network error */ }
       finally { setCheckingClient(false) }
       setStep(2)
@@ -364,7 +347,7 @@ export default function PlanEnquiryModal({
         nomineeRelation:      data.nomineeRelation || undefined,
         nomineeMobile:        data.nomineeMobile || undefined,
         aadhaar:              data.aadhaar || undefined,
-        referralCode:         referralCode.trim().toUpperCase() || undefined,
+        referralCode:         lockReferralCode && referralCode.trim() ? referralCode.trim().toUpperCase() : undefined,
       }
 
       const res = await api.public.registerClient(payload)
@@ -710,16 +693,14 @@ export default function PlanEnquiryModal({
           {/* STEP 0: Select Plan */}
           {step === 0 && (
             <div>
-              {referralCode && (
+              {lockReferralCode && referralCode && (
                 <div className="mb-3 rounded-xl px-3.5 py-2.5 bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-[#059669]">
                     Referral Code Applied: <span className="font-mono">{referralCode}</span>
                   </span>
-                  {lockReferralCode && (
-                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-white text-[#059669] border border-emerald-200">
-                      Locked
-                    </span>
-                  )}
+                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-white text-[#059669] border border-emerald-200">
+                    Locked
+                  </span>
                 </div>
               )}
               <p className="text-sm font-black text-[#0b1e3f] mb-3">Select Your Investment Plan</p>
@@ -805,44 +786,25 @@ export default function PlanEnquiryModal({
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-[#e2e8f0] space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="block text-xs font-bold text-[#0f172a] uppercase tracking-wide">
-                    Referral Code <span className="text-[#64748b] font-semibold normal-case">(Optional)</span>
-                  </label>
-                  {lockReferralCode && (
+              {lockReferralCode && referralCode && (
+                <div className="pt-2 border-t border-[#e2e8f0] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label className="block text-xs font-bold text-[#0f172a] uppercase tracking-wide">
+                      Referral Code
+                    </label>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-[#059669] border border-emerald-200">
                       Auto-filled via Referral Link
                     </span>
-                  )}
+                  </div>
+                  <input
+                    type="text"
+                    value={referralCode}
+                    disabled
+                    readOnly
+                    className="w-full rounded-xl px-4 py-2.5 text-sm font-mono uppercase border bg-slate-100 border-slate-300 text-[#475569] cursor-not-allowed focus:outline-none"
+                  />
                 </div>
-                <input
-                  type="text"
-                  value={referralCode}
-                  disabled={lockReferralCode}
-                  onChange={(e) => {
-                    setReferralCode(e.target.value.toUpperCase())
-                    setReferralStatus({ state: 'idle', msg: '' })
-                  }}
-                  placeholder="Have a referral code? Enter it here (optional)"
-                  className={`w-full rounded-xl px-4 py-2.5 text-sm font-mono uppercase border transition-all focus:outline-none ${
-                    lockReferralCode
-                      ? 'bg-slate-100 border-slate-300 text-[#475569] cursor-not-allowed'
-                      : referralStatus.state === 'error'
-                        ? 'bg-white border-red-500 text-[#0f172a]'
-                        : 'bg-white border-[#cbd5e1] text-[#0f172a] focus:border-[#2563eb] focus:ring-3 focus:ring-[#2563eb]/10'
-                  }`}
-                />
-                {referralStatus.msg ? (
-                  <p className={`text-xs font-medium ${referralStatus.state === 'error' ? 'text-red-600' : 'text-[#059669]'}`}>
-                    {referralStatus.msg}
-                  </p>
-                ) : (
-                  <p className="text-[11px] text-[#64748b]">
-                    If you were referred by an existing client, enter their referral code. Otherwise, you may leave this field blank.
-                  </p>
-                )}
-              </div>
+              )}
             </div>
           )}
 

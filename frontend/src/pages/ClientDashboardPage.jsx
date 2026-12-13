@@ -344,18 +344,17 @@ export default function ClientDashboardPage() {
     const msg = [
       `Join *Javitri Trading Service Pvt. Ltd.* using my referral link and explore structured investment plans:`,
       referralShareUrl,
-      `Referral Code: *${referral.referralCode}*`,
     ].join('\n')
     window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer')
   }
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] py-4 sm:py-8 px-3 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#f8fafc] overflow-x-hidden py-4 sm:py-8 px-3 sm:px-6 lg:px-8">
       <div className="max-w-6xl mx-auto space-y-4 sm:space-y-6">
 
         {/* Clean Header Bar */}
         <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4 sm:p-5 shadow-xs">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="h-11 w-11 rounded-xl bg-[#0b1e3f] text-white flex items-center justify-center text-base font-extrabold shrink-0">
                 {(client?.fullName || user?.first_name || 'C').charAt(0).toUpperCase()}
@@ -382,7 +381,7 @@ export default function ClientDashboardPage() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full md:w-auto">
               {['employee', 'admin', 'super_admin'].includes(user?.role) && (
                 <Link
                   to="/admin/dashboard"
@@ -502,6 +501,7 @@ export default function ClientDashboardPage() {
             accent="text-[#b45309]"
           />
           <MetricCard
+            className="col-span-2 lg:col-span-1"
             icon={CheckCircle2}
             label="Active Plans"
             value={`${summary.activePlans ?? 0} / ${summary.totalPlans ?? 0}`}
@@ -548,29 +548,21 @@ export default function ClientDashboardPage() {
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => copyReferralText(referral.referralCode, 'code')}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-mono font-bold bg-white border border-[#cbd5e1] text-[#0b1e3f] hover:bg-[#f8fafc] cursor-pointer"
-                >
-                  <span>{referral.referralCode}</span>
-                  {copiedRefType === 'code' ? <Check className="h-3.5 w-3.5 text-[#059669]" /> : <Copy className="h-3.5 w-3.5 text-[#64748b]" />}
-                </button>
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full lg:w-auto">
                 <button
                   type="button"
                   onClick={() => copyReferralText(referralShareUrl, 'link')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#1d4ed8] hover:bg-[#1e40af] !text-white cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-bold bg-[#1d4ed8] hover:bg-[#1e40af] !text-white cursor-pointer"
                 >
-                  {copiedRefType === 'link' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedRefType === 'link' ? <Check className="h-3.5 w-3.5 shrink-0" /> : <Copy className="h-3.5 w-3.5 shrink-0" />}
                   <span>{copiedRefType === 'link' ? 'Link Copied!' : 'Copy Referral Link'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={shareReferralWhatsApp}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#16a34a] hover:bg-[#15803d] !text-white cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-bold bg-[#16a34a] hover:bg-[#15803d] !text-white cursor-pointer"
                 >
-                  <Share2 className="h-3.5 w-3.5" />
+                  <Share2 className="h-3.5 w-3.5 shrink-0" />
                   <span>Share</span>
                 </button>
               </div>
@@ -612,7 +604,7 @@ export default function ClientDashboardPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
 
           {/* Left Column: Request Payout Form + Collapsible Profile */}
-          <div className="lg:col-span-5 space-y-4 sm:space-y-5">
+          <div className="lg:col-span-5 space-y-4 sm:space-y-5 min-w-0">
             <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4 sm:p-5 shadow-xs space-y-4">
               <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#f1f5f9]">
                 <div>
@@ -839,9 +831,9 @@ export default function ClientDashboardPage() {
           </div>
 
           {/* Right Column: Clean Tabbed Workspace */}
-          <div className="lg:col-span-7 bg-white rounded-2xl border border-[#e2e8f0] shadow-xs overflow-hidden">
+          <div className="lg:col-span-7 min-w-0 bg-white rounded-2xl border border-[#e2e8f0] shadow-xs overflow-hidden">
             {/* Simple Underline Tab Header */}
-            <div className="grid grid-cols-4 border-b border-[#e2e8f0] bg-[#f8fafc]">
+            <div className="grid grid-cols-2 sm:grid-cols-4 border-b border-[#e2e8f0] bg-[#f8fafc]">
               {[
                 { key: 'requests', label: 'Requests', count: paymentRequests.length },
                 { key: 'wallet', label: 'Wallet', count: walletTransactions.length },
@@ -1198,7 +1190,7 @@ export default function ClientDashboardPage() {
                   ) : (
                     <div className="divide-y divide-[#f1f5f9]">
                       {referralsList.map(item => (
-                        <div key={item.id} className="py-3 flex items-start justify-between gap-3">
+                        <div key={item.id} className="py-3 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 sm:gap-3">
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                               <p className="text-xs font-extrabold text-[#0b1e3f]">
@@ -1215,7 +1207,7 @@ export default function ClientDashboardPage() {
                               {item.planName ? ` · Plan: ${item.planName}` : ' · Plan pending'}
                             </p>
                           </div>
-                          <div className="text-right shrink-0 space-y-1">
+                          <div className="sm:text-right shrink-0 flex sm:flex-col items-center sm:items-end justify-between gap-1">
                             <Badge color={item.status === 'credited' ? 'emerald' : item.status === 'cancelled' ? 'red' : 'amber'}>
                               {item.status === 'credited' ? `Credited ${fmtINR(item.rewardPaise)}` : item.status}
                             </Badge>
@@ -1431,9 +1423,9 @@ function ClientUpgradeModal({ currentPlan, clientName, token, onClose, onUpgrade
   )
 }
 
-function MetricCard({ icon: Icon, label, value, sub, accent = 'text-[#0b1e3f]' }) {
+function MetricCard({ icon: Icon, label, value, sub, accent = 'text-[#0b1e3f]', className = '' }) {
   return (
-    <div className="bg-white rounded-2xl border border-[#e2e8f0] p-3.5 sm:p-4 shadow-xs">
+    <div className={`min-w-0 bg-white rounded-2xl border border-[#e2e8f0] p-3.5 sm:p-4 shadow-xs ${className}`}>
       <div className="flex items-center justify-between gap-2 mb-1.5">
         <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-[#64748b] truncate">
           {label}
@@ -1448,9 +1440,9 @@ function MetricCard({ icon: Icon, label, value, sub, accent = 'text-[#0b1e3f]' }
 
 function ProfileRow({ label, value }) {
   return (
-    <div className="flex justify-between gap-3 py-1 border-b border-[#f8fafc] last:border-b-0">
+    <div className="flex flex-wrap sm:flex-nowrap justify-between gap-x-3 gap-y-0.5 py-1.5 border-b border-[#f8fafc] last:border-b-0">
       <span className="text-[#64748b] shrink-0">{label}</span>
-      <span className="text-right text-[#0b1e3f] font-semibold break-all">{value || '—'}</span>
+      <span className="text-right text-[#0b1e3f] font-semibold break-words min-w-0">{value || '—'}</span>
     </div>
   )
 }

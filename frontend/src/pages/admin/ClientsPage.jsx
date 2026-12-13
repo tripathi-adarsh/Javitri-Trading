@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   Search, RefreshCw, Eye, EyeOff, X, CreditCard, Building2, User, UserCheck,
   Upload, FileImage, Loader2, AlertCircle, ChevronRight, ChevronDown, CheckCircle2,
-  Wallet, KeyRound, Copy, Check, Mail, Send, TrendingUp, MoreVertical
+  Wallet, KeyRound, Copy, Check, Mail, Send, TrendingUp, MoreVertical, Gift, Users
 } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
@@ -573,6 +573,17 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
               <Row label="City"       value={detail.city} />
               <Row label="State"      value={detail.state} />
               <Row label="PIN Code"   value={detail.postal_code} />
+              {detail.referredBy?.fullName && (
+                <Row
+                  label="Refer By"
+                  value={
+                    <span className="inline-flex items-center gap-1 font-bold text-[#92400e] bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
+                      {detail.referredBy.fullName}
+                      {detail.referredBy.registrationId ? ` (${detail.referredBy.registrationId})` : ''}
+                    </span>
+                  }
+                />
+              )}
               <Row label="Registered" value={detail.created_at ? new Date(detail.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'} />
             </Section>
 
@@ -617,6 +628,71 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
                       </div>
                     ))}
                   </div>
+                )}
+              </Section>
+            )}
+
+            {/* Referrals & Referral Earnings */}
+            {detail.referralSummary && (
+              <Section icon={Gift} title="Referrals &amp; Earnings">
+                <div className="grid grid-cols-3 gap-2 bg-amber-50/60 p-3 rounded-xl border border-amber-200 text-center">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase text-[#92400e]">Referral Earned</p>
+                    <p className="text-sm font-black text-[#b45309]">{fmtINR(detail.referralSummary.totalEarnedPaise)}</p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-bold uppercase text-[#64748b]">Total Referred</p>
+                    <p className="text-sm font-black text-[#0f172a]">{detail.referralSummary.totalReferred ?? 0}</p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-bold uppercase text-[#065f46]">Credited / Pending</p>
+                    <p className="text-xs font-black text-[#059669] mt-0.5">
+                      {detail.referralSummary.creditedCount ?? 0} / {detail.referralSummary.pendingCount ?? 0}
+                    </p>
+                  </div>
+                </div>
+
+                {detail.referredBy?.fullName && (
+                  <Row
+                    label="Referred By"
+                    value={
+                      <span className="font-bold text-[#92400e]">
+                        {detail.referredBy.fullName}
+                        {detail.referredBy.registrationId ? ` (${detail.referredBy.registrationId})` : ''}
+                      </span>
+                    }
+                  />
+                )}
+
+                {detail.referralSummary.referrals?.length > 0 ? (
+                  <div className="pt-2 border-t border-[#f1f5f9] space-y-1.5 max-h-48 overflow-y-auto">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748b] flex items-center gap-1">
+                      <Users className="h-3 w-3" /> Referred Clients ({detail.referralSummary.referrals.length})
+                    </p>
+                    {detail.referralSummary.referrals.map(ref => (
+                      <div key={ref.id} className="flex items-center justify-between gap-2 text-[11px] py-1.5 px-2.5 rounded-lg bg-[#f8fafc] border border-[#e2e8f0]">
+                        <div className="min-w-0">
+                          <p className="font-bold text-[#0f172a] truncate">
+                            {ref.referredClient?.fullName || 'Referred Client'}
+                            {ref.referredClient?.registrationId ? (
+                              <span className="ml-1.5 font-mono text-[10px] font-semibold text-[#64748b]">
+                                {ref.referredClient.registrationId}
+                              </span>
+                            ) : null}
+                          </p>
+                          <p className="text-[10px] text-[#64748b] truncate">
+                            KYC: <span className="capitalize font-semibold">{(ref.referredClient?.kycStatus || 'not_started').replace(/_/g, ' ')}</span>
+                            {ref.planName ? ` · ${ref.planName}` : ' · Plan pending'}
+                          </p>
+                        </div>
+                        <Badge color={ref.status === 'credited' ? 'emerald' : ref.status === 'cancelled' ? 'red' : 'amber'}>
+                          {ref.status === 'credited' ? `+${fmtINR(ref.rewardPaise)}` : ref.status}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#64748b]">No clients referred yet.</p>
                 )}
               </Section>
             )}
@@ -835,7 +911,27 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
 
             {/* Admin Assign / Change Employee Section */}
             {isAdmin && (
-              <div className="rounded-2xl p-4 bg-[#f8fafc] border border-[#e2e8f0] space-y-3">
+              detail.referred_by_client_id ? (
+                <div className="rounded-2xl p-4 bg-amber-50/70 border border-amber-200 space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#92400e] flex items-center gap-1.5">
+                      <UserCheck className="h-4 w-4 text-[#b45309]" />
+                      <span>Assigned: Admin</span>
+                    </p>
+                    <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-white text-[#b45309] border border-amber-300">
+                      Referral Client
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#78350f]">
+                    This client registered via a referral link
+                    {detail.referredBy?.fullName ? (
+                      <> (Referred by <strong>{detail.referredBy.fullName}</strong>)</>
+                    ) : null}
+                    {' '}and remains assigned to Admin (cannot be assigned to an employee).
+                  </p>
+                </div>
+              ) : (
+                <div className="rounded-2xl p-4 bg-[#f8fafc] border border-[#e2e8f0] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-bold uppercase tracking-wider text-[#0f172a] flex items-center gap-1.5">
                     <UserCheck className="h-4 w-4 text-[#059669]" />
@@ -902,6 +998,7 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
                   </p>
                 )}
               </div>
+              )
             )}
 
             {/* KYC decision panel */}
@@ -1093,6 +1190,8 @@ export default function ClientsPage() {
     c.fullName?.toLowerCase().includes(search.toLowerCase()) ||
     c.email?.toLowerCase().includes(search.toLowerCase()) ||
     c.registrationId?.toLowerCase().includes(search.toLowerCase()) ||
+    c.referredByName?.toLowerCase().includes(search.toLowerCase()) ||
+    c.referredByRegistrationId?.toLowerCase().includes(search.toLowerCase()) ||
     c.mobile?.includes(search)
   )
 
@@ -1157,6 +1256,12 @@ export default function ClientsPage() {
                   <p className="text-[11px] font-mono font-bold text-[#059669]">{c.registrationId}</p>
                   <p className="text-xs text-[#64748b] truncate mt-0.5">{c.email}</p>
                   <p className="text-xs text-[#64748b]">{c.mobile}</p>
+                  {c.referredByName && (
+                    <p className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-[10px] font-bold text-[#92400e]">
+                      <Gift className="h-3 w-3 shrink-0 text-[#b45309]" />
+                      <span className="truncate">Refer by: {c.referredByName}</span>
+                    </p>
+                  )}
                 </div>
                 <ClientActionsDropdown
                   client={c}
@@ -1178,6 +1283,13 @@ export default function ClientsPage() {
                     <>
                       <p className="font-mono font-bold text-[#059669] truncate">{c.employeeCode}</p>
                       <p className="text-[10px] text-[#64748b] truncate">{c.employeeName}</p>
+                    </>
+                  ) : c.isReferredClient || c.referredByName ? (
+                    <>
+                      <p className="font-bold text-[#b45309] truncate">Admin</p>
+                      {c.referredByName && (
+                        <p className="text-[10px] text-[#64748b] truncate">Refer by: {c.referredByName}</p>
+                      )}
                     </>
                   ) : (
                     <p className="text-[#94a3b8]">—</p>
@@ -1247,6 +1359,12 @@ export default function ClientsPage() {
                     <p className="font-bold text-[#0f172a] text-sm">{c.fullName}</p>
                     <p className="text-[11px] text-[#64748b]">{c.email}</p>
                     <p className="text-[11px] text-[#64748b]">{c.mobile}</p>
+                    {c.referredByName && (
+                      <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-[10px] font-bold text-[#92400e]">
+                        <Gift className="h-3 w-3 shrink-0 text-[#b45309]" />
+                        <span>Refer by: {c.referredByName}</span>
+                      </span>
+                    )}
                   </td>
                   <td className="py-4 px-6 font-mono font-bold text-[#059669] text-xs">{c.registrationId}</td>
                   <td className="py-4 px-6">
@@ -1270,6 +1388,13 @@ export default function ClientsPage() {
                       <div>
                         <p className="font-mono text-xs font-bold text-[#059669]">{c.employeeCode}</p>
                         <p className="text-[11px] text-[#64748b]">{c.employeeName}</p>
+                      </div>
+                    ) : c.isReferredClient || c.referredByName ? (
+                      <div>
+                        <p className="text-xs font-bold text-[#b45309]">Referal Client</p>
+                        {c.referredByName && (
+                          <p className="text-[11px] text-[#64748b]">Refer by: {c.referredByName}</p>
+                        )}
                       </div>
                     ) : (
                       <span className="text-[#94a3b8]">—</span>

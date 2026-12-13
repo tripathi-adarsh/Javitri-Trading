@@ -48,27 +48,27 @@ router.get('/:id', authenticate, requireEmployee, [
   param('id').isUUID().withMessage('Invalid client ID'),
 ], validate, ctrl.getClient)
 
-// PATCH /api/v1/clients/:id/kyc-status — admin only
+// PATCH /api/v1/clients/:id/kyc-status — admin
 router.patch('/:id/kyc-status', authenticate, requireAdmin, [
   param('id').isUUID().withMessage('Invalid client ID'),
   body('status').isIn(['in_review', 'verified', 'rejected']).withMessage('Invalid KYC status'),
   body('rejectionReason').optional().trim().isLength({ max: 1000 }),
 ], validate, ctrl.updateKycStatus)
 
-// PATCH /api/v1/clients/:id/assign — admin/super_admin only
+// PATCH /api/v1/clients/:id/assign — admin/super_admin
 router.patch('/:id/assign', authenticate, requireAdmin, [
   param('id').isUUID().withMessage('Invalid client ID'),
   body('employeeId').optional({ nullable: true }).isUUID().withMessage('Invalid employee ID'),
   body('auto').optional().isBoolean(),
 ], validate, ctrl.assignClient)
 
-// PATCH /api/v1/clients/:id/reset-password — admin/super_admin only
+// PATCH /api/v1/clients/:id/reset-password — admin/super_admin 
 router.patch('/:id/reset-password', authenticate, requireAdmin, [
   param('id').isUUID().withMessage('Invalid client ID'),
   body('newPassword').optional({ nullable: true, checkFalsy: true }).isLength({ min: 8 }).withMessage('Password must be at least 8 characters'),
 ], validate, ctrl.resetClientPassword)
 
-// POST /api/v1/clients/:id/send-welcome-email — admin/super_admin only
+// POST /api/v1/clients/:id/send-welcome-email — admin/super_admin
 router.post('/:id/send-welcome-email', authenticate, requireAdmin, [
   param('id').isUUID().withMessage('Invalid client ID'),
   body('recipientEmail').optional({ nullable: true, checkFalsy: true }).isEmail().withMessage('Valid recipient email required'),

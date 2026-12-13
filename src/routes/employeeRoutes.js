@@ -5,7 +5,7 @@ const ctrl   = require('../controllers/employeeController')
 const validate = require('../middleware/validate')
 const { authenticate, requireAdmin, requireEmployee } = require('../middleware/auth')
 
-// GET /api/v1/employees — admin only
+// GET /api/v1/employees — admin
 router.get('/', authenticate, requireAdmin, ctrl.listEmployees)
 
 // GET /api/v1/employees/:id — admin or the employee themselves
@@ -13,7 +13,7 @@ router.get('/:id', authenticate, requireEmployee, [
   param('id').isUUID().withMessage('Invalid employee ID'),
 ], validate, ctrl.getEmployee)
 
-// POST /api/v1/employees — admin only (create new employee)
+// POST /api/v1/employees — admin (create new employee)
 router.post('/', authenticate, requireAdmin, [
   body('firstName').trim().isLength({ min: 2, max: 50 }).withMessage('First name required (2–50 chars)'),
   body('lastName').trim().isLength({ min: 2, max: 50 }).withMessage('Last name required (2–50 chars)'),
@@ -24,12 +24,12 @@ router.post('/', authenticate, requireAdmin, [
   body('state').optional().notEmpty().withMessage('State required'),
 ], validate, ctrl.createEmployee)
 
-// PATCH /api/v1/employees/:id — admin only (update employee info)
+// PATCH /api/v1/employees/:id — admin (update employee info)
 router.patch('/:id', authenticate, requireAdmin, [
   param('id').isUUID().withMessage('Invalid employee ID'),
 ], validate, ctrl.updateEmployee)
 
-// PATCH /api/v1/employees/:id/status — admin only (activate/deactivate)
+// PATCH /api/v1/employees/:id/status — admin (activate/deactivate)
 router.patch('/:id/status', authenticate, requireAdmin, [
   param('id').isUUID().withMessage('Invalid employee ID'),
   body('isActive').isBoolean().withMessage('isActive must be boolean'),

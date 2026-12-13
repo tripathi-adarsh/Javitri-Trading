@@ -191,7 +191,17 @@ export default function InvoicesPage() {
   }, [])
 
   const setField = (key, val) => {
-    setForm(prev => ({ ...prev, [key]: val }))
+    setForm(prev => {
+      const next = { ...prev, [key]: val }
+      if (key === 'clientState') {
+        const trimmed = String(val || '').trim()
+        if (trimmed) {
+          const isOutOfUP = !/uttar\s*pradesh|^up$/i.test(trimmed)
+          next.gstSupplyType = isOutOfUP ? 'inter_state' : 'intra_state'
+        }
+      }
+      return next
+    })
     setFeedback({ type: '', msg: '' })
   }
 

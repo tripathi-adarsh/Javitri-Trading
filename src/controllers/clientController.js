@@ -376,6 +376,7 @@ exports.listClients = async (req, res, next) => {
           attributes: ['employee_code'],
           include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name'] }],
         },
+        { model: Client, as: 'referredByClient', attributes: ['id', 'full_name', 'registration_id'] },
       ],
       limit:   pageSize,
       offset,
@@ -476,7 +477,11 @@ exports.listClients = async (req, res, next) => {
             totalEarningPaise:    Number(totalsMap[c.id]?.totalEarningPaise || 0),
             referralEarningPaise: Number(totalsMap[c.id]?.referralEarningPaise || 0),
             totalWithdrawnPaise:  Number(totalsMap[c.id]?.totalDebitedPaise || 0),
-            referralCode:         c.referral_code || null,
+            referralCode:             c.referral_code || null,
+            referredByClientId:       c.referred_by_client_id || null,
+            referredByName:           c.referredByClient?.full_name || null,
+            referredByRegistrationId: c.referredByClient?.registration_id || null,
+            isReferredClient:         Boolean(c.referred_by_client_id),
             welcomeEmailSentAt:   c.welcome_email_sent_at || null,
             welcomeEmailSent:     Boolean(c.welcome_email_sent_at),
             ...(isAdmin ? {
@@ -527,10 +532,11 @@ exports.getClient = async (req, res, next) => {
           attributes: ['id', 'employee_code'],
           include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name', 'email'] }],
         },
+        { model: Client, as: 'referredByClient', attributes: ['id', 'full_name', 'registration_id', 'referral_code'] },
       ],
     })
 
-    const [planRequests, walletTransactions, allDailyCredits, reservedMap, totalsMap] = await Promise.all([
+    const [planRequests, walletTransactions, allDailyCredits, referralsMade, reservedMap, totalsMap] = await Promise.all([
       ClientPlanRequest.findAll({
         where: { client_id: client.id },
         include: [
@@ -547,6 +553,23 @@ exports.getClient = async (req, res, next) => {
       WalletTransaction.findAll({
         where: { client_id: client.id, source: 'daily_payout', transaction_type: 'credit' },
         attributes: ['plan_request_id', 'credit_date', 'source', 'transaction_type'],
+      }),
+      ClientReferral.findAll({
+        where: { referrer_client_id: client.id },
+        include: [
+          {
+            model: Client,
+            as: 'referredClient',
+            attributes: ['id', 'full_name', 'registration_id', 'mobile', 'status', 'created_at'],
+            include: [{ model: ClientKYC, as: 'kyc', attributes: ['verification_status'] }],
+          },
+          {
+            model: ClientPlanRequest,
+            as: 'planRequest',
+            attributes: ['id', 'request_number', 'plan_name', 'payment_status'],
+          },
+        ],
+        order: [['created_at', 'DESC']],
       }),
       getReservedAmountsByClientIds([client.id]),
       getWalletTotalsByClientIds([client.id]),
@@ -623,6 +646,46 @@ exports.getClient = async (req, res, next) => {
         description: wt.description,
         createdAt: wt.created_at,
       })),
+    }
+
+    const formattedReferrals = (referralsMade || []).map(ref => ({
+      id: ref.id,
+      referralCodeUsed: ref.referral_code_used,
+      status: ref.status,
+      rewardPaise: Number(ref.reward_paise || 0),
+      creditedAt: ref.credited_at,
+      createdAt: ref.created_at,
+      planName: ref.planRequest?.plan_name || null,
+      requestNumber: ref.planRequest?.request_number || null,
+      paymentStatus: ref.planRequest?.payment_status || null,
+      referredClient: ref.referredClient
+        ? {
+            id: ref.referredClient.id,
+            fullName: ref.referredClient.full_name,
+            registrationId: ref.referredClient.registration_id,
+            mobile: ref.referredClient.mobile,
+            status: ref.referredClient.status,
+            kycStatus: ref.referredClient.kyc?.verification_status || 'not_started',
+          }
+        : null,
+    }))
+
+    clientData.referredBy = client.referredByClient
+      ? {
+          id: client.referredByClient.id,
+          fullName: client.referredByClient.full_name,
+          registrationId: client.referredByClient.registration_id,
+          referralCode: client.referredByClient.referral_code || null,
+        }
+      : null
+
+    clientData.referralSummary = {
+      referralCode: client.referral_code || null,
+      totalEarnedPaise: Number(clientTotals.referralEarningPaise || 0),
+      totalReferred: formattedReferrals.length,
+      creditedCount: formattedReferrals.filter(r => r.status === 'credited').length,
+      pendingCount: formattedReferrals.filter(r => r.status === 'pending').length,
+      referrals: formattedReferrals,
     }
 
     if (['admin', 'super_admin'].includes(req.user.role)) {
@@ -886,7 +949,7 @@ exports.sendWelcomeEmail = async (req, res, next) => {
   }
 }
 
-// ── Update KYC status (admin only) ────────────────────────────────────────────
+// ── Update KYC status (adminy) ────────────────────────────────────────────
 
 exports.updateKycStatus = async (req, res, next) => {
   const t = await sequelize.transaction()
@@ -960,13 +1023,20 @@ exports.updateKycStatus = async (req, res, next) => {
   }
 }
 
-// ── Assign client to employee (admin/super_admin only) ────────────────────────
+// ── Assign client to employee (admin/super_admin) ────────────────────────
 
 exports.assignClient = async (req, res, next) => {
   try {
     const { employeeId, auto } = req.body
     const client = await Client.findByPk(req.params.id)
     if (!client) return res.status(404).json({ success: false, message: 'Client not found' })
+
+    if (client.referred_by_client_id && (auto === true || employeeId)) {
+      return res.status(422).json({
+        success: false,
+        message: 'Clients registered via a referral link are managed by Admin and cannot be assigned to an employee.',
+      })
+    }
 
     let resolvedEmployeeId = employeeId || null
     let empRecord = null
@@ -1094,7 +1164,7 @@ exports.uploadKycDocuments = async (req, res, next) => {
   }
 }
 
-// ── Serve a KYC document image (admin only) ────────────────────────────────────
+// ── Serve a KYC document image (admin) ────────────────────────────────────
 
 exports.getKycDocumentImage = async (req, res, next) => {
   try {
