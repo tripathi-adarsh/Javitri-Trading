@@ -4,18 +4,24 @@ const path = require('path')
 const PDFDocument = require('pdfkit')
 
 const COMPANY = {
-  name:      'JAVITRI TRADING SERVICE PRIVATE LIMITED',
-  short:     'Javitri Trading Service Pvt. Ltd.',
-  address:   'Main Bazar, Khakhreru, Fatehpur, Uttar Pradesh - 212656',
-  phone:     '+91 9022487800',
-  email:     'info@javitritrading.com',
-  website:   'www.javitritrading.com',
-  cin:       'U66190GJ2026PTC183862',
-  gstin:     '09AAHCJ6166E1ZD',
-  pan:       'AAHCJ6166E',
-  dpiit:     'DIPP291171',
-  state:     'Uttar Pradesh',
-  stateCode: '09',
+  name:          'JAVITRI TRADING SERVICE PRIVATE LIMITED',
+  short:         'Javitri Trading Service Pvt. Ltd.',
+  address:       'Main Bazar, Khakhreru, Fatehpur, Uttar Pradesh - 212656',
+  phone:         '+91 9022487800',
+  email:         'info@javitritrading.com',
+  website:       'www.javitritrading.com',
+  cin:           'U66190GJ2026PTC183862',
+  gstin:         '09AAHCJ6166E1ZD',
+  pan:           'AAHCJ6166E',
+  dpiit:         'DIPP291171',
+  state:         'Uttar Pradesh',
+  stateCode:     '09',
+  bankName:      'HDFC Bank',
+  accountHolder: 'JAVITRI TRADING SERVICE PRIVATE LIMITED',
+  accountNumber: '50200119474362',
+  ifsc:          'HDFC0004484',
+  branch:        'KHAGA',
+  accountType:   'Current Account',
 }
 
 const ONES = [
@@ -108,7 +114,8 @@ function calculateInvoiceAmounts({
   let igstPaise = 0
 
   if (gstSupplyType === 'inter_state') {
-    igstPaise = totalTaxPaise
+    cgstPaise = Math.floor(totalTaxPaise / 2)
+    igstPaise = totalTaxPaise - cgstPaise
   } else {
     cgstPaise = Math.floor(totalTaxPaise / 2)
     sgstPaise = totalTaxPaise - cgstPaise
@@ -179,9 +186,11 @@ function buildInvoicePdfBuffer(invoice) {
 
       const isGst = invoice.invoice_type === 'gst'
       const isInterState = Number(invoice.igst_paise || 0) > 0 || invoice.gst_supply_type === 'inter_state'
+      const isSplitInterState = isInterState && Number(invoice.cgst_paise || 0) > 0
       const totalTaxPaise = Number(invoice.cgst_paise || 0) + Number(invoice.sgst_paise || 0) + Number(invoice.igst_paise || 0)
       const logoPath = path.join(__dirname, '..', '..', 'frontend', 'public', 'logo.jpeg')
       const signPath = path.join(__dirname, '..', '..', 'frontend', 'public', 'signature.png')
+      const stampPath = path.join(__dirname, '..', '..', 'frontend', 'public', 'stamp.png')
 
       // Clean white A4 canvas
       doc.rect(0, 0, pageW, pageH).fill('#FFFFFF')
@@ -432,7 +441,7 @@ function buildInvoicePdfBuffer(invoice) {
         const taxRowH = 20
         doc.rect(px, leftY, leftColW, taxHdrH).fill(headTint)
         doc.fillColor(navy).font('Helvetica-Bold').fontSize(6.9)
-        if (isInterState) {
+        if (isInterState && !isSplitInterState) {
           doc.text('SAC', px + 6, leftY + 5.5, { width: 44 })
           doc.text('TAXABLE VAL', px + 50, leftY + 5.5, { width: 76, align: 'right' })
           doc.text('IGST (18%)', px + 128, leftY + 5.5, { width: 74, align: 'right' })
@@ -441,13 +450,13 @@ function buildInvoicePdfBuffer(invoice) {
           doc.text('SAC', px + 6, leftY + 5.5, { width: 38 })
           doc.text('TAXABLE', px + 44, leftY + 5.5, { width: 64, align: 'right' })
           doc.text('CGST (9%)', px + 110, leftY + 5.5, { width: 58, align: 'right' })
-          doc.text('SGST (9%)', px + 170, leftY + 5.5, { width: 58, align: 'right' })
+          doc.text(isInterState ? 'IGST (9%)' : 'SGST (9%)', px + 170, leftY + 5.5, { width: 58, align: 'right' })
           doc.text('TOTAL TAX', px + 230, leftY + 5.5, { width: leftColW - 236, align: 'right' })
         }
 
         const rY = leftY + taxHdrH
         doc.fillColor(slate).font('Helvetica').fontSize(7.4)
-        if (isInterState) {
+        if (isInterState && !isSplitInterState) {
           doc.text(invoice.sac_code || '997159', px + 6, rY + 6, { width: 44 })
           doc.text(fmtRs(invoice.base_amount_paise), px + 50, rY + 6, { width: 76, align: 'right' })
           doc.text(fmtRs(invoice.igst_paise), px + 128, rY + 6, { width: 74, align: 'right' })
@@ -457,7 +466,7 @@ function buildInvoicePdfBuffer(invoice) {
           doc.text(invoice.sac_code || '997159', px + 6, rY + 6, { width: 38 })
           doc.text(fmtRs(invoice.base_amount_paise), px + 44, rY + 6, { width: 64, align: 'right' })
           doc.text(fmtRs(invoice.cgst_paise), px + 110, rY + 6, { width: 58, align: 'right' })
-          doc.text(fmtRs(invoice.sgst_paise), px + 170, rY + 6, { width: 58, align: 'right' })
+          doc.text(fmtRs(isInterState ? invoice.igst_paise : invoice.sgst_paise), px + 170, rY + 6, { width: 58, align: 'right' })
           doc.fillColor(ink).font('Helvetica-Bold')
             .text(fmtRs(totalTaxPaise), px + 230, rY + 6, { width: leftColW - 236, align: 'right' })
         }
@@ -489,14 +498,33 @@ function buildInvoicePdfBuffer(invoice) {
         leftY += noteH + 6
       }
 
+      // Company Bank Account Details Box (under left summary)
+      const bankHdrH = 15
+      const bankBoxH = 54
+      doc.rect(px, leftY, leftColW, bankBoxH).fillAndStroke('#FFFFFF', border)
+      doc.rect(px, leftY, leftColW, bankHdrH).fill(headTint)
+      doc.moveTo(px, leftY + bankHdrH).lineTo(px + leftColW, leftY + bankHdrH).lineWidth(0.5).strokeColor(border).stroke()
+      doc.fillColor(navy).font('Helvetica-Bold').fontSize(6.8)
+        .text('COMPANY BANK ACCOUNT DETAILS', px + 9, leftY + 4.5, { width: leftColW - 18, characterSpacing: 0.4 })
+      doc.fillColor(ink).font('Helvetica-Bold').fontSize(7.3)
+        .text(`A/C Holder: ${COMPANY.accountHolder}`, px + 9, leftY + bankHdrH + 5, { width: leftColW - 18 })
+      doc.fillColor(slate).font('Helvetica').fontSize(7.2)
+        .text(`Bank: ${COMPANY.bankName} (${COMPANY.accountType})   |   Branch: ${COMPANY.branch}`, px + 9, leftY + bankHdrH + 16, { width: leftColW - 18 })
+      doc.fillColor(ink).font('Helvetica-Bold').fontSize(7.3)
+        .text(`A/C No.: ${COMPANY.accountNumber}   |   IFSC: ${COMPANY.ifsc}`, px + 9, leftY + bankHdrH + 27, { width: leftColW - 18 })
+      leftY += bankBoxH + 6
+
       // Right side: Totals Card with very light gray GRAND TOTAL bar
       let sy = lowerY + 9
       const sumRows = [
         [isGst ? 'Taxable Amount' : 'Subtotal', fmtRs(invoice.base_amount_paise)],
       ]
       if (isGst) {
-        if (isInterState) {
+        if (isInterState && !isSplitInterState) {
           sumRows.push(['IGST @ 18%', fmtRs(invoice.igst_paise)])
+        } else if (isInterState) {
+          sumRows.push(['CGST @ 9%', fmtRs(invoice.cgst_paise)])
+          sumRows.push(['IGST @ 9%', fmtRs(invoice.igst_paise)])
         } else {
           sumRows.push(['CGST @ 9%', fmtRs(invoice.cgst_paise)])
           sumRows.push(['SGST @ 9%', fmtRs(invoice.sgst_paise)])
@@ -556,13 +584,30 @@ function buildInvoicePdfBuffer(invoice) {
       }
 
       const sigBoxW = (px + iw) - declSplitX
-      const sigCenterY = declBoxY + declHdrH + (declBoxH - declHdrH - 76) / 2
-      if (fs.existsSync(signPath)) {
+      const sigAreaTop = declBoxY + declHdrH + 10
+      const sigAreaH = declBoxH - declHdrH - 54
+      // Draw company circular stamp + new signature inside Authorised Signatory box
+      if (fs.existsSync(stampPath)) {
         try {
-          doc.image(signPath, declSplitX + (sigBoxW - 114) / 2, sigCenterY, { fit: [114, 42] })
+          const stampSize = 62
+          const stampX = declSplitX + (sigBoxW - stampSize) / 2 - 22
+          const stampY = sigAreaTop + Math.max(0, (sigAreaH - stampSize) / 2)
+          doc.save()
+          doc.opacity(0.92)
+          doc.image(stampPath, stampX, stampY, { fit: [stampSize, stampSize] })
+          doc.restore()
         } catch { /* ignore */ }
       }
-      const sigLineY = sigCenterY + 46
+      if (fs.existsSync(signPath)) {
+        try {
+          const signW = 96
+          const signH = 40
+          const signX = declSplitX + (sigBoxW - signW) / 2 + 18
+          const signY = sigAreaTop + Math.max(4, (sigAreaH - signH) / 2 + 4)
+          doc.image(signPath, signX, signY, { fit: [signW, signH] })
+        } catch { /* ignore */ }
+      }
+      const sigLineY = declBoxY + declBoxH - 42
       doc.moveTo(declSplitX + 18, sigLineY).lineTo(px + iw - 18, sigLineY)
         .lineWidth(0.6).strokeColor(border).stroke()
       doc.fillColor(navy).font('Helvetica-Bold').fontSize(8)

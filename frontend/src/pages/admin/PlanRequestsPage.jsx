@@ -325,16 +325,25 @@ function RequestCard({ r, token, onUpdate, isAdmin, employees = [] }) {
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0 sm:ml-3 flex-wrap justify-between sm:justify-end pt-2 sm:pt-0 border-t sm:border-t-0 border-[#f1f5f9]">
-          {r.upgradedFrom && (
+          {Array.isArray(r.upgradeTrack) && r.upgradeTrack.length > 1 ? (
+            <div className="flex items-center gap-1 flex-wrap px-2.5 py-1 rounded-full bg-blue-50/80 border border-blue-200 text-[11px]">
+              {r.upgradeTrack.map((stepItem, idx) => {
+                const isLast = idx === r.upgradeTrack.length - 1
+                return (
+                  <React.Fragment key={stepItem.id}>
+                    <span className={isLast ? 'font-black text-[#1d4ed8]' : 'font-semibold text-[#475569]'}>
+                      {stepItem.planName}
+                    </span>
+                    {!isLast && <ArrowRight className="h-3 w-3 text-[#94a3b8] shrink-0" />}
+                  </React.Fragment>
+                )
+              })}
+            </div>
+          ) : r.upgradedFrom ? (
             <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-[#1d4ed8] border border-blue-200">
               Upgrade from {r.upgradedFrom.planName}
             </span>
-          )}
-          {r.upgradedTo && (
-            <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200">
-              Upgraded → {r.upgradedTo.planName}
-            </span>
-          )}
+          ) : null}
           {r.transactionId && r.paymentStatus === 'pending' && (
             <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-[#92400e] border border-amber-200">
               UTR: {r.transactionId}
@@ -343,6 +352,7 @@ function RequestCard({ r, token, onUpdate, isAdmin, employees = [] }) {
           <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#f8fafc] text-[#0f172a] border border-[#e2e8f0]">
             {r.planName}
           </span>
+          <Badge color={STATUS_COLOR[r.status] || 'gray'}>{r.status}</Badge>
           <Badge color={PAY_COLOR[r.paymentStatus]}>{r.paymentStatus}</Badge>
           {open ? <ChevronUp size={16} className="text-[#64748b]" /> : <ChevronDown size={16} className="text-[#64748b]" />}
         </div>
@@ -418,6 +428,55 @@ function RequestCard({ r, token, onUpdate, isAdmin, employees = [] }) {
               </div>
             )}
           </div>
+
+          {/* Full Upgrade Track (when upgraded 1 or more times) */}
+          {Array.isArray(r.upgradeTrack) && r.upgradeTrack.length > 1 && (
+            <div className="bg-white p-3.5 sm:p-4 rounded-xl border border-blue-200 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-[#0b1e3f]">
+                  Plan Upgrade Track
+                </p>
+                <span className="text-[11px] font-bold text-[#1d4ed8]">
+                  {r.upgradeTrack.map(s => s.planName).join(' → ')}
+                </span>
+              </div>
+              <div className="space-y-2">
+                {r.upgradeTrack.map((stepItem, idx) => {
+                  const isCurrent = idx === r.upgradeTrack.length - 1
+                  return (
+                    <div
+                      key={stepItem.id}
+                      className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 px-3 py-2 rounded-lg border text-xs ${
+                        isCurrent
+                          ? 'bg-blue-50/60 border-blue-200'
+                          : 'bg-[#f8fafc] border-[#e2e8f0]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className={`h-5 w-5 rounded-full text-[10px] font-black flex items-center justify-center shrink-0 ${
+                          isCurrent ? 'bg-[#1d4ed8] text-white' : 'bg-[#e2e8f0] text-[#475569]'
+                        }`}>
+                          {idx + 1}
+                        </span>
+                        <span className="font-extrabold text-[#0b1e3f]">{stepItem.planName}</span>
+                        <span className="font-mono text-[11px] text-[#64748b]">{stepItem.requestNumber}</span>
+                        <Badge color={STATUS_COLOR[stepItem.status] || 'gray'}>
+                          {stepItem.status === 'active' ? 'Active' : stepItem.status}
+                        </Badge>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-[#475569]">
+                        <span>Deal: <strong className="text-[#0b1e3f]">{fmt(stepItem.dealAmount)}</strong></span>
+                        <span>Daily: <strong className="text-[#059669]">{fmt(stepItem.dailyAmount)}</strong></span>
+                        {stepItem.upgradeDifferenceAmount > 0 && (
+                          <span className="text-[#1d4ed8]">Diff Paid: {fmt(stepItem.upgradeDifferenceAmount)}</span>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Admin: manually assign employee */}
           {isAdmin && (

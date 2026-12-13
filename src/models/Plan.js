@@ -84,6 +84,12 @@ const Plan = sequelize.define('Plan', {
     type:      DataTypes.TEXT,
     allowNull: true,
   },
+  referral_bonus_paise: {
+    type:         DataTypes.BIGINT.UNSIGNED,
+    allowNull:    true,
+    defaultValue: null,
+    comment:      'Per-plan referral reward in paise configured by Admin (null/0 = no referral bonus)',
+  },
   terms_version: {
     type:      DataTypes.STRING(20),
     allowNull: true,

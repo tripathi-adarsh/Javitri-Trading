@@ -7,6 +7,7 @@ const { ensureClientUserAccount } = require('../utils/clientAccount')
 const { syncDailyWalletPayouts, getWalletTotalsByClientIds, resolvePlanForPaymentRequest, getPlanWindow, buildPlanWindowContext, toISTDateISO, getIST9AMDate, addDaysISO } = require('../utils/walletService')
 const { resolveFullAccountNumber } = require('../utils/encryption')
 const { buildPayoutLedgerPdfBuffer } = require('../utils/payoutLedgerPdf')
+const { creditReferralBonusIfEligible } = require('../utils/referralService')
 
 // ── Generate a unique request number (REQ-YYYYMMDD-XXXXXX) ───────────────────
 function generateRequestNumber() {
@@ -172,7 +173,7 @@ exports.listPlanRequests = async (req, res, next) => {
     const page     = Math.max(1, parseInt(req.query.page) || 1)
     const pageSize = Math.min(50, parseInt(req.query.pageSize) || 20)
     const offset   = (page - 1) * pageSize
-    const { paymentStatus, status, clientId } = req.query
+    const { paymentStatus, status, clientId, includeHistory } = req.query
 
     const where = {}
     if (paymentStatus) where.payment_status = paymentStatus
@@ -187,6 +188,23 @@ exports.listPlanRequests = async (req, res, next) => {
     }
 
     try { await syncDailyWalletPayouts() } catch { /* auto-complete expired 3-month plans */ }
+
+    // By default, consolidate upgrade chains so each chain shows a single row (the latest plan)
+    // with its complete upgrade track (e.g. Plan 1 -> Plan 3 -> Plan 4).
+    if (includeHistory !== 'true') {
+      const supersededRows = await ClientPlanRequest.findAll({
+        where: {
+          upgraded_from_request_id: { [Op.ne]: null },
+          status: { [Op.ne]: 'cancelled' },
+        },
+        attributes: ['upgraded_from_request_id'],
+      })
+      const supersededIds = [...new Set(supersededRows.map(x => x.upgraded_from_request_id).filter(Boolean))]
+      where.upgraded_to_request_id = null
+      if (supersededIds.length > 0) {
+        where.id = { [Op.notIn]: supersededIds }
+      }
+    }
 
     const { count, rows } = await ClientPlanRequest.findAndCountAll({
       where,
@@ -222,8 +240,14 @@ exports.listPlanRequests = async (req, res, next) => {
     const [allClientPlans, allDailyCredits] = clientIds.length
       ? await Promise.all([
           ClientPlanRequest.findAll({
-            where: { client_id: clientIds, payment_status: 'success' },
-            attributes: ['id', 'client_id', 'upgraded_from_request_id', 'payment_marked_at', 'wallet_start_date', 'updated_at', 'created_at'],
+            where: { client_id: clientIds },
+            attributes: [
+              'id', 'client_id', 'request_number', 'plan_slug', 'plan_name',
+              'deal_amount', 'daily_amount', 'payment_amount', 'upgrade_difference_amount',
+              'payment_status', 'status', 'upgraded_from_request_id', 'upgraded_to_request_id',
+              'upgraded_at', 'payment_marked_at', 'wallet_start_date', 'wallet_end_date',
+              'transaction_id', 'updated_at', 'created_at',
+            ],
           }),
           WalletTransaction.findAll({
             where: { client_id: clientIds, source: 'daily_payout', transaction_type: 'credit' },
@@ -231,7 +255,35 @@ exports.listPlanRequests = async (req, res, next) => {
           }),
         ])
       : [[], []]
-    const windowCtx = buildPlanWindowContext(allClientPlans, allDailyCredits)
+    const allPlansById = new Map(allClientPlans.map(p => [p.id, p]))
+    const paidClientPlans = allClientPlans.filter(p => p.payment_status === 'success')
+    const windowCtx = buildPlanWindowContext(paidClientPlans, allDailyCredits)
+
+    function buildUpgradeTrack(reqRow) {
+      const chain = []
+      const visited = new Set()
+      let cursor = reqRow
+      while (cursor && !visited.has(cursor.id)) {
+        visited.add(cursor.id)
+        chain.unshift({
+          id:                      cursor.id,
+          requestNumber:           cursor.request_number,
+          planSlug:                cursor.plan_slug,
+          planName:                cursor.plan_name,
+          dealAmount:              cursor.deal_amount,
+          dailyAmount:             cursor.daily_amount,
+          paymentAmount:           cursor.payment_amount,
+          upgradeDifferenceAmount: cursor.upgrade_difference_amount ? Number(cursor.upgrade_difference_amount) : null,
+          paymentStatus:           cursor.payment_status,
+          status:                  cursor.status,
+          paymentMarkedAt:         cursor.payment_marked_at,
+          upgradedAt:              cursor.upgraded_at,
+          createdAt:               cursor.created_at,
+        })
+        cursor = cursor.upgraded_from_request_id ? allPlansById.get(cursor.upgraded_from_request_id) : null
+      }
+      return chain
+    }
 
     res.json({
       success: true,
@@ -296,6 +348,7 @@ exports.listPlanRequests = async (req, res, next) => {
               paymentStatus: r.upgradedTo.payment_status,
               upgradedAt:    r.upgradedTo.upgraded_at,
             } : null,
+            upgradeTrack: buildUpgradeTrack(r),
             assignedEmployeeId:   r.assigned_employee_id,
             assignedEmployeeCode: r.assignedEmployee?.employee_code,
             assignedEmployeeName: r.assignedEmployee?.user
@@ -498,6 +551,19 @@ async function performPlanUpgrade({
 
     await t.commit()
 
+    if (markPaymentSuccess) {
+      try {
+        await creditReferralBonusIfEligible({
+          referredClientId: oldReq.client_id,
+          planRequestId: newReq.id,
+          actorUserId,
+          req,
+        })
+      } catch (refErr) {
+        console.warn('⚠ Referral bonus trigger on plan upgrade failed:', refErr.message)
+      }
+    }
+
     await audit({
       actorUserId,
       action:      markPaymentSuccess ? 'PLAN_UPGRADED' : 'PLAN_UPGRADE_REQUESTED',
@@ -583,6 +649,20 @@ exports.markPayment = async (req, res, next) => {
 
       await t.commit()
 
+      let referralCredit = null
+      if (paymentStatus === 'success') {
+        try {
+          referralCredit = await creditReferralBonusIfEligible({
+            referredClientId: r.client_id,
+            planRequestId: r.id,
+            actorUserId: req.userId,
+            req,
+          })
+        } catch (refErr) {
+          console.warn('⚠ Referral bonus trigger on markPayment failed:', refErr.message)
+        }
+      }
+
       await audit({
         actorUserId: req.userId,
         action:      `PLAN_PAYMENT_${paymentStatus.toUpperCase()}`,
@@ -592,7 +672,11 @@ exports.markPayment = async (req, res, next) => {
         req,
       })
 
-      res.json({ success: true, message: `Payment marked as ${paymentStatus}`, data: { paymentStatus } })
+      res.json({
+        success: true,
+        message: `Payment marked as ${paymentStatus}`,
+        data: { paymentStatus, referralCredited: Boolean(referralCredit?.credited) },
+      })
     } catch (innerErr) {
       if (!t.finished) await t.rollback()
       throw innerErr

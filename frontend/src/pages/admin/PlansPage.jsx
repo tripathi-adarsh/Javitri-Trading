@@ -39,12 +39,22 @@ export default function AdminPlansPage() {
     if (!editing) return
     setSaving(true)
     try {
+      const rawRef = editing.referral_bonus_inr
+      const referralBonusINR = rawRef !== undefined && rawRef !== null && String(rawRef).trim() !== ''
+        ? Number(rawRef)
+        : null
+      if (referralBonusINR !== null && (!Number.isFinite(referralBonusINR) || referralBonusINR < 0)) {
+        alert('Referral amount must be 0 or a positive number')
+        setSaving(false)
+        return
+      }
       await api.admin.plans.update(editing.id, {
         associatedValueType:  editing.associated_value_type,
         associatedValueLabel: editing.associated_value_label,
         complianceStatus:     editing.compliance_status,
         isActive:             editing.is_active,
         riskDisclosure:       editing.risk_disclosure,
+        referralBonusINR,
       }, token)
       setEditing(null)
       fetchPlans()
@@ -60,7 +70,7 @@ export default function AdminPlansPage() {
         <div>
           <h1 className="text-2xl font-extrabold text-[#0f172a] tracking-tight">Investment Plans Configuration</h1>
           <p className="text-sm text-[#64748b] font-medium mt-1">
-            Configure investment plans, fee parameters, and statutory risk disclosures
+            Configure investment plans, per-plan referral rewards, fee parameters, and statutory risk disclosures
           </p>
         </div>
         <Button variant="secondary" size="md" onClick={fetchPlans}>
@@ -95,13 +105,26 @@ export default function AdminPlansPage() {
                       Associated Value: <span className="text-[#059669] font-bold">{fmt(plan.associated_value_paise)}</span>
                       {' '}<Badge color={vtInfo.color} className="ml-1.5">{vtInfo.label}</Badge>
                     </span>
+                    <span>
+                      Referral Amount:{' '}
+                      <span className={Number(plan.referral_bonus_paise || 0) > 0 ? 'text-[#b45309] font-extrabold' : 'text-[#94a3b8] font-semibold'}>
+                        {Number(plan.referral_bonus_paise || 0) > 0 ? fmt(plan.referral_bonus_paise) : 'Not Set'}
+                      </span>
+                    </span>
                     {plan.associated_value_label && (
                       <span>Display Tag: <span className="text-[#0f172a] font-semibold">{plan.associated_value_label}</span></span>
                     )}
                   </div>
                 </div>
                 {!isEditingThis && (
-                  <Button size="sm" variant="secondary" onClick={() => setEditing({ ...plan })}>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setEditing({
+                      ...plan,
+                      referral_bonus_inr: plan.referral_bonus_paise ? String(Number(plan.referral_bonus_paise) / 100) : '',
+                    })}
+                  >
                     <Edit2 className="h-3.5 w-3.5" /> Configure Plan
                   </Button>
                 )}
@@ -165,6 +188,20 @@ export default function AdminPlansPage() {
                     {(editing.associated_value_type === 'not_configured' || editing.compliance_status !== 'approved') && (
                       <span className="text-xs text-amber-600 font-semibold">Requires value type & approval first</span>
                     )}
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-[#475569] mb-1.5">
+                      Referral Amount (₹) for this Plan
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={editing.referral_bonus_inr ?? ''}
+                      onChange={e => setEditing(prev => ({ ...prev, referral_bonus_inr: e.target.value }))}
+                      placeholder="Enter referral amount in ₹ (blank or 0 = no bonus)"
+                      className="w-full px-3.5 py-2.5 bg-white border border-[#cbd5e1] rounded-xl text-xs font-bold text-[#0f172a] focus:outline-none focus:border-[#059669]"
+                    />
                   </div>
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-bold uppercase tracking-wider text-[#475569] mb-1.5">

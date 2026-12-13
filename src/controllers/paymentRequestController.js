@@ -7,6 +7,7 @@ const {
   ClientKYC,
   ClientBankAccount,
   ClientPlanRequest,
+  ClientReferral,
   DailyPayout,
   PaymentRequest,
   WalletTransaction,
@@ -15,6 +16,7 @@ const {
 } = require('../models/index')
 const { audit } = require('../utils/auditLogger')
 const { resolveFullPan, resolveFullAccountNumber } = require('../utils/encryption')
+const { ensureClientReferralCode, getPlanReferralRewards } = require('../utils/referralService')
 const {
   toISTDateISO,
   getPlanWindow,
@@ -100,8 +102,9 @@ exports.getMyProfile = async (req, res, next) => {
     // Ensure any due 9:00 AM IST daily payouts are credited before reading balance
     await syncDailyWalletPayouts({ clientId: client.id })
     client = await findClientForUser(req.user)
+    const referralCode = await ensureClientReferralCode(client)
 
-    const [planRequests, paymentRequests, walletTransactions, allDailyCredits] = await Promise.all([
+    const [planRequests, paymentRequests, walletTransactions, allDailyCredits, referralsMade, allPlanRewards] = await Promise.all([
       ClientPlanRequest.findAll({
         where: { client_id: client.id },
         include: [
@@ -145,6 +148,24 @@ exports.getMyProfile = async (req, res, next) => {
         where: { client_id: client.id, source: 'daily_payout', transaction_type: 'credit' },
         attributes: ['plan_request_id', 'credit_date', 'source', 'transaction_type'],
       }),
+      ClientReferral.findAll({
+        where: { referrer_client_id: client.id },
+        include: [
+          {
+            model: Client,
+            as: 'referredClient',
+            attributes: ['id', 'full_name', 'registration_id', 'status', 'created_at'],
+            include: [{ model: ClientKYC, as: 'kyc', attributes: ['verification_status'] }],
+          },
+          {
+            model: ClientPlanRequest,
+            as: 'planRequest',
+            attributes: ['id', 'request_number', 'plan_name', 'payment_status'],
+          },
+        ],
+        order: [['created_at', 'DESC']],
+      }),
+      getPlanReferralRewards({ activeOnly: true }),
     ])
 
     const windowCtx = {
@@ -300,7 +321,26 @@ exports.getMyProfile = async (req, res, next) => {
       totalCreditedPaise: 0,
       totalDebitedPaise: 0,
       totalEarningPaise: 0,
+      referralEarningPaise: 0,
     }
+
+    const formattedReferrals = (referralsMade || []).map(ref => ({
+      id:               ref.id,
+      referralCodeUsed: ref.referral_code_used,
+      status:           ref.status,
+      rewardPaise:      Number(ref.reward_paise || 0),
+      creditedAt:       ref.credited_at,
+      createdAt:        ref.created_at,
+      referredClient: ref.referredClient ? {
+        id:             ref.referredClient.id,
+        fullName:       ref.referredClient.full_name,
+        registrationId: ref.referredClient.registration_id,
+        status:         ref.referredClient.status,
+        kycStatus:      ref.referredClient.kyc?.verification_status || 'not_started',
+      } : null,
+      planName:      ref.planRequest?.plan_name || null,
+      requestNumber: ref.planRequest?.request_number || null,
+    }))
 
     const formattedWalletTransactions = walletTransactions.map(wt => ({
       id: wt.id,
@@ -378,8 +418,18 @@ exports.getMyProfile = async (req, res, next) => {
           totalCreditedPaise: walletTotals.totalCreditedPaise,
           totalDebitedPaise: walletTotals.totalDebitedPaise,
           totalEarningPaise: walletTotals.totalEarningPaise,
+          referralEarningPaise: walletTotals.referralEarningPaise || 0,
           ...schedule,
           transactions: formattedWalletTransactions,
+        },
+        referral: {
+          referralCode,
+          planRewards:            (allPlanRewards || []).filter(p => p.referralBonusPaise > 0),
+          totalEarnedPaise:       walletTotals.referralEarningPaise || 0,
+          totalReferred:          formattedReferrals.length,
+          creditedCount:          formattedReferrals.filter(r => r.status === 'credited').length,
+          pendingCount:           formattedReferrals.filter(r => r.status === 'pending').length,
+          referrals:              formattedReferrals,
         },
         eligibility: {
           kycVerified,

@@ -81,6 +81,11 @@ export default function CreateEmployeeModal({ token, onClose, onCreated }) {
                   <p className="text-xs text-[#64748b]">
                     Code: <span className="font-mono font-bold text-[#1d4ed8]">{created.employee?.employeeCode}</span>
                   </p>
+                  {created.linkedExistingClient && (
+                    <p className="text-[11px] font-semibold text-[#059669] mt-1">
+                      Linked to existing client account (same email &amp; mobile work for both Employee &amp; Client portals).
+                    </p>
+                  )}
                 </div>
               </div>
 

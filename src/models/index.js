@@ -20,6 +20,8 @@ const PaymentRequest     = require('./PaymentRequest')
 const KycDocumentFile    = require('./KycDocumentFile')
 const WalletTransaction  = require('./WalletTransaction')
 const Invoice            = require('./Invoice')
+const AppSetting         = require('./AppSetting')
+const ClientReferral     = require('./ClientReferral')
 
 // ── User ↔ Employee ───────────────────────────────────────────────────────────
 User.hasOne(Employee,     { foreignKey: 'user_id', as: 'employeeProfile' })
@@ -141,6 +143,15 @@ Invoice.belongsTo(ClientPlanRequest, { foreignKey: 'plan_request_id', as: 'planR
 User.hasMany(Invoice,              { foreignKey: 'created_by_user_id', as: 'createdInvoices' })
 Invoice.belongsTo(User,            { foreignKey: 'created_by_user_id', as: 'createdBy' })
 
+// ── Client ↔ ClientReferral ──────────────────────────────────────────────────
+Client.belongsTo(Client,           { foreignKey: 'referred_by_client_id', as: 'referredByClient' })
+Client.hasMany(Client,             { foreignKey: 'referred_by_client_id', as: 'referredClients' })
+Client.hasMany(ClientReferral,     { foreignKey: 'referrer_client_id',    as: 'referralsMade' })
+ClientReferral.belongsTo(Client,   { foreignKey: 'referrer_client_id',    as: 'referrer' })
+ClientReferral.belongsTo(Client,   { foreignKey: 'referred_client_id',    as: 'referredClient' })
+ClientReferral.belongsTo(ClientPlanRequest, { foreignKey: 'plan_request_id', as: 'planRequest' })
+ClientReferral.belongsTo(WalletTransaction, { foreignKey: 'wallet_transaction_id', as: 'walletTransaction' })
+
 module.exports = {
   sequelize,
   User,
@@ -163,4 +174,6 @@ module.exports = {
   KycDocumentFile,
   WalletTransaction,
   Invoice,
+  AppSetting,
+  ClientReferral,
 }

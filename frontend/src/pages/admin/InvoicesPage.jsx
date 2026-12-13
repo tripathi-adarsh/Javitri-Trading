@@ -9,18 +9,24 @@ import { api } from '../../utils/api.js'
 import { useTrading } from '../../context/TradingContext.jsx'
 
 const CO = {
-  name:      'JAVITRI TRADING SERVICE PRIVATE LIMITED',
-  short:     'Javitri Trading Service Pvt. Ltd.',
-  address:   'Main Bazar, Khakhreru, Fatehpur, Uttar Pradesh – 212656',
-  phone:     '+91 9022487800',
-  email:     'info@javitritrading.com',
-  website:   'www.javitritrading.com',
-  cin:       'U66190GJ2026PTC183862',
-  gstin:     '09AAHCJ6166E1ZD',
-  pan:       'AAHCJ6166E',
-  dpiit:     'DIPP291171',
-  state:     'Uttar Pradesh',
-  stateCode: '09',
+  name:          'JAVITRI TRADING SERVICE PRIVATE LIMITED',
+  short:         'Javitri Trading Service Pvt. Ltd.',
+  address:       'Main Bazar, Khakhreru, Fatehpur, Uttar Pradesh – 212656',
+  phone:         '+91 9022487800',
+  email:         'info@javitritrading.com',
+  website:       'www.javitritrading.com',
+  cin:           'U66190GJ2026PTC183862',
+  gstin:         '09AAHCJ6166E1ZD',
+  pan:           'AAHCJ6166E',
+  dpiit:         'DIPP291171',
+  state:         'Uttar Pradesh',
+  stateCode:     '09',
+  bankName:      'HDFC Bank',
+  accountHolder: 'JAVITRI TRADING SERVICE PRIVATE LIMITED',
+  accountNumber: '50200119474362',
+  ifsc:          'HDFC0004484',
+  branch:        'KHAGA',
+  accountType:   'Current Account',
 }
 
 const ONES = [
@@ -108,7 +114,8 @@ function calcPreviewAmounts({ amountINR, invoiceType, taxMode, gstSupplyType }) 
   let sgstPaise = 0
   let igstPaise = 0
   if (gstSupplyType === 'inter_state') {
-    igstPaise = taxPaise
+    cgstPaise = Math.floor(taxPaise / 2)
+    igstPaise = taxPaise - cgstPaise
   } else {
     cgstPaise = Math.floor(taxPaise / 2)
     sgstPaise = taxPaise - cgstPaise
@@ -463,7 +470,7 @@ export default function InvoicesPage() {
                   className="w-full rounded-lg px-2.5 py-2 text-xs font-semibold"
                 >
                   <option value="intra_state">Intra-State (CGST 9% + SGST 9%)</option>
-                  <option value="inter_state">Inter-State (IGST 18%)</option>
+                  <option value="inter_state">Inter-State (CGST 9% + IGST 9%)</option>
                 </select>
               </div>
             </div>
@@ -793,14 +800,10 @@ export default function InvoicesPage() {
                         <tr>
                           <th className="py-1.5 px-2 text-left">SAC</th>
                           <th className="py-1.5 px-2 text-right">Taxable</th>
-                          {form.gstSupplyType === 'inter_state' ? (
-                            <th className="py-1.5 px-2 text-right">IGST (18%)</th>
-                          ) : (
-                            <>
-                              <th className="py-1.5 px-2 text-right">CGST (9%)</th>
-                              <th className="py-1.5 px-2 text-right">SGST (9%)</th>
-                            </>
-                          )}
+                          <th className="py-1.5 px-2 text-right">CGST (9%)</th>
+                          <th className="py-1.5 px-2 text-right">
+                            {form.gstSupplyType === 'inter_state' ? 'IGST (9%)' : 'SGST (9%)'}
+                          </th>
                           <th className="py-1.5 px-2 text-right">Total Tax</th>
                         </tr>
                       </thead>
@@ -808,14 +811,10 @@ export default function InvoicesPage() {
                         <tr className="text-[#334155]">
                           <td className="py-1.5 px-2 font-mono">{form.sacCode || '997159'}</td>
                           <td className="py-1.5 px-2 text-right">{fmtINR(preview.basePaise)}</td>
-                          {form.gstSupplyType === 'inter_state' ? (
-                            <td className="py-1.5 px-2 text-right">{fmtINR(preview.igstPaise)}</td>
-                          ) : (
-                            <>
-                              <td className="py-1.5 px-2 text-right">{fmtINR(preview.cgstPaise)}</td>
-                              <td className="py-1.5 px-2 text-right">{fmtINR(preview.sgstPaise)}</td>
-                            </>
-                          )}
+                          <td className="py-1.5 px-2 text-right">{fmtINR(preview.cgstPaise)}</td>
+                          <td className="py-1.5 px-2 text-right">
+                            {fmtINR(form.gstSupplyType === 'inter_state' ? preview.igstPaise : preview.sgstPaise)}
+                          </td>
                           <td className="py-1.5 px-2 text-right font-bold text-[#0f172a]">
                             {fmtINR(preview.cgstPaise + preview.sgstPaise + preview.igstPaise)}
                           </td>
@@ -838,6 +837,17 @@ export default function InvoicesPage() {
                     <p className="text-[11px] text-[#334155] mt-0.5">{form.notes.trim()}</p>
                   </div>
                 )}
+
+                <div className="border border-[#cbd5e1] overflow-hidden">
+                  <div className="px-3 py-1 bg-[#f1f5f9] border-b border-[#cbd5e1]">
+                    <p className="text-[9px] font-bold uppercase tracking-wider text-[#0b1e3f]">Company Bank Account Details</p>
+                  </div>
+                  <div className="px-3 py-2 text-[10px] space-y-0.5 text-[#334155]">
+                    <p className="font-bold text-[#0f172a]">A/C Holder: {CO.accountHolder}</p>
+                    <p>Bank: {CO.bankName} ({CO.accountType}) · Branch: {CO.branch}</p>
+                    <p className="font-mono font-bold text-[#0b1e3f]">A/C No.: {CO.accountNumber} · IFSC: {CO.ifsc}</p>
+                  </div>
+                </div>
               </div>
 
               <div className="lg:col-span-5 border border-[#cbd5e1] text-xs">
@@ -846,21 +856,17 @@ export default function InvoicesPage() {
                     <span>{isGst ? 'Taxable Amount' : 'Subtotal'}</span>
                     <span className="font-bold text-[#0f172a]">{fmtINR(preview.basePaise)}</span>
                   </div>
-                  {isGst && form.gstSupplyType === 'inter_state' && (
-                    <div className="flex justify-between text-[#64748b]">
-                      <span>IGST @ 18%</span>
-                      <span className="font-bold text-[#0f172a]">{fmtINR(preview.igstPaise)}</span>
-                    </div>
-                  )}
-                  {isGst && form.gstSupplyType !== 'inter_state' && (
+                  {isGst && (
                     <>
                       <div className="flex justify-between text-[#64748b]">
                         <span>CGST @ 9%</span>
                         <span className="font-bold text-[#0f172a]">{fmtINR(preview.cgstPaise)}</span>
                       </div>
                       <div className="flex justify-between text-[#64748b]">
-                        <span>SGST @ 9%</span>
-                        <span className="font-bold text-[#0f172a]">{fmtINR(preview.sgstPaise)}</span>
+                        <span>{form.gstSupplyType === 'inter_state' ? 'IGST @ 9%' : 'SGST @ 9%'}</span>
+                        <span className="font-bold text-[#0f172a]">
+                          {fmtINR(form.gstSupplyType === 'inter_state' ? preview.igstPaise : preview.sgstPaise)}
+                        </span>
                       </div>
                     </>
                   )}
@@ -898,7 +904,10 @@ export default function InvoicesPage() {
                   </p>
                 </div>
                 <div className="p-3 flex-1 flex flex-col items-center justify-center text-center">
-                  <img src="/signature.png" alt="Authorised Signatory" className="h-11 object-contain mb-1" />
+                  <div className="flex items-center justify-center gap-2 mb-1.5">
+                    <img src="/stamp.png" alt="Company Stamp" className="h-16 w-16 object-contain opacity-90" />
+                    <img src="/signature.png" alt="Authorised Signatory" className="h-12 max-w-[110px] object-contain" />
+                  </div>
                   <div className="w-36 border-t border-[#cbd5e1] pt-1.5">
                     <p className="text-[11px] font-bold text-[#0b1e3f]">For {CO.short}</p>
                     <p className="text-[10px] text-[#64748b]">Authorised Signatory</p>

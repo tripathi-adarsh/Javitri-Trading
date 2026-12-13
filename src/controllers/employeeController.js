@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs')
 const { Op } = require('sequelize')
 const { sequelize, User, Employee, Client, ClientPlanRequest } = require('../models/index')
 const { audit } = require('../utils/auditLogger')
+const { safeEncrypt } = require('../utils/encryption')
 
 async function getEmployeeSalesStats(employeeIds = null) {
   const idSet = Array.isArray(employeeIds) ? new Set(employeeIds) : null
@@ -212,33 +213,125 @@ exports.createEmployee = async (req, res, next) => {
       bankAccountHolder, bankName, bankAccountNumber, bankIfscCode,
     } = req.body
 
-    // Check for duplicate email / phone
-    const [byEmail, byPhone] = await Promise.all([
-      User.findOne({ where: { email: email.toLowerCase() }, transaction: t }),
-      User.findOne({ where: { phone },                       transaction: t }),
-    ])
-    if (byEmail) { await t.rollback(); return res.status(409).json({ success: false, message: 'Email already in use' }) }
-    if (byPhone) { await t.rollback(); return res.status(409).json({ success: false, message: 'Phone already in use' }) }
+    const cleanEmail = email.toLowerCase().trim()
+    const cleanPhone = phone.trim()
 
-    // Generate a temporary password — admin must reset this
+    // Check if email or phone already exists on a User record
+    const [byEmail, byPhone] = await Promise.all([
+      User.findOne({ where: { email: cleanEmail }, transaction: t }),
+      User.findOne({ where: { phone: cleanPhone }, transaction: t }),
+    ])
+
+    if (byEmail && byPhone && byEmail.id !== byPhone.id) {
+      await t.rollback()
+      return res.status(409).json({
+        success: false,
+        message: 'Email and mobile number belong to two different existing accounts',
+      })
+    }
+
+    const existingUser = byEmail || byPhone
+    // Generate a temporary password — admin must share/reset this
     const tempPassword = `JVT@${Date.now().toString(36).toUpperCase()}`
     const cleanPan = panNumber?.trim() ? panNumber.trim().toUpperCase() : null
 
-    const user = await User.create({
-      first_name:          firstName.trim(),
-      last_name:           lastName.trim(),
-      email:               email.toLowerCase().trim(),
-      phone,
-      dob:                 dob || '1990-01-01',
-      pan:                 cleanPan || `EMPLO${require('crypto').randomBytes(2).toString('hex').toUpperCase()}E`,
-      city:                city?.trim() || 'Surat',
-      state:               state || 'gj',
-      annual_income:       'not_specified',
-      trading_experience:  'not_specified',
-      password_hash:       tempPassword,  // will be hashed by beforeCreate hook
-      role:                'employee',
-      email_verified:      false,
-    }, { transaction: t })
+    let user
+    let linkedExistingClient = false
+
+    if (existingUser) {
+      const existingEmployee = await Employee.findOne({
+        where: { user_id: existingUser.id },
+        transaction: t,
+      })
+      if (existingEmployee) {
+        await t.rollback()
+        return res.status(409).json({
+          success: false,
+          message: 'An employee already exists with this email or mobile number',
+        })
+      }
+
+      if (['admin', 'super_admin'].includes(existingUser.role)) {
+        await t.rollback()
+        return res.status(409).json({
+          success: false,
+          message: 'Email or mobile number belongs to an Admin account',
+        })
+      }
+
+      if (cleanPan && cleanPan !== existingUser.pan) {
+        const panOwner = await User.findOne({
+          where: { pan: cleanPan, id: { [Op.ne]: existingUser.id } },
+          transaction: t,
+        })
+        if (panOwner) {
+          await t.rollback()
+          return res.status(409).json({
+            success: false,
+            message: 'PAN number is already in use by another account',
+          })
+        }
+      }
+
+      const clientProfile = await Client.findOne({
+        where: {
+          [Op.or]: [
+            { email: cleanEmail },
+            { mobile: cleanPhone },
+            ...(existingUser.email ? [{ email: existingUser.email.toLowerCase().trim() }] : []),
+            ...(existingUser.phone ? [{ mobile: existingUser.phone.trim() }] : []),
+          ],
+        },
+        transaction: t,
+      })
+      linkedExistingClient = Boolean(clientProfile || existingUser.role === 'client')
+
+      // Reuse the existing User record so the same email & mobile work for both Client & Employee
+      await existingUser.update({
+        first_name:               firstName.trim(),
+        last_name:                lastName.trim(),
+        email:                    cleanEmail,
+        phone:                    cleanPhone,
+        dob:                      dob || existingUser.dob || '1990-01-01',
+        pan:                      cleanPan || existingUser.pan,
+        city:                     city?.trim() || existingUser.city || 'Surat',
+        state:                    state || existingUser.state || 'gj',
+        password_hash:            tempPassword, // hashed by beforeUpdate hook
+        encrypted_login_password: safeEncrypt(tempPassword),
+        role:                     'employee',
+        is_active:                true,
+      }, { transaction: t })
+
+      user = existingUser
+    } else {
+      if (cleanPan) {
+        const panOwner = await User.findOne({ where: { pan: cleanPan }, transaction: t })
+        if (panOwner) {
+          await t.rollback()
+          return res.status(409).json({
+            success: false,
+            message: 'PAN number is already in use by another account',
+          })
+        }
+      }
+
+      user = await User.create({
+        first_name:               firstName.trim(),
+        last_name:                lastName.trim(),
+        email:                    cleanEmail,
+        phone:                    cleanPhone,
+        dob:                      dob || '1990-01-01',
+        pan:                      cleanPan || `EMPLO${require('crypto').randomBytes(2).toString('hex').toUpperCase()}E`,
+        city:                     city?.trim() || 'Surat',
+        state:                    state || 'gj',
+        annual_income:            'not_specified',
+        trading_experience:       'not_specified',
+        password_hash:            tempPassword,  // will be hashed by beforeCreate hook
+        encrypted_login_password: safeEncrypt(tempPassword),
+        role:                     'employee',
+        email_verified:           false,
+      }, { transaction: t })
+    }
 
     const employeeCode = await generateEmployeeCode(t)
 
@@ -272,15 +365,18 @@ exports.createEmployee = async (req, res, next) => {
       action:      'EMPLOYEE_CREATED',
       entityType:  'employee',
       entityId:    employee.id,
-      metadata:    { employeeCode, email: user.email },
+      metadata:    { employeeCode, email: user.email, linkedExistingClient },
       req,
     })
 
     res.status(201).json({
       success: true,
-      message: 'Employee created successfully. Temporary password has been generated — share it securely with the employee.',
+      message: linkedExistingClient
+        ? 'Employee created successfully and linked to the existing client account. Temporary password has been generated — share it securely with the employee.'
+        : 'Employee created successfully. Temporary password has been generated — share it securely with the employee.',
       data: {
         employee: formatEmployee(employee),
+        linkedExistingClient,
         // Temporary password returned ONCE — must be changed on first login.
         // IMPORTANT: In production, deliver this via secure email instead of API response.
         // This is only acceptable when email service is not yet configured.

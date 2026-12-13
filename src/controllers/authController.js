@@ -1,8 +1,31 @@
 'use strict'
 const jwt      = require('jsonwebtoken')
 const bcrypt   = require('bcryptjs')
-const { User } = require('../models/index')
+const { Op }   = require('sequelize')
+const { User, Client } = require('../models/index')
 const { safeEncrypt } = require('../utils/encryption')
+
+async function buildAuthUserPayload(user) {
+  const safeUser = user.toSafeJSON()
+  const cleanEmail = user.email?.toLowerCase().trim()
+  const cleanPhone = user.phone?.trim()
+  const conds = []
+  if (cleanEmail) conds.push({ email: cleanEmail })
+  if (cleanPhone) conds.push({ mobile: cleanPhone })
+
+  const linkedClient = conds.length
+    ? await Client.findOne({
+        where: { [Op.or]: conds },
+        attributes: ['id', 'registration_id'],
+      })
+    : null
+
+  return {
+    ...safeUser,
+    hasClientProfile: Boolean(linkedClient),
+    clientRegistrationId: linkedClient?.registration_id || null,
+  }
+}
 
 // ── Token helpers ─────────────────────────────────────────────────────────────
 
@@ -119,7 +142,7 @@ exports.login = async (req, res, next) => {
       .json({
         success: true,
         message: 'Login successful',
-        data: { user: user.toSafeJSON(), accessToken },
+        data: { user: await buildAuthUserPayload(user), accessToken },
       })
   } catch (err) {
     next(err)
@@ -188,7 +211,7 @@ exports.me = async (req, res, next) => {
   try {
     const user = await User.findByPk(req.userId)
     if (!user) return res.status(404).json({ success: false, message: 'User not found' })
-    res.json({ success: true, data: { user: user.toSafeJSON() } })
+    res.json({ success: true, data: { user: await buildAuthUserPayload(user) } })
   } catch (err) {
     next(err)
   }

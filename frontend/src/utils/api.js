@@ -82,6 +82,8 @@ export const api = {
     // Get active plans
     plans:          ()      => request('/plans'),
     planBySlug:     (slug)  => request(`/plans/${slug}`),
+    // Validate optional referral code
+    validateReferralCode: (code) => request(`/referrals/validate?code=${encodeURIComponent(code)}`),
   },
 
   // ── Legacy plan/order/payment routes (public client flow) ─────────────────
@@ -199,6 +201,12 @@ export const api = {
       create:      (body, token)       => request('/invoices',                           { method: 'POST', body, headers: authHeader(token) }),
       sendEmail:   (id, body, token)   => request(`/invoices/${id}/send-email`,          { method: 'POST', body, headers: authHeader(token) }),
       pdfUrl:      (id, token)         => `${BASE}/invoices/${id}/pdf?token=${encodeURIComponent(token || '')}`,
+    },
+
+    referrals: {
+      getSettings:    (token)       => request('/referrals/settings', { headers: authHeader(token) }),
+      updateSettings: (body, token) => request('/referrals/settings', { method: 'PUT', body, headers: authHeader(token) }),
+      list:           (token)       => request('/referrals',          { headers: authHeader(token) }),
     },
   },
 

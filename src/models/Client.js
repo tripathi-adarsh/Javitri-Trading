@@ -23,6 +23,17 @@ const Client = sequelize.define('Client', {
     allowNull: false,
     unique:    true,
   },
+  // Unique referral code for sharing (auto-generated on registration)
+  referral_code: {
+    type:      DataTypes.STRING(30),
+    allowNull: true,
+    unique:    true,
+  },
+  // Optional referring client ID if client registered using another client's referral
+  referred_by_client_id: {
+    type:      DataTypes.UUID,
+    allowNull: true,
+  },
   // The employee who registered this client
   originating_employee_id: {
     type:      DataTypes.UUID,
@@ -102,6 +113,8 @@ const Client = sequelize.define('Client', {
   tableName: 'clients',
   indexes: [
     { fields: ['registration_id'],         unique: true },
+    { fields: ['referral_code'],           unique: true },
+    { fields: ['referred_by_client_id'] },
     { fields: ['originating_employee_id'] },
     { fields: ['email'] },
     { fields: ['mobile'] },

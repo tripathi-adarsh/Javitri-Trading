@@ -34,6 +34,7 @@ router.post('/', registrationLimiter, [
   body('ifscCode').optional().matches(/^[A-Za-z]{4}0[A-Za-z0-9]{6}$/i).withMessage('Invalid IFSC format'),
   body('clientType').optional().isIn(['individual', 'business']),
   body('transactionId').optional({ nullable: true, checkFalsy: true }).trim().isLength({ max: 200 }).withMessage('Transaction ID too long'),
+  body('referralCode').optional({ nullable: true, checkFalsy: true }).trim().isLength({ max: 40 }).withMessage('Referral code too long'),
 ], validate, ctrl.registerClient)
 
 // GET /api/v1/clients/options — lightweight client selector for filters

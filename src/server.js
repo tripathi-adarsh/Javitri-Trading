@@ -5,9 +5,10 @@ require('dotenv').config();
 
 const validateEnv = require('./utils/validateEnv');
 const app = require('./app');
-const { sequelize, PaymentRequest, KycDocumentFile, WalletTransaction, Invoice, ClientKYC, ClientBankAccount, ClientPlanRequest, Client, AuditLog } = require('./models/index');
+const { sequelize, PaymentRequest, KycDocumentFile, WalletTransaction, Invoice, ClientKYC, ClientBankAccount, ClientPlanRequest, Client, AuditLog, AppSetting, ClientReferral } = require('./models/index');
 const { safeDecrypt } = require('./utils/encryption');
 const { startDailyWalletScheduler, toISTDateISO, resolvePlanForPaymentRequest } = require('./utils/walletService');
+const { ensureClientReferralCode } = require('./utils/referralService');
 
 // Validate required environment variables
 validateEnv();
@@ -168,8 +169,56 @@ async function start() {
       allowNull: true,
     });
 
+    await ensureColumn('plans', 'referral_bonus_paise', {
+      type: DataTypes.BIGINT.UNSIGNED,
+      allowNull: true,
+      defaultValue: null,
+    });
+    await ensureColumn('clients', 'referral_code', {
+      type: DataTypes.STRING(30),
+      allowNull: true,
+    });
+    await ensureColumn('clients', 'referred_by_client_id', {
+      type: DataTypes.UUID,
+      allowNull: true,
+    });
+    await ensureColumn('wallet_transactions', 'referral_id', {
+      type: DataTypes.UUID,
+      allowNull: true,
+    });
+
+    // Ensure wallet_transactions.source ENUM includes 'referral_bonus' on MySQL
+    try {
+      if (sequelize.getDialect() === 'mysql') {
+        const [colInfo] = await sequelize.query(`SHOW COLUMNS FROM wallet_transactions LIKE 'source'`);
+        const colType = colInfo?.[0]?.Type || '';
+        if (colType && !colType.includes('referral_bonus')) {
+          await sequelize.query(
+            `ALTER TABLE wallet_transactions MODIFY COLUMN source ENUM('daily_payout', 'payout_withdrawal', 'adjustment', 'referral_bonus') NOT NULL DEFAULT 'daily_payout'`
+          );
+        }
+      }
+    } catch (enumErr) {
+      console.warn('⚠ wallet_transactions.source ENUM update skipped:', enumErr.message);
+    }
+
     await WalletTransaction.sync();
     await Invoice.sync();
+    await AppSetting.sync();
+    await ClientReferral.sync();
+
+    // Backfill unique referral_code for existing clients
+    try {
+      const clientsWithoutCode = await Client.findAll({
+        where: { referral_code: null },
+        attributes: ['id', 'referral_code'],
+      });
+      for (const c of clientsWithoutCode) {
+        await ensureClientReferralCode(c);
+      }
+    } catch (refBackfillErr) {
+      console.warn('⚠ Client referral_code backfill skipped:', refBackfillErr.message);
+    }
 
     // Backfill legacy payment_requests where plan_request_id is NULL
     try {

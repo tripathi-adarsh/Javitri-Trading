@@ -25,12 +25,16 @@ const WalletTransaction = sequelize.define('WalletTransaction', {
     type:      DataTypes.UUID,
     allowNull: true,
   },
+  referral_id: {
+    type:      DataTypes.UUID,
+    allowNull: true,
+  },
   transaction_type: {
     type:      DataTypes.ENUM('credit', 'debit'),
     allowNull: false,
   },
   source: {
-    type:         DataTypes.ENUM('daily_payout', 'payout_withdrawal', 'adjustment'),
+    type:         DataTypes.ENUM('daily_payout', 'payout_withdrawal', 'adjustment', 'referral_bonus'),
     defaultValue: 'daily_payout',
     allowNull:    false,
   },

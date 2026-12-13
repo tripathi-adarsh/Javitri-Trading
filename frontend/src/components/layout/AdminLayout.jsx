@@ -123,6 +123,19 @@ export default function AdminLayout({ children }) {
 
       {/* Footer controls */}
       <div className="border-t border-[#e2e8f0] p-3 space-y-1">
+        {user?.hasClientProfile && (
+          <Link
+            to="/client/dashboard"
+            onClick={() => setMobileOpen(false)}
+            className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#1d4ed8] bg-blue-50/70 hover:bg-blue-100/70 transition-all ${
+              collapsed ? 'justify-center' : 'justify-start'
+            }`}
+            title={collapsed ? 'My Client Portal' : undefined}
+          >
+            <UserCheck className="h-4 w-4 shrink-0 text-[#1d4ed8]" />
+            {!collapsed && <span>My Client Portal</span>}
+          </Link>
+        )}
         <Link
           to="/"
           className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#64748b] hover:text-[#0f172a] hover:bg-[#f8fafc] transition-all ${

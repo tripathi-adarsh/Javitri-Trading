@@ -3,11 +3,12 @@ const crypto  = require('crypto')
 const path    = require('path')
 const fs      = require('fs')
 const { Op }  = require('sequelize')
-const { sequelize, Client, ClientKYC, ClientBankAccount, ClientPlanRequest, WalletTransaction, Employee, User } = require('../models/index')
+const { sequelize, Client, ClientKYC, ClientBankAccount, ClientPlanRequest, ClientReferral, WalletTransaction, Employee, User } = require('../models/index')
 const { encrypt, safeEncrypt, safeDecrypt, resolveFullPan, resolveFullAccountNumber } = require('../utils/encryption')
 const { audit } = require('../utils/auditLogger')
 const { ensureClientUserAccount, generateClientPassword } = require('../utils/clientAccount')
 const { syncDailyWalletPayouts, getReservedAmountsByClientIds, getWalletTotalsByClientIds, getNextWalletScheduleInfo, getPlanWindow, buildPlanWindowContext } = require('../utils/walletService')
+const { generateUniqueReferralCode, ensureClientReferralCode, findReferrerByCode, creditReferralBonusIfEligible } = require('../utils/referralService')
 const { isEmailConfigured, getEmailConfig, sendClientWelcomeEmail } = require('../utils/emailService')
 
 /**
@@ -66,6 +67,7 @@ exports.registerClient = async (req, res, next) => {
       pan,
       accountHolderName, bankName, accountNumber, confirmAccountNumber, ifscCode,
       clientType,
+      referralCode,
     } = req.body
 
     // ── 1. No auto-assignment: Admin manually assigns employee when needed ──
@@ -80,7 +82,19 @@ exports.registerClient = async (req, res, next) => {
     // If client already exists (same mobile or email), skip creating new record
     // and return existing clientId so documents/plans can still be added
     const existingClient = byEmail || byMobile
+    const cleanReferralCode = referralCode?.trim() ? referralCode.trim().toUpperCase() : null
     if (existingClient) {
+      await ensureClientReferralCode(existingClient, t)
+      if (
+        cleanReferralCode &&
+        (existingClient.referral_code === cleanReferralCode || existingClient.registration_id === cleanReferralCode)
+      ) {
+        await t.rollback()
+        return res.status(422).json({
+          success: false,
+          message: 'Self-referral is not permitted. Please register without your own referral code.',
+        })
+      }
       const credentials = await ensureClientUserAccount(existingClient, { pan, transaction: t })
       await t.commit()
       return res.status(200).json({
@@ -89,6 +103,7 @@ exports.registerClient = async (req, res, next) => {
         existing: true,
         data: {
           registrationId: existingClient.registration_id,
+          referralCode:   existingClient.referral_code,
           clientId:       existingClient.id,
           status:         existingClient.status,
           credentials: {
@@ -100,11 +115,37 @@ exports.registerClient = async (req, res, next) => {
       })
     }
 
+    // ── Optional Referral Code validation ─────────────────────────────────────
+    let referrerClient = null
+    if (cleanReferralCode) {
+      referrerClient = await findReferrerByCode(cleanReferralCode, t)
+      if (!referrerClient) {
+        await t.rollback()
+        return res.status(422).json({
+          success: false,
+          message: 'Invalid referral code. Please verify the code or leave it blank.',
+        })
+      }
+      if (
+        referrerClient.email?.toLowerCase().trim() === email.toLowerCase().trim() ||
+        referrerClient.mobile?.trim() === mobile.trim()
+      ) {
+        await t.rollback()
+        return res.status(422).json({
+          success: false,
+          message: 'Self-referral is not permitted. Please register without your own referral code.',
+        })
+      }
+    }
+
     // ── 3. Create client record ───────────────────────────────────────────────
     const registrationId = generateRegistrationId()
+    const ownReferralCode = await generateUniqueReferralCode(t)
 
     const client = await Client.create({
       registration_id:         registrationId,
+      referral_code:           ownReferralCode,
+      referred_by_client_id:   referrerClient?.id || null,
       originating_employee_id: employeeId,
       full_name:               fullName.trim(),
       mobile:                  mobile.trim(),
@@ -117,6 +158,15 @@ exports.registerClient = async (req, res, next) => {
       client_type:             clientType || 'individual',
       status:                  'pending_kyc',
     }, { transaction: t })
+
+    if (referrerClient) {
+      await ClientReferral.create({
+        referrer_client_id: referrerClient.id,
+        referred_client_id: client.id,
+        referral_code_used: referrerClient.referral_code || cleanReferralCode,
+        status:             'pending',
+      }, { transaction: t })
+    }
 
     // ── 4. KYC record (if PAN provided) ──────────────────────────────────────
     if (pan && pan.trim()) {
@@ -229,6 +279,7 @@ exports.registerClient = async (req, res, next) => {
       message: 'Registration submitted successfully',
       data: {
         registrationId:  client.registration_id,
+        referralCode:    client.referral_code,
         clientId:        client.id,
         status:          client.status,
         requestId:       createdPlanRequest?.id || null,
@@ -423,7 +474,9 @@ exports.listClients = async (req, res, next) => {
             reservedWalletPaise:  reservedBal,
             availableWalletPaise: Math.max(0, walletBal - reservedBal),
             totalEarningPaise:    Number(totalsMap[c.id]?.totalEarningPaise || 0),
+            referralEarningPaise: Number(totalsMap[c.id]?.referralEarningPaise || 0),
             totalWithdrawnPaise:  Number(totalsMap[c.id]?.totalDebitedPaise || 0),
+            referralCode:         c.referral_code || null,
             welcomeEmailSentAt:   c.welcome_email_sent_at || null,
             welcomeEmailSent:     Boolean(c.welcome_email_sent_at),
             ...(isAdmin ? {
@@ -558,6 +611,7 @@ exports.getClient = async (req, res, next) => {
       totalCreditedPaise: clientTotals.totalCreditedPaise,
       totalDebitedPaise: clientTotals.totalDebitedPaise,
       totalEarningPaise: clientTotals.totalEarningPaise,
+      referralEarningPaise: clientTotals.referralEarningPaise || 0,
       ...schedule,
       transactions: walletTransactions.map(wt => ({
         id: wt.id,
@@ -873,6 +927,19 @@ exports.updateKycStatus = async (req, res, next) => {
 
     await t.commit()
 
+    let referralCredit = null
+    if (status === 'verified') {
+      try {
+        referralCredit = await creditReferralBonusIfEligible({
+          referredClientId: client.id,
+          actorUserId: req.userId,
+          req,
+        })
+      } catch (refErr) {
+        console.warn('⚠ Referral bonus trigger on KYC verification failed:', refErr.message)
+      }
+    }
+
     await audit({
       actorUserId: req.userId,
       action:      `KYC_${status.toUpperCase()}`,
@@ -882,7 +949,11 @@ exports.updateKycStatus = async (req, res, next) => {
       req,
     })
 
-    res.json({ success: true, message: `KYC status updated to ${status}`, data: { kycStatus: status } })
+    res.json({
+      success: true,
+      message: `KYC status updated to ${status}`,
+      data: { kycStatus: status, referralCredited: Boolean(referralCredit?.credited) },
+    })
   } catch (err) {
     await t.rollback()
     next(err)

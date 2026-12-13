@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   TrendingUp, Award, Clock, ArrowRight, CheckCircle2,
   Calendar, ShieldCheck, Star, Activity, PhoneCall,
@@ -101,9 +101,18 @@ const REVIEW_THEMES = [
 export default function HomePage() {
   const { t, lang } = useLang()
   const { marketStatus, nifty, bankNifty, dataSource, lastUpdated } = useMarket()
-  const [modalOpen, setModalOpen]         = useState(false)
+  const [searchParams] = useSearchParams()
+  const urlReferralCode = (searchParams.get('ref') || '').trim().toUpperCase()
+  const [modalOpen, setModalOpen]         = useState(Boolean(urlReferralCode))
   const [activePlan, setActivePlan]       = useState(null)
   const [lightboxImg, setLightboxImg]     = useState(null)
+
+  useEffect(() => {
+    if (urlReferralCode) {
+      setActivePlan(null)
+      setModalOpen(true)
+    }
+  }, [urlReferralCode])
 
   // Dynamic Plans from Database
   const [dbPlans, setDbPlans] = useState([])
@@ -714,6 +723,8 @@ export default function HomePage() {
         isOpen={modalOpen}
         onClose={() => { setModalOpen(false); setActivePlan(null) }}
         initialPlan={activePlan}
+        initialReferralCode={urlReferralCode}
+        lockReferralCode={Boolean(urlReferralCode)}
       />
     </div>
   )

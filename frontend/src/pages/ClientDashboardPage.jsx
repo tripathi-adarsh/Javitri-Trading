@@ -3,7 +3,8 @@ import { useNavigate, Link } from 'react-router-dom'
 import {
   User, Wallet, TrendingUp, RefreshCw, LogOut, Send, KeyRound,
   AlertCircle, Plus, MessageSquareWarning, ArrowDownLeft, ArrowUpRight,
-  Lock, Clock, CheckCircle2, XCircle, ChevronDown, ChevronUp, ArrowUpCircle, X
+  Lock, Clock, CheckCircle2, XCircle, ChevronDown, ChevronUp, ArrowUpCircle, X,
+  Gift, Copy, Check, Share2, Users
 } from 'lucide-react'
 import Badge from '../components/ui/Badge.jsx'
 import CompanyBankCard from '../components/CompanyBankCard.jsx'
@@ -94,6 +95,7 @@ export default function ClientDashboardPage() {
   const [utrDraft, setUtrDraft]                   = useState('')
   const [utrSaving, setUtrSaving]                 = useState(false)
   const [utrMsg, setUtrMsg]                       = useState('')
+  const [copiedRefType, setCopiedRefType]         = useState('')
 
   const loadProfile = useCallback(async () => {
     if (!token) return
@@ -115,6 +117,12 @@ export default function ClientDashboardPage() {
 
   const client = data?.client
   const wallet = data?.wallet || {}
+  const referral = data?.referral || {}
+  const referralsList = referral.referrals || []
+  const referralEarningPaise = Number(wallet.referralEarningPaise ?? referral.totalEarnedPaise ?? 0)
+  const referralShareUrl = referral.referralCode
+    ? `${window.location.origin}/plans?ref=${encodeURIComponent(referral.referralCode)}`
+    : ''
   const eligibility = data?.eligibility || {}
   const summary = data?.summary || {}
   const plans = data?.plans || []
@@ -323,6 +331,24 @@ export default function ClientDashboardPage() {
     }
   }
 
+  const copyReferralText = (text, kind) => {
+    if (!text) return
+    navigator.clipboard?.writeText(text).then(() => {
+      setCopiedRefType(kind)
+      setTimeout(() => setCopiedRefType(''), 2000)
+    }).catch(() => {})
+  }
+
+  const shareReferralWhatsApp = () => {
+    if (!referralShareUrl) return
+    const msg = [
+      `Join *Javitri Trading Service Pvt. Ltd.* using my referral link and explore structured investment plans:`,
+      referralShareUrl,
+      `Referral Code: *${referral.referralCode}*`,
+    ].join('\n')
+    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer')
+  }
+
   return (
     <div className="min-h-screen bg-[#f8fafc] py-4 sm:py-8 px-3 sm:px-6 lg:px-8">
       <div className="max-w-6xl mx-auto space-y-4 sm:space-y-6">
@@ -356,7 +382,15 @@ export default function ClientDashboardPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 sm:flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {['employee', 'admin', 'super_admin'].includes(user?.role) && (
+                <Link
+                  to="/admin/dashboard"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-blue-50 border border-blue-200 text-[#1d4ed8] hover:bg-blue-100 cursor-pointer"
+                >
+                  <span>Staff Portal</span>
+                </Link>
+              )}
               <button
                 type="button"
                 onClick={loadProfile}
@@ -432,13 +466,13 @@ export default function ClientDashboardPage() {
           </div>
         )}
 
-        {/* Simple 4-Card Summary Grid */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        {/* Summary Grid (including separate Referral Earnings) */}
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
           <MetricCard
             icon={Wallet}
             label="Wallet Balance"
             value={fmtINR(walletBalancePaise)}
-            sub={reservedPaise > 0 ? `Available: ${fmtINR(availablePaise)}` : 'Available to withdraw'}
+            sub={reservedPaise > 0 ? `Available: ${fmtINR(availablePaise)}` : 'Includes payouts + referrals'}
             accent="text-[#059669]"
           />
           <MetricCard
@@ -457,8 +491,15 @@ export default function ClientDashboardPage() {
                 ? `Wallet: ${fmtINR(wallet.totalCreditedPaise)} + Prior: ${fmtINR((wallet.totalEarningPaise ?? 0) - (wallet.totalCreditedPaise ?? 0))}`
                 : (wallet.totalDebitedPaise ?? 0) > 0
                   ? `Withdrawn: ${fmtINR(wallet.totalDebitedPaise)}`
-                  : 'Total payout earnings'
+                  : 'Total wallet earnings'
             }
+          />
+          <MetricCard
+            icon={Gift}
+            label="Referral Earnings"
+            value={fmtINR(referralEarningPaise)}
+            sub={`${referral.creditedCount ?? 0} credited · ${referral.pendingCount ?? 0} pending`}
+            accent="text-[#b45309]"
           />
           <MetricCard
             icon={CheckCircle2}
@@ -473,6 +514,69 @@ export default function ClientDashboardPage() {
             })()}
           />
         </div>
+
+        {/* Refer & Earn Banner */}
+        {referral.referralCode && (
+          <div className="bg-gradient-to-r from-amber-50/80 via-white to-blue-50/70 rounded-2xl border border-amber-200 p-4 sm:p-5 shadow-xs">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-100 text-[#92400e] border border-amber-300">
+                    <Gift className="h-3.5 w-3.5" /> Refer &amp; Earn
+                  </span>
+                  <span className="text-xs font-extrabold text-[#0b1e3f]">
+                    {Array.isArray(referral.planRewards) && referral.planRewards.length > 0
+                      ? 'Plan-wise referral rewards on verified enrollment'
+                      : 'Referral rewards depend on the enrolled plan'}
+                  </span>
+                </div>
+                {Array.isArray(referral.planRewards) && referral.planRewards.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {referral.planRewards.map(pr => (
+                      <span
+                        key={pr.slug}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-white text-[#0b1e3f] border border-amber-200"
+                      >
+                        <span>{pr.name}:</span>
+                        <span className="text-[#b45309]">₹{Number(pr.referralBonusINR).toLocaleString('en-IN')}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <p className="text-xs text-[#475569]">
+                  Share your referral link. When your referred friend completes KYC verification and plan payment, the referral amount is automatically credited to your wallet.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => copyReferralText(referral.referralCode, 'code')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-mono font-bold bg-white border border-[#cbd5e1] text-[#0b1e3f] hover:bg-[#f8fafc] cursor-pointer"
+                >
+                  <span>{referral.referralCode}</span>
+                  {copiedRefType === 'code' ? <Check className="h-3.5 w-3.5 text-[#059669]" /> : <Copy className="h-3.5 w-3.5 text-[#64748b]" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => copyReferralText(referralShareUrl, 'link')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#1d4ed8] hover:bg-[#1e40af] !text-white cursor-pointer"
+                >
+                  {copiedRefType === 'link' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  <span>{copiedRefType === 'link' ? 'Link Copied!' : 'Copy Referral Link'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={shareReferralWhatsApp}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#16a34a] hover:bg-[#15803d] !text-white cursor-pointer"
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                  <span>Share</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Active Plan Validity Strip (Visible right on login) */}
         {activePaidPlans.filter(p => !p.upgradedToRequestId && p.payoutStartDate && p.payoutEndDate).length > 0 && (
@@ -737,11 +841,12 @@ export default function ClientDashboardPage() {
           {/* Right Column: Clean Tabbed Workspace */}
           <div className="lg:col-span-7 bg-white rounded-2xl border border-[#e2e8f0] shadow-xs overflow-hidden">
             {/* Simple Underline Tab Header */}
-            <div className="grid grid-cols-3 border-b border-[#e2e8f0] bg-[#f8fafc]">
+            <div className="grid grid-cols-4 border-b border-[#e2e8f0] bg-[#f8fafc]">
               {[
                 { key: 'requests', label: 'Requests', count: paymentRequests.length },
                 { key: 'wallet', label: 'Wallet', count: walletTransactions.length },
                 { key: 'plans', label: 'Plans', count: plans.length },
+                { key: 'referrals', label: 'Referrals', count: referralsList.length },
               ].map(tab => {
                 const active = activeTab === tab.key
                 return (
@@ -873,25 +978,37 @@ export default function ClientDashboardPage() {
                   <div className="divide-y divide-[#f1f5f9] max-h-[520px] overflow-y-auto">
                     {walletTransactions.map(wt => {
                       const isCredit = wt.transactionType === 'credit'
+                      const isReferral = wt.source === 'referral_bonus'
                       return (
                         <div key={wt.id} className="py-3 flex items-start justify-between gap-3">
                           <div className="flex items-start gap-2.5 min-w-0">
                             <div className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 border ${
-                              isCredit ? 'bg-emerald-50 border-emerald-200 text-[#059669]' : 'bg-slate-50 border-[#e2e8f0] text-[#0b1e3f]'
+                              isReferral
+                                ? 'bg-amber-50 border-amber-200 text-[#b45309]'
+                                : isCredit
+                                  ? 'bg-emerald-50 border-emerald-200 text-[#059669]'
+                                  : 'bg-slate-50 border-[#e2e8f0] text-[#0b1e3f]'
                             }`}>
-                              {isCredit ? <ArrowDownLeft className="h-3.5 w-3.5" /> : <ArrowUpRight className="h-3.5 w-3.5" />}
+                              {isReferral ? <Gift className="h-3.5 w-3.5" /> : isCredit ? <ArrowDownLeft className="h-3.5 w-3.5" /> : <ArrowUpRight className="h-3.5 w-3.5" />}
                             </div>
                             <div className="min-w-0">
-                              <p className="text-xs font-semibold text-[#0b1e3f] break-words">
-                                {wt.description || (isCredit ? 'Daily Payout Credit' : 'Payout Withdrawal')}
-                              </p>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="text-xs font-semibold text-[#0b1e3f] break-words">
+                                  {wt.description || (isReferral ? 'Referral Amount' : isCredit ? 'Daily Payout Credit' : 'Payout Withdrawal')}
+                                </p>
+                                {isReferral && (
+                                  <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-50 text-[#b45309] border border-amber-200">
+                                    Referral Amount
+                                  </span>
+                                )}
+                              </div>
                               <p className="text-[11px] text-[#64748b] mt-0.5">
                                 {wt.creditDate ? fmtDate(wt.creditDate) : fmtDateTime(wt.createdAt)}
                               </p>
                             </div>
                           </div>
                           <div className="text-right shrink-0">
-                            <p className={`text-xs sm:text-sm font-extrabold ${isCredit ? 'text-[#059669]' : 'text-[#0b1e3f]'}`}>
+                            <p className={`text-xs sm:text-sm font-extrabold ${isReferral ? 'text-[#b45309]' : isCredit ? 'text-[#059669]' : 'text-[#0b1e3f]'}`}>
                               {isCredit ? '+' : '-'}{fmtINR(wt.amountPaise)}
                             </p>
                             <p className="text-[10px] text-[#94a3b8]">Bal: {fmtINR(wt.balanceAfterPaise)}</p>
@@ -1053,6 +1170,64 @@ export default function ClientDashboardPage() {
                     )}
                   </div>
                 )
+              )}
+
+              {/* Tab 4: Referrals */}
+              {activeTab === 'referrals' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div className="rounded-xl p-3 bg-amber-50/70 border border-amber-200">
+                      <p className="text-[10px] font-bold uppercase text-[#92400e]">Total Earned</p>
+                      <p className="text-sm sm:text-base font-black text-[#b45309] mt-0.5">{fmtINR(referralEarningPaise)}</p>
+                    </div>
+                    <div className="rounded-xl p-3 bg-emerald-50/70 border border-emerald-200">
+                      <p className="text-[10px] font-bold uppercase text-[#065f46]">Credited</p>
+                      <p className="text-sm sm:text-base font-black text-[#059669] mt-0.5">{referral.creditedCount ?? 0}</p>
+                    </div>
+                    <div className="rounded-xl p-3 bg-[#f8fafc] border border-[#e2e8f0]">
+                      <p className="text-[10px] font-bold uppercase text-[#64748b]">Pending</p>
+                      <p className="text-sm sm:text-base font-black text-[#0b1e3f] mt-0.5">{referral.pendingCount ?? 0}</p>
+                    </div>
+                  </div>
+
+                  {referralsList.length === 0 ? (
+                    <div className="text-center py-8 text-xs text-[#64748b] space-y-2">
+                      <Users className="h-7 w-7 mx-auto text-[#94a3b8]" />
+                      <p>No referrals yet. Share your referral link above to earn plan-wise referral rewards on each verified plan enrollment!</p>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-[#f1f5f9]">
+                      {referralsList.map(item => (
+                        <div key={item.id} className="py-3 flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-xs font-extrabold text-[#0b1e3f]">
+                                {item.referredClient?.fullName || 'Referred Client'}
+                              </p>
+                              {item.referredClient?.registrationId && (
+                                <span className="font-mono text-[10px] text-[#64748b]">
+                                  {item.referredClient.registrationId}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-[#64748b] mt-0.5">
+                              KYC: <strong className="capitalize">{(item.referredClient?.kycStatus || 'not_started').replace(/_/g, ' ')}</strong>
+                              {item.planName ? ` · Plan: ${item.planName}` : ' · Plan pending'}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0 space-y-1">
+                            <Badge color={item.status === 'credited' ? 'emerald' : item.status === 'cancelled' ? 'red' : 'amber'}>
+                              {item.status === 'credited' ? `Credited ${fmtINR(item.rewardPaise)}` : item.status}
+                            </Badge>
+                            {item.creditedAt && (
+                              <p className="text-[10px] text-[#94a3b8]">{fmtDateTime(item.creditedAt)}</p>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           </div>

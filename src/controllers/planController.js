@@ -36,6 +36,8 @@ exports.getPlans = async (req, res, next) => {
       associatedValueType:  p.associated_value_type !== 'not_configured' ? p.associated_value_type : null,
       associatedValueLabel: p.associated_value_label,
       riskDisclosure:       p.risk_disclosure,
+      referralBonusINR:     p.referral_bonus_paise ? Number(p.referral_bonus_paise) / 100 : 0,
+      referralBonusPaise:   p.referral_bonus_paise ? Number(p.referral_bonus_paise) : 0,
     }))
 
     res.json({ success: true, data: { plans: formatted } })
@@ -62,21 +64,26 @@ exports.createPlan = async (req, res, next) => {
   try {
     const {
       slug, name, tagline, priceINR, platformFeeINR,
-      billingCycle, badge, color, features, notIncluded, sortOrder,
+      billingCycle, badge, color, features, notIncluded, sortOrder, referralBonusINR,
     } = req.body
+
+    const parsedRefBonus = referralBonusINR !== undefined && referralBonusINR !== null && referralBonusINR !== ''
+      ? Math.round(Number(referralBonusINR) * 100)
+      : null
 
     const plan = await Plan.create({
       slug,
       name,
       tagline,
-      price_paise:        Math.round(priceINR * 100),
-      platform_fee_paise: Math.round((platformFeeINR || 0) * 100),
-      billing_cycle:      billingCycle || 'monthly',
+      price_paise:          Math.round(priceINR * 100),
+      platform_fee_paise:   Math.round((platformFeeINR || 0) * 100),
+      billing_cycle:        billingCycle || 'monthly',
       badge,
       color,
-      features:           features || [],
-      not_included:       notIncluded || [],
-      sort_order:         sortOrder || 0,
+      features:             features || [],
+      not_included:         notIncluded || [],
+      sort_order:           sortOrder || 0,
+      referral_bonus_paise: parsedRefBonus && parsedRefBonus > 0 ? parsedRefBonus : null,
     })
 
     res.status(201).json({ success: true, data: { plan } })
@@ -105,8 +112,17 @@ exports.updatePlan = async (req, res, next) => {
 
     const {
       name, tagline, priceINR, platformFeeINR,
-      billingCycle, badge, color, features, notIncluded, sortOrder, isActive,
+      billingCycle, badge, color, features, notIncluded, sortOrder, isActive, referralBonusINR,
     } = req.body
+
+    let nextReferralBonusPaise = undefined
+    if (referralBonusINR !== undefined) {
+      if (referralBonusINR === null || referralBonusINR === '' || Number(referralBonusINR) <= 0) {
+        nextReferralBonusPaise = null
+      } else if (Number.isFinite(Number(referralBonusINR))) {
+        nextReferralBonusPaise = Math.round(Number(referralBonusINR) * 100)
+      }
+    }
 
     await plan.update({
       ...(name             !== undefined && { name }),
@@ -120,6 +136,7 @@ exports.updatePlan = async (req, res, next) => {
       ...(notIncluded      !== undefined && { not_included: notIncluded }),
       ...(sortOrder        !== undefined && { sort_order: sortOrder }),
       ...(isActive         !== undefined && { is_active: isActive }),
+      ...(nextReferralBonusPaise !== undefined && { referral_bonus_paise: nextReferralBonusPaise }),
       // Javitri-specific fields
       ...(req.body.associatedValueType  !== undefined && { associated_value_type:  req.body.associatedValueType }),
       ...(req.body.associatedValueLabel !== undefined && { associated_value_label: req.body.associatedValueLabel }),

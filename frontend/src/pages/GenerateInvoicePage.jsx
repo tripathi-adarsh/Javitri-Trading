@@ -5,22 +5,29 @@ import { FileText, Download, Loader2, ChevronDown } from 'lucide-react'
 
 /* ─── Company ─────────────────────────────────────────────── */
 const CO = {
-  name:      'JAVITRI TRADING SERVICE PRIVATE LIMITED',
-  short:     'Javitri Trading Service Pvt. Ltd.',
-  addr1:     'Main Bazar, Khakhreru, Fatehpur',
-  addr2:     'Uttar Pradesh – 212656',
-  phone:     '+91 9022487800',
-  email:     'info@javitritrading.com',
-  website:   'www.javitritrading.com',
-  cin:       'U66190GJ2026PTC183862',
-  gst:       '09AAHCJ6166E1ZD',
-  pan:       'AAHCJ6166E',
-  logo:      '/logo.jpeg',
-  sign:      '/signature.png',
-  state:     'Uttar Pradesh',
-  stateCode: '09',
+  name:          'JAVITRI TRADING SERVICE PRIVATE LIMITED',
+  short:         'Javitri Trading Service Pvt. Ltd.',
+  addr1:         'Main Bazar, Khakhreru, Fatehpur',
+  addr2:         'Uttar Pradesh – 212656',
+  phone:         '+91 9022487800',
+  email:         'info@javitritrading.com',
+  website:       'www.javitritrading.com',
+  cin:           'U66190GJ2026PTC183862',
+  gst:           '09AAHCJ6166E1ZD',
+  pan:           'AAHCJ6166E',
+  logo:          '/logo.jpeg',
+  sign:          '/signature.png',
+  stamp:         '/stamp.png',
+  state:         'Uttar Pradesh',
+  stateCode:     '09',
+  bankName:      'HDFC Bank',
+  accountHolder: 'JAVITRI TRADING SERVICE PRIVATE LIMITED',
+  accountNumber: '50200119474362',
+  ifsc:          'HDFC0004484',
+  branch:        'KHAGA',
+  accountType:   'Current Account',
 }
-const CGST_R = 9, SGST_R = 9
+const CGST_R = 9, SGST_R = 9, IGST_R = 9
 
 /* ─── Plans ────────────────────────────────────────────────── */
 const PLANS = [
@@ -98,9 +105,11 @@ function InvoicePrint({ d }) {
 
   /* GST calc */
   const taxable = planAmt
+  const isInter = d.gstSupplyType === 'inter_state'
   const cgst    = d.gstMode ? +(taxable*CGST_R/100).toFixed(2) : 0
-  const sgst    = d.gstMode ? +(taxable*SGST_R/100).toFixed(2) : 0
-  const total   = +(taxable+cgst+sgst).toFixed(2)
+  const sgst    = d.gstMode && !isInter ? +(taxable*SGST_R/100).toFixed(2) : 0
+  const igst    = d.gstMode && isInter ? +(taxable*IGST_R/100).toFixed(2) : 0
+  const total   = +(taxable+cgst+sgst+igst).toFixed(2)
 
   /* Due date — next installment month */
   const nextDue = d.date && dur ? addM(d.date, 1) : ''
@@ -237,8 +246,8 @@ function InvoicePrint({ d }) {
                   <td style={{ padding:'4px 8px', textAlign:'right', color:green }}>₹ {inr(cgst)}</td>
                 </tr>
                 <tr style={{ borderBottom:'1px solid #e2e8f0' }}>
-                  <td style={{ padding:'4px 8px', color:muted }}>SGST @ {SGST_R}%</td>
-                  <td style={{ padding:'4px 8px', textAlign:'right', color:green }}>₹ {inr(sgst)}</td>
+                  <td style={{ padding:'4px 8px', color:muted }}>{isInter ? `IGST @ ${IGST_R}%` : `SGST @ ${SGST_R}%`}</td>
+                  <td style={{ padding:'4px 8px', textAlign:'right', color:green }}>₹ {inr(isInter ? igst : sgst)}</td>
                 </tr>
               </>}
               <tr style={{ borderBottom:'1px solid #e2e8f0' }}>
@@ -273,13 +282,29 @@ function InvoicePrint({ d }) {
 
       <div style={{ height:'1px', margin:'0 28px', background:'#e2e8f0' }} />
 
-      {/* SIGNATURE */}
-      <div style={{ padding:'12px 28px 14px', display:'flex', justifyContent:'flex-end' }}>
-        <div style={{ textAlign:'center' }}>
-          <img src={CO.sign} alt="Signature"
-            style={{ height:'65px', maxWidth:'200px', objectFit:'contain', display:'block', margin:'0 auto' }}
-            onError={e=>{ e.target.style.visibility='hidden'; e.target.style.height='30px' }} />
-          <div style={{ marginTop:'3px', fontSize:'10px', fontWeight:'700', color:dark }}>For {CO.short}</div>
+      {/* COMPANY BANK DETAILS & STAMP + SIGNATURE */}
+      <div style={{ padding:'12px 28px 14px', display:'flex', justifyContent:'space-between', alignItems:'flex-end', gap:'16px' }}>
+        <div style={{ flex:1, border:'1px solid #cbd5e1', borderRadius:'6px', overflow:'hidden', fontSize:'10px' }}>
+          <div style={{ background:'#f1f5f9', padding:'5px 10px', borderBottom:'1px solid #cbd5e1', fontWeight:'800', color:navy, fontSize:'9px', textTransform:'uppercase', letterSpacing:'0.5px' }}>
+            Company Bank Account Details
+          </div>
+          <div style={{ padding:'7px 10px', lineHeight:'1.5', color:dark }}>
+            <div style={{ fontWeight:'700' }}>A/C Holder: {CO.accountHolder}</div>
+            <div style={{ color:muted }}>Bank: {CO.bankName} ({CO.accountType}) · Branch: {CO.branch}</div>
+            <div style={{ fontWeight:'700', color:navy }}>A/C No.: {CO.accountNumber} · IFSC: {CO.ifsc}</div>
+          </div>
+        </div>
+
+        <div style={{ textAlign:'center', minWidth:'190px' }}>
+          <div style={{ display:'flex', alignItems:'center', justifyContent:'center', gap:'8px', marginBottom:'4px' }}>
+            <img src={CO.stamp} alt="Company Stamp"
+              style={{ height:'66px', width:'66px', objectFit:'contain', opacity:0.92 }}
+              onError={e=>{ e.target.style.display='none' }} />
+            <img src={CO.sign} alt="Signature"
+              style={{ height:'50px', maxWidth:'120px', objectFit:'contain' }}
+              onError={e=>{ e.target.style.visibility='hidden'; e.target.style.height='30px' }} />
+          </div>
+          <div style={{ borderTop:'1px solid #cbd5e1', paddingTop:'4px', fontSize:'10px', fontWeight:'700', color:dark }}>For {CO.short}</div>
           <div style={{ fontSize:'9px', color:muted }}>Authorised Signatory</div>
         </div>
       </div>
@@ -311,6 +336,7 @@ export default function GenerateInvoicePage() {
     plan:'', duration:'', installment:'',
     clientName:'', clientPhone:'', clientEmail:'',
     gstMode: false,   // false = Normal, true = GST
+    gstSupplyType: 'intra_state',
   })
 
   useEffect(()=>{ setForm(f=>({...f,invoiceNo:newNo()})) },[])
@@ -324,9 +350,11 @@ export default function GenerateInvoicePage() {
   const instOpts= selDur ? Array.from({length:selDur.months},(_,i)=>i+1) : []
 
   const planAmt = selPlan ? selPlan.amount : 0
+  const isInter = form.gstSupplyType === 'inter_state'
   const cgst    = form.gstMode ? +(planAmt*CGST_R/100).toFixed(2) : 0
-  const sgst    = form.gstMode ? +(planAmt*SGST_R/100).toFixed(2) : 0
-  const total   = planAmt + cgst + sgst
+  const sgst    = form.gstMode && !isInter ? +(planAmt*SGST_R/100).toFixed(2) : 0
+  const igst    = form.gstMode && isInter ? +(planAmt*IGST_R/100).toFixed(2) : 0
+  const total   = planAmt + cgst + sgst + igst
 
   /* Due date for multi-month */
   const showDue  = selDur && selDur.months > 1 && form.installment
@@ -429,7 +457,7 @@ export default function GenerateInvoicePage() {
           <div style={{ display:'flex', gap:'12px' }}>
             {[
               { val:false, label:'Standard Invoice', sub:'Without GST (Direct Service)' },
-              { val:true,  label:'GST Tax Invoice', sub:'With CGST (9%) + SGST (9%)' },
+              { val:true,  label:'GST Tax Invoice', sub:'CGST 9% + SGST/IGST 9%' },
             ].map(opt => (
               <button key={String(opt.val)}
                 onClick={() => set('gstMode', opt.val)}
@@ -447,6 +475,26 @@ export default function GenerateInvoicePage() {
               </button>
             ))}
           </div>
+          {form.gstMode && (
+            <div style={{ display:'flex', gap:'10px', marginTop:'12px' }}>
+              {[
+                { val:'intra_state', label:'Intra-State (CGST 9% + SGST 9%)' },
+                { val:'inter_state', label:'Inter-State (CGST 9% + IGST 9%)' },
+              ].map(sOpt => (
+                <button key={sOpt.val}
+                  onClick={() => set('gstSupplyType', sOpt.val)}
+                  style={{
+                    flex:1, padding:'9px 12px', borderRadius:'10px', cursor:'pointer',
+                    border: form.gstSupplyType===sOpt.val ? '2px solid #1d4ed8' : '1px solid #e2e8f0',
+                    background: form.gstSupplyType===sOpt.val ? '#eff6ff' : '#ffffff',
+                    fontSize:'12px', fontWeight:'700',
+                    color: form.gstSupplyType===sOpt.val ? '#1d4ed8' : '#334155',
+                  }}>
+                  {sOpt.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* ── INVOICE DETAILS ── */}
@@ -537,7 +585,7 @@ export default function GenerateInvoicePage() {
                 <div style={{ borderTop:'1px solid #e2e8f0', paddingTop:'12px', display:'flex', gap:'20px', flexWrap:'wrap' }}>
                   <div><div style={{ fontSize:'10px', color:'#64748b', fontWeight:'700', marginBottom:'3px' }}>TAXABLE BASE</div><div style={{ fontSize:'14px', fontWeight:'700', color:'#334155' }}>₹ {inr(planAmt)}</div></div>
                   <div><div style={{ fontSize:'10px', color:'#64748b', fontWeight:'700', marginBottom:'3px' }}>CGST 9%</div><div style={{ fontSize:'14px', fontWeight:'700', color:'#059669' }}>₹ {inr(cgst)}</div></div>
-                  <div><div style={{ fontSize:'10px', color:'#64748b', fontWeight:'700', marginBottom:'3px' }}>SGST 9%</div><div style={{ fontSize:'14px', fontWeight:'700', color:'#059669' }}>₹ {inr(sgst)}</div></div>
+                  <div><div style={{ fontSize:'10px', color:'#64748b', fontWeight:'700', marginBottom:'3px' }}>{isInter ? 'IGST 9%' : 'SGST 9%'}</div><div style={{ fontSize:'14px', fontWeight:'700', color:'#059669' }}>₹ {inr(isInter ? igst : sgst)}</div></div>
                   <div><div style={{ fontSize:'10px', color:'#64748b', fontWeight:'700', marginBottom:'3px' }}>TOTAL INCL. GST</div><div style={{ fontSize:'18px', fontWeight:'800', color:'#059669' }}>₹ {inr(total)}</div></div>
                 </div>
               )}

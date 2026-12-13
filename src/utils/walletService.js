@@ -451,7 +451,7 @@ async function getWalletTotalsByClientIds(clientIds = []) {
   const [txns, legacyPayouts] = await Promise.all([
     WalletTransaction.findAll({
       where: { client_id: { [Op.in]: clientIds } },
-      attributes: ['client_id', 'transaction_type', 'plan_request_id', 'payment_request_id', 'credit_date', 'amount_paise'],
+      attributes: ['client_id', 'transaction_type', 'source', 'plan_request_id', 'payment_request_id', 'credit_date', 'amount_paise'],
     }),
     DailyPayout.findAll({
       where: { client_id: { [Op.in]: clientIds } },
@@ -465,7 +465,12 @@ async function getWalletTotalsByClientIds(clientIds = []) {
 
   const ensure = (cid) => {
     if (!totals[cid]) {
-      totals[cid] = { totalCreditedPaise: 0, totalDebitedPaise: 0, totalEarningPaise: 0 }
+      totals[cid] = {
+        totalCreditedPaise: 0,
+        totalDebitedPaise: 0,
+        totalEarningPaise: 0,
+        referralEarningPaise: 0,
+      }
     }
     return totals[cid]
   }
@@ -476,6 +481,9 @@ async function getWalletTotalsByClientIds(clientIds = []) {
     if (wt.transaction_type === 'credit') {
       entry.totalCreditedPaise += amt
       entry.totalEarningPaise += amt
+      if (wt.source === 'referral_bonus') {
+        entry.referralEarningPaise += amt
+      }
       if (wt.plan_request_id && wt.credit_date) {
         creditKeys.add(`${wt.plan_request_id}::${wt.credit_date}`)
       }

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   RefreshCw, ArrowRight, ClipboardList, CheckCircle2,
   Calculator, ShieldCheck, Calendar, Info, TrendingUp, Sparkles, Building2
@@ -28,10 +29,19 @@ function enrichPlan(plan) {
 
 export default function PlansPage() {
   const { t, lang } = useLang()
+  const [searchParams] = useSearchParams()
+  const urlReferralCode = (searchParams.get('ref') || '').trim().toUpperCase()
   const [plans, setPlans] = useState([])
   const [loading, setLoading] = useState(true)
-  const [modalOpen, setModalOpen] = useState(false)
+  const [modalOpen, setModalOpen] = useState(Boolean(urlReferralCode))
   const [selectedPlan, setSelectedPlan] = useState(null)
+
+  useEffect(() => {
+    if (urlReferralCode) {
+      setSelectedPlan(null)
+      setModalOpen(true)
+    }
+  }, [urlReferralCode])
 
   useEffect(() => {
     setLoading(true)
@@ -295,6 +305,8 @@ export default function PlansPage() {
         isOpen={modalOpen}
         onClose={() => { setModalOpen(false); setSelectedPlan(null) }}
         initialPlan={selectedPlan}
+        initialReferralCode={urlReferralCode}
+        lockReferralCode={Boolean(urlReferralCode)}
       />
     </>
   )
