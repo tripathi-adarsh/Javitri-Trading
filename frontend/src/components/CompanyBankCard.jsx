@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Landmark, Copy, Check, MessageCircle, Info } from 'lucide-react'
+import { Landmark, Copy, Check, MessageCircle, Info, QrCode, Download, ZoomIn, X } from 'lucide-react'
 
 export const COMPANY_BANK_DETAILS = {
   accountHolder: 'JAVITRI TRADING SERVICE PRIVATE LIMITED',
@@ -9,6 +9,7 @@ export const COMPANY_BANK_DETAILS = {
   accountType: 'Current Account',
   whatsappDisplay: '+91 9022487800',
   whatsappDigits: '919022487800',
+  qrImageUrl: '/company-qr.jpg',
 }
 
 function CopyPill({ value, label }) {
@@ -34,10 +35,12 @@ function CopyPill({ value, label }) {
 }
 
 /**
- * Displays official company bank details, WhatsApp screenshot instruction note,
- * and quick WhatsApp share link for payment confirmation.
+ * Displays official company bank details + PhonePe/UPI QR code payment options,
+ * WhatsApp screenshot instruction note, and quick WhatsApp share link.
  */
 export default function CompanyBankCard({ amountLabel = '', planName = '', clientName = '' }) {
+  const [qrZoomOpen, setQrZoomOpen] = useState(false)
+
   const waText = [
     'Hello Javitri Trading Team,',
     clientName ? `Name: ${clientName}` : null,
@@ -49,15 +52,15 @@ export default function CompanyBankCard({ amountLabel = '', planName = '', clien
   const waHref = `https://wa.me/${COMPANY_BANK_DETAILS.whatsappDigits}?text=${encodeURIComponent(waText)}`
 
   return (
-    <div className="rounded-2xl border-2 border-[#bfdbfe] bg-gradient-to-br from-[#eff6ff]/80 via-white to-amber-50/40 p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#dbeafe]">
-        <div className="flex items-center gap-2">
+    <div className="rounded-2xl border-2 border-[#bfdbfe] bg-gradient-to-br from-[#eff6ff]/80 via-white to-amber-50/40 p-3.5 sm:p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#dbeafe]">
+        <div className="flex items-center gap-2 min-w-0">
           <div className="h-8 w-8 rounded-xl bg-[#0b1e3f] text-white flex items-center justify-center shrink-0">
             <Landmark className="h-4 w-4" />
           </div>
-          <div>
-            <p className="text-xs font-black text-[#0b1e3f] uppercase tracking-wide">Company Bank Payment Details</p>
-            <p className="text-[10px] font-semibold text-[#64748b]">NEFT / IMPS / RTGS / UPI Bank Transfer</p>
+          <div className="min-w-0">
+            <p className="text-xs font-black text-[#0b1e3f] uppercase tracking-wide">Company Payment Options</p>
+            <p className="text-[10px] font-semibold text-[#64748b]">Pay via Bank Transfer or Scan UPI QR Code</p>
           </div>
         </div>
         {amountLabel && (
@@ -67,32 +70,80 @@ export default function CompanyBankCard({ amountLabel = '', planName = '', clien
         )}
       </div>
 
-      <div className="bg-white rounded-xl border border-[#e2e8f0] divide-y divide-[#f1f5f9] text-xs">
-        <div className="px-3 py-2 flex items-center justify-between gap-2">
-          <span className="text-[#64748b] font-semibold shrink-0">Account Holder</span>
-          <span className="font-extrabold text-[#0b1e3f] text-right">{COMPANY_BANK_DETAILS.accountHolder}</span>
-        </div>
-        <div className="px-3 py-2 flex items-center justify-between gap-2">
-          <span className="text-[#64748b] font-semibold shrink-0">Account Number</span>
-          <div className="flex items-center gap-2">
-            <span className="font-mono font-black text-[#0b1e3f]">{COMPANY_BANK_DETAILS.accountNumber}</span>
-            <CopyPill value={COMPANY_BANK_DETAILS.accountNumber} label="Account Number" />
+      {/* Both Payment Options: Bank Transfer & Company QR Code */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-stretch">
+        {/* Option 1: Bank Account Details */}
+        <div className="md:col-span-7 bg-white rounded-xl border border-[#e2e8f0] flex flex-col overflow-hidden">
+          <div className="px-3 py-2 bg-[#f8fafc] border-b border-[#e2e8f0] flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#0b1e3f] uppercase tracking-wide">
+              <Landmark className="h-3.5 w-3.5 text-[#1d4ed8]" />
+              Option 1: Bank Transfer
+            </span>
+            <span className="text-[10px] font-semibold text-[#64748b]">NEFT / IMPS / RTGS</span>
+          </div>
+          <div className="divide-y divide-[#f1f5f9] text-xs flex-1">
+            <div className="px-3 py-2 flex items-center justify-between gap-2">
+              <span className="text-[#64748b] font-semibold shrink-0">Account Holder</span>
+              <span className="font-extrabold text-[#0b1e3f] text-right">{COMPANY_BANK_DETAILS.accountHolder}</span>
+            </div>
+            <div className="px-3 py-2 flex items-center justify-between gap-2">
+              <span className="text-[#64748b] font-semibold shrink-0">Account Number</span>
+              <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                <span className="font-mono font-black text-[#0b1e3f]">{COMPANY_BANK_DETAILS.accountNumber}</span>
+                <CopyPill value={COMPANY_BANK_DETAILS.accountNumber} label="Account Number" />
+              </div>
+            </div>
+            <div className="px-3 py-2 flex items-center justify-between gap-2">
+              <span className="text-[#64748b] font-semibold shrink-0">IFSC Code</span>
+              <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                <span className="font-mono font-black text-[#1d4ed8]">{COMPANY_BANK_DETAILS.ifsc}</span>
+                <CopyPill value={COMPANY_BANK_DETAILS.ifsc} label="IFSC Code" />
+              </div>
+            </div>
+            <div className="px-3 py-2 flex items-center justify-between gap-2">
+              <span className="text-[#64748b] font-semibold shrink-0">Branch</span>
+              <span className="font-bold text-[#0b1e3f]">{COMPANY_BANK_DETAILS.branch}</span>
+            </div>
+            <div className="px-3 py-2 flex items-center justify-between gap-2">
+              <span className="text-[#64748b] font-semibold shrink-0">Account Type</span>
+              <span className="font-bold text-[#059669]">{COMPANY_BANK_DETAILS.accountType}</span>
+            </div>
           </div>
         </div>
-        <div className="px-3 py-2 flex items-center justify-between gap-2">
-          <span className="text-[#64748b] font-semibold shrink-0">IFSC Code</span>
-          <div className="flex items-center gap-2">
-            <span className="font-mono font-black text-[#1d4ed8]">{COMPANY_BANK_DETAILS.ifsc}</span>
-            <CopyPill value={COMPANY_BANK_DETAILS.ifsc} label="IFSC Code" />
+
+        {/* Option 2: Company PhonePe / UPI QR Code */}
+        <div className="md:col-span-5 bg-white rounded-xl border border-[#e2e8f0] flex flex-col overflow-hidden">
+          <div className="px-3 py-2 bg-[#f8fafc] border-b border-[#e2e8f0] flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#0b1e3f] uppercase tracking-wide">
+              <QrCode className="h-3.5 w-3.5 text-[#7c3aed]" />
+              Option 2: Scan &amp; Pay QR
+            </span>
+            <span className="text-[10px] font-bold text-[#6d28d9]">UPI / PhonePe</span>
           </div>
-        </div>
-        <div className="px-3 py-2 flex items-center justify-between gap-2">
-          <span className="text-[#64748b] font-semibold shrink-0">Branch</span>
-          <span className="font-bold text-[#0b1e3f]">{COMPANY_BANK_DETAILS.branch}</span>
-        </div>
-        <div className="px-3 py-2 flex items-center justify-between gap-2">
-          <span className="text-[#64748b] font-semibold shrink-0">Account Type</span>
-          <span className="font-bold text-[#059669]">{COMPANY_BANK_DETAILS.accountType}</span>
+          <div className="p-3 flex-1 flex flex-col items-center justify-center text-center gap-2">
+            <button
+              type="button"
+              onClick={() => setQrZoomOpen(true)}
+              className="group relative rounded-xl border border-[#e2e8f0] bg-white p-1.5 shadow-2xs hover:border-[#7c3aed] transition-colors cursor-pointer"
+              title="Click to enlarge QR code"
+            >
+              <img
+                src={COMPANY_BANK_DETAILS.qrImageUrl}
+                alt="Javitri Trading Service Private Limited PhonePe QR Code"
+                className="w-36 sm:w-40 h-auto max-h-52 object-contain rounded-lg mx-auto"
+              />
+              <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-[#6d28d9]">
+                <ZoomIn className="h-3 w-3" /> Tap to Enlarge
+              </span>
+            </button>
+            <a
+              href={COMPANY_BANK_DETAILS.qrImageUrl}
+              download="Javitri-Trading-PhonePe-QR.jpg"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#f8fafc] hover:bg-purple-50 border border-[#cbd5e1] text-[10px] font-bold text-[#0b1e3f] transition-colors"
+            >
+              <Download className="h-3 w-3 text-[#7c3aed]" /> Download QR
+            </a>
+          </div>
         </div>
       </div>
 
@@ -101,7 +152,7 @@ export default function CompanyBankCard({ amountLabel = '', planName = '', clien
         <div className="flex items-start gap-2 leading-relaxed">
           <Info className="h-4 w-4 text-[#b45309] shrink-0 mt-0.5" />
           <p>
-            <strong>Note:</strong> Please make the payment to the above company bank account and share your payment screenshot on WhatsApp at{' '}
+            <strong>Note:</strong> Please make the payment using either the company bank account or PhonePe QR code above and share your payment screenshot on WhatsApp at{' '}
             <strong className="font-mono text-[#0b1e3f]">{COMPANY_BANK_DETAILS.whatsappDisplay}</strong> or with your assigned employee. Enter your <strong>Transaction / UTR ID</strong> below so your payment reference is saved.
           </p>
         </div>
@@ -115,6 +166,51 @@ export default function CompanyBankCard({ amountLabel = '', planName = '', clien
           <span className="!text-white">Share Screenshot on WhatsApp ({COMPANY_BANK_DETAILS.whatsappDisplay})</span>
         </a>
       </div>
+
+      {/* Enlarged QR Modal */}
+      {qrZoomOpen && (
+        <div
+          className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setQrZoomOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-[#e2e8f0] max-w-sm w-full p-4 space-y-3 shadow-2xl"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#f1f5f9]">
+              <p className="text-xs font-black text-[#0b1e3f] uppercase tracking-wide">
+                Scan &amp; Pay — Company QR
+              </p>
+              <button
+                type="button"
+                onClick={() => setQrZoomOpen(false)}
+                className="p-1 rounded-lg text-[#64748b] hover:text-[#0f172a] hover:bg-[#f1f5f9] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <img
+              src={COMPANY_BANK_DETAILS.qrImageUrl}
+              alt="Javitri Trading Service Private Limited PhonePe QR Code"
+              className="w-full max-h-[65vh] object-contain rounded-xl border border-[#e2e8f0]"
+            />
+            {amountLabel && (
+              <p className="text-center text-xs font-extrabold text-[#0b1e3f]">
+                Payable Amount: <span className="text-[#059669]">{amountLabel}</span>
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <a
+                href={COMPANY_BANK_DETAILS.qrImageUrl}
+                download="Javitri-Trading-PhonePe-QR.jpg"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0b1e3f] !text-white text-xs font-bold"
+              >
+                <Download className="h-3.5 w-3.5 !text-white" /> Download QR
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

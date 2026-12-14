@@ -1185,15 +1185,23 @@ export default function ClientsPage() {
 
   const isAdmin = ['admin', 'super_admin'].includes(user?.role)
 
-  const filtered = clients.filter(c =>
-    !search ||
-    c.fullName?.toLowerCase().includes(search.toLowerCase()) ||
-    c.email?.toLowerCase().includes(search.toLowerCase()) ||
-    c.registrationId?.toLowerCase().includes(search.toLowerCase()) ||
-    c.referredByName?.toLowerCase().includes(search.toLowerCase()) ||
-    c.referredByRegistrationId?.toLowerCase().includes(search.toLowerCase()) ||
-    c.mobile?.includes(search)
-  )
+  const getClientStatusRank = (c) => {
+    if (['rejected', 'inactive'].includes(c.status) || c.kycStatus === 'rejected') return 2
+    if (['pending_kyc', 'kyc_submitted'].includes(c.status) || ['not_started', 'submitted', 'in_review'].includes(c.kycStatus)) return 0
+    return 1
+  }
+
+  const filtered = clients
+    .filter(c =>
+      !search ||
+      c.fullName?.toLowerCase().includes(search.toLowerCase()) ||
+      c.email?.toLowerCase().includes(search.toLowerCase()) ||
+      c.registrationId?.toLowerCase().includes(search.toLowerCase()) ||
+      c.referredByName?.toLowerCase().includes(search.toLowerCase()) ||
+      c.referredByRegistrationId?.toLowerCase().includes(search.toLowerCase()) ||
+      c.mobile?.includes(search)
+    )
+    .sort((a, b) => getClientStatusRank(a) - getClientStatusRank(b))
 
   return (
     <div className="space-y-4 sm:space-y-6">

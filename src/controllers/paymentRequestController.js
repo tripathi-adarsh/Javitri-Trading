@@ -925,13 +925,59 @@ exports.listPaymentRequests = async (req, res, next) => {
     }, { totalCount: 0, paidCount: 0, pendingCount: 0, totalRequestedPaise: 0, totalPaidPaise: 0, pendingPaise: 0 })
 
     const clientIds = [...new Set(rows.map(r => r.client_id).filter(Boolean))]
-    const reservedMap = await getReservedAmountsByClientIds(clientIds)
+    const allNeededClientIds = [...new Set([...clientIds, ...awaitingClientIds])]
+    const [reservedMap, awaitingClientRows] = await Promise.all([
+      getReservedAmountsByClientIds(allNeededClientIds),
+      awaitingClientIds.length
+        ? Client.findAll({
+            where: { id: { [Op.in]: awaitingClientIds } },
+            attributes: ['id', 'registration_id', 'full_name', 'mobile', 'email', 'wallet_balance_paise'],
+            include: [
+              { model: ClientKYC, as: 'kyc', attributes: ['verification_status'] },
+              { model: ClientBankAccount, as: 'bankAccounts', attributes: ['account_holder_name', 'bank_name', 'account_number', 'account_number_masked', 'encrypted_account_number', 'ifsc_code', 'is_primary'] },
+              { model: ClientPlanRequest, as: 'planRequests', attributes: ['id', 'request_number', 'plan_name', 'deal_amount', 'daily_amount', 'status', 'payment_status', 'payment_marked_at', 'upgraded_at', 'wallet_end_date', 'upgraded_to_request_id', 'created_at'] },
+            ],
+            order: [['full_name', 'ASC']],
+          })
+        : [],
+    ])
+
+    const awaitingClients = awaitingClientRows.map(c => {
+      const bank = c.bankAccounts?.find(b => b.is_primary) || c.bankAccounts?.[0] || null
+      const walletBal = Number(c.wallet_balance_paise || 0)
+      const reservedBal = Number(reservedMap[c.id] || 0)
+      const activePlan = (c.planRequests || []).find(
+        p => p.payment_status === 'success' && p.status === 'active' && !p.upgraded_to_request_id
+      ) || (c.planRequests || []).find(p => p.payment_status === 'success') || null
+      return {
+        id: c.id,
+        registrationId: c.registration_id,
+        fullName: c.full_name,
+        mobile: c.mobile,
+        email: c.email,
+        kycStatus: c.kyc?.verification_status || 'not_started',
+        todayCreditedPaise: creditedAmountByClient.get(c.id) || 0,
+        walletBalancePaise: walletBal,
+        reservedPaise: reservedBal,
+        availableWalletPaise: Math.max(0, walletBal - reservedBal),
+        planName: activePlan?.plan_name || null,
+        planRequestNumber: activePlan?.request_number || null,
+        dailyAmountPaise: activePlan?.daily_amount ? Number(activePlan.daily_amount) : null,
+        bankInfo: bank ? {
+          accountHolderName: bank.account_holder_name,
+          bankName: bank.bank_name,
+          accountNumber: resolveFullAccountNumber(bank),
+          ifscCode: bank.ifsc_code,
+        } : null,
+      }
+    })
 
     res.json({
       success: true,
       data: {
         openIssuesTotal,
         todayStats,
+        awaitingClients,
         ledgerSummary,
         requests: rows.map(r => {
           const bank = r.client?.bankAccounts?.find(b => b.is_primary) || r.client?.bankAccounts?.[0] || null

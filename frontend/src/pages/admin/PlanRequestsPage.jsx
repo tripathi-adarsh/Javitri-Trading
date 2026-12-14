@@ -614,12 +614,19 @@ export default function PlanRequestsPage() {
 
   const isAdmin = ['admin', 'super_admin'].includes(user?.role)
 
+  const getPlanRequestRank = (r) => {
+    if (r.paymentStatus === 'failed' || r.status === 'cancelled') return 2
+    if (r.paymentStatus === 'pending') return 0
+    return 1
+  }
+
   const fetchRequests = async () => {
     setLoading(true)
     try {
       const params = new URLSearchParams({ page, pageSize: 20 })
       const res = await api.admin.planRequests.list(token, params.toString())
-      setRequests(res.data.requests || [])
+      const rows = (res.data.requests || []).slice().sort((a, b) => getPlanRequestRank(a) - getPlanRequestRank(b))
+      setRequests(rows)
       setTotalPages(res.data.pagination.pages || 1)
       setTotal(res.data.pagination.total || 0)
     } catch { /* handled */ }

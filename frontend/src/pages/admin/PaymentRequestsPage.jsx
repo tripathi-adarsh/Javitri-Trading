@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
-import { RefreshCw, ChevronDown, ChevronUp, CheckCircle2, XCircle, Clock, Wallet, MessageSquareWarning, Send, Copy, Check, Search, Download } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { RefreshCw, ChevronDown, ChevronUp, CheckCircle2, XCircle, Clock, Wallet, MessageSquareWarning, Send, Copy, Check, Search, Download, ArrowLeft } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import { api } from '../../utils/api.js'
@@ -386,6 +387,7 @@ function PaymentRequestCard({ r, token, onUpdate }) {
 
 export default function PaymentRequestsPage() {
   const { token } = useTrading()
+  const [searchParams, setSearchParams] = useSearchParams()
   const todayISO = getTodayISTISO()
   const [requests, setRequests]     = useState([])
   const [clients, setClients]       = useState([])
@@ -396,9 +398,20 @@ export default function PaymentRequestsPage() {
   const [endDate, setEndDate]       = useState(todayISO)
   const [ledgerSummary, setLedgerSummary] = useState(null)
   const [todayStats, setTodayStats]       = useState(null)
+  const [awaitingClients, setAwaitingClients] = useState([])
+  const [viewAwaiting, setViewAwaiting] = useState(() => searchParams.get('view') === 'awaiting')
   const [page, setPage]             = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [total, setTotal]           = useState(0)
+
+  const toggleAwaitingView = (nextVal) => {
+    const target = typeof nextVal === 'boolean' ? nextVal : !viewAwaiting
+    setViewAwaiting(target)
+    const nextParams = new URLSearchParams(searchParams)
+    if (target) nextParams.set('view', 'awaiting')
+    else nextParams.delete('view')
+    setSearchParams(nextParams, { replace: true })
+  }
 
   useEffect(() => {
     if (!token) return
@@ -429,6 +442,7 @@ export default function PaymentRequestsPage() {
       setRequests(res.data?.requests || [])
       setLedgerSummary(res.data?.ledgerSummary || null)
       setTodayStats(res.data?.todayStats || null)
+      setAwaitingClients(res.data?.awaitingClients || [])
       setTotalPages(res.data?.pagination?.pages || 1)
       setTotal(res.data?.pagination?.total || 0)
     } catch { /* handled */ }
@@ -506,7 +520,15 @@ export default function PaymentRequestsPage() {
           </p>
         </div>
 
-        <div className="bg-gradient-to-br from-amber-50 to-orange-50/70 rounded-2xl border border-amber-300 p-3.5 sm:p-4 shadow-xs">
+        <button
+          type="button"
+          onClick={() => toggleAwaitingView()}
+          className={`text-left bg-gradient-to-br from-amber-50 to-orange-50/70 rounded-2xl p-3.5 sm:p-4 shadow-xs transition-all cursor-pointer ${
+            viewAwaiting
+              ? 'border-2 border-amber-600 ring-2 ring-amber-400/40'
+              : 'border border-amber-300 hover:border-amber-500 hover:shadow-md'
+          }`}
+        >
           <div className="flex items-center justify-between gap-1">
             <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-amber-800">Pending (Wallet Added)</p>
             <Clock className="h-4 w-4 text-amber-600 shrink-0" />
@@ -516,10 +538,10 @@ export default function PaymentRequestsPage() {
           </p>
           <p className="text-[11px] font-bold text-amber-800 mt-0.5 truncate">
             {todayStats
-              ? `${fmtINR(todayStats.todayAwaitingRequestAmountPaise)} · Request not submitted`
+              ? `${fmtINR(todayStats.todayAwaitingRequestAmountPaise)} · ${viewAwaiting ? 'Filtered (Click to clear)' : 'Click to view remaining →'}`
               : 'Loading…'}
           </p>
-        </div>
+        </button>
 
         <div className="bg-white rounded-2xl border border-emerald-200 p-3.5 sm:p-4 shadow-xs">
           <div className="flex items-center justify-between gap-1">
@@ -690,6 +712,110 @@ export default function PaymentRequestsPage() {
         <div className="space-y-3">
           {[1, 2, 3].map(i => <div key={i} className="h-16 rounded-2xl bg-white border border-[#e2e8f0] animate-pulse" />)}
         </div>
+      ) : viewAwaiting ? (
+        (() => {
+          const q = search.trim().toLowerCase()
+          const filteredAwaiting = awaitingClients.filter(c => {
+            if (clientId && c.id !== clientId) return false
+            if (!q) return true
+            return (
+              c.fullName?.toLowerCase().includes(q) ||
+              c.registrationId?.toLowerCase().includes(q) ||
+              c.mobile?.toLowerCase().includes(q) ||
+              c.email?.toLowerCase().includes(q) ||
+              c.planName?.toLowerCase().includes(q)
+            )
+          })
+          return (
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-amber-50/80 border border-amber-300 rounded-2xl p-4">
+                <div>
+                  <p className="text-sm font-extrabold text-amber-950">
+                    Pending (Wallet Added) — {filteredAwaiting.length} Remaining Client{filteredAwaiting.length === 1 ? '' : 's'}
+                  </p>
+                  <p className="text-xs text-amber-800 font-medium">
+                    In clients ke wallet me aaj ka daily payout credit ho chuka hai, par payout request abhi submit nahi hui hai.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => toggleAwaitingView(false)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-white border border-amber-300 text-amber-950 hover:bg-amber-100 cursor-pointer shrink-0"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" /> Back to Payout Requests
+                </button>
+              </div>
+
+              {filteredAwaiting.length === 0 ? (
+                <div className="bg-white rounded-2xl border border-[#e2e8f0] p-12 text-center shadow-xs">
+                  <CheckCircle2 size={36} className="mx-auto mb-3 text-[#059669] opacity-70" />
+                  <p className="text-base font-bold text-[#0f172a]">Koi remaining client pending nahi hai</p>
+                  <p className="text-xs text-[#64748b] mt-1">Aaj ke sabhi wallet-credited clients ne request submit kar di hai.</p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {filteredAwaiting.map(c => (
+                    <div
+                      key={c.id}
+                      className="bg-white rounded-2xl border border-amber-200 p-4 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-extrabold text-sm text-[#0f172a]">{c.fullName}</span>
+                          {c.registrationId && (
+                            <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-[#92400e] border border-amber-200">
+                              {c.registrationId}
+                            </span>
+                          )}
+                          <Badge color={c.kycStatus === 'verified' ? 'emerald' : 'amber'}>
+                            KYC: {(c.kycStatus || 'not_started').replace(/_/g, ' ')}
+                          </Badge>
+                          {c.planName && (
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#f8fafc] text-[#0b1e3f] border border-[#e2e8f0]">
+                              {c.planName}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#64748b] break-all">
+                          {c.mobile}{c.email ? ` · ${c.email}` : ''}
+                        </p>
+                        {c.bankInfo && (
+                          <p className="text-[11px] text-[#475569] font-medium">
+                            Bank: <strong>{c.bankInfo.bankName}</strong> · A/C: <span className="font-mono font-bold text-[#0f172a]">{c.bankInfo.accountNumber}</span> · IFSC: <span className="font-mono font-bold text-[#1d4ed8]">{c.bankInfo.ifscCode}</span>
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3 shrink-0 justify-between lg:justify-end pt-2 lg:pt-0 border-t lg:border-t-0 border-[#f1f5f9]">
+                        <div className="text-left lg:text-right">
+                          <p className="text-[10px] font-bold uppercase text-amber-700">Today Credited</p>
+                          <p className="text-sm font-black text-amber-900">+{fmtINR(c.todayCreditedPaise)}</p>
+                        </div>
+                        <div className="text-left lg:text-right">
+                          <p className="text-[10px] font-bold uppercase text-[#64748b]">Wallet Available</p>
+                          <p className="text-sm font-black text-[#059669]">{fmtINR(c.availableWalletPaise)}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setClientId(c.id)
+                            setStartDate('')
+                            setEndDate('')
+                            toggleAwaitingView(false)
+                            fetchRequests({ page: 1, clientId: c.id, startDate: '', endDate: '' })
+                          }}
+                          className="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#0b1e3f] !text-white hover:bg-[#1d4ed8] cursor-pointer"
+                        >
+                          View History
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        })()
       ) : requests.length === 0 ? (
         <div className="bg-white rounded-2xl border border-[#e2e8f0] p-16 text-center shadow-xs">
           <Wallet size={36} className="mx-auto mb-3 text-[#94a3b8] opacity-50" />
@@ -704,7 +830,7 @@ export default function PaymentRequestsPage() {
         </div>
       )}
 
-      {totalPages > 1 && (
+      {!viewAwaiting && totalPages > 1 && (
         <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-3.5 sm:py-4 rounded-2xl bg-white border border-[#e2e8f0] shadow-xs">
           <Button variant="secondary" size="sm" disabled={page === 1} onClick={() => setPage(p => p - 1)}>
             Previous

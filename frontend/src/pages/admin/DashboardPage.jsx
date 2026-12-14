@@ -189,7 +189,7 @@ export default function DashboardPage() {
           </div>
 
           <Link
-            to="/admin/payment-requests"
+            to="/admin/payment-requests?view=awaiting"
             className="rounded-xl bg-gradient-to-br from-amber-50 to-orange-50/70 border border-amber-300 p-3.5 hover:shadow-md transition-all"
           >
             <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-amber-800">Pending (Wallet Added)</p>

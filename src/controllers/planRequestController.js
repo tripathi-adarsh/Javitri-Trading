@@ -233,7 +233,15 @@ exports.listPlanRequests = async (req, res, next) => {
       ],
       limit:   pageSize,
       offset,
-      order:   [['created_at', 'DESC']],
+      order:   [
+        [
+          sequelize.literal(
+            "CASE WHEN ClientPlanRequest.payment_status = 'failed' OR ClientPlanRequest.status = 'cancelled' THEN 2 WHEN ClientPlanRequest.payment_status = 'pending' THEN 0 ELSE 1 END"
+          ),
+          'ASC',
+        ],
+        ['created_at', 'DESC'],
+      ],
     })
 
     const clientIds = [...new Set(rows.map(r => r.client_id).filter(Boolean))]

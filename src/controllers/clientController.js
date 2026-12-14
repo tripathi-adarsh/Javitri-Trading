@@ -380,7 +380,15 @@ exports.listClients = async (req, res, next) => {
       ],
       limit:   pageSize,
       offset,
-      order:   [['created_at', 'DESC']],
+      order:   [
+        [
+          sequelize.literal(
+            "CASE WHEN Client.status IN ('rejected', 'inactive') OR kyc.verification_status = 'rejected' THEN 2 WHEN Client.status IN ('pending_kyc', 'kyc_submitted') OR kyc.verification_status IN ('not_started', 'submitted', 'in_review') THEN 0 ELSE 1 END"
+          ),
+          'ASC',
+        ],
+        ['created_at', 'DESC'],
+      ],
       attributes: { exclude: [] },   // all safe columns
     })
 
