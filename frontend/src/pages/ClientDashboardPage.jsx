@@ -1,15 +1,17 @@
-import React, { useEffect, useState, useCallback } from 'react'
+import React, { useEffect, useState, useCallback, useRef } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
   User, Wallet, TrendingUp, RefreshCw, LogOut, Send, KeyRound,
   AlertCircle, Plus, MessageSquareWarning, ArrowDownLeft, ArrowUpRight,
   Lock, Clock, CheckCircle2, XCircle, ChevronDown, ChevronUp, ArrowUpCircle, X,
-  Gift, Copy, Check, Share2, Users
+  Gift, Copy, Check, Share2, Users, CalendarOff, BellRing
 } from 'lucide-react'
 import Badge from '../components/ui/Badge.jsx'
 import CompanyBankCard from '../components/CompanyBankCard.jsx'
+import { calculatePlanGst } from '../utils/tradingCalculations.js'
 import { api } from '../utils/api.js'
 import { useTrading } from '../context/TradingContext.jsx'
+import { getMarketStatus } from '../context/MarketContext.jsx'
 
 function fmtINR(paise) {
   const n = Number(paise || 0) / 100
@@ -89,13 +91,17 @@ export default function ClientDashboardPage() {
   const [pwdBusy, setPwdBusy]                 = useState(false)
   const [pwdFeedback, setPwdFeedback]         = useState({ type: '', msg: '' })
 
-  // Plan Upgrade & Pending Payment UTR State
+  // Plan Upgrade, Add Plan & Pending Payment UTR State
+  const [addPlanOpen, setAddPlanOpen]             = useState(false)
+  const [addPlanMsg, setAddPlanMsg]               = useState('')
   const [upgradePlanTarget, setUpgradePlanTarget] = useState(null)
   const [utrEditPlanId, setUtrEditPlanId]         = useState(null)
   const [utrDraft, setUtrDraft]                   = useState('')
   const [utrSaving, setUtrSaving]                 = useState(false)
   const [utrMsg, setUtrMsg]                       = useState('')
   const [copiedRefType, setCopiedRefType]         = useState('')
+  const [closurePopupOpen, setClosurePopupOpen]   = useState(false)
+  const closurePopupShownRef                      = useRef(false)
 
   const loadProfile = useCallback(async () => {
     if (!token) return
@@ -129,6 +135,37 @@ export default function ClientDashboardPage() {
   const activePaidPlans = plans.filter(p => p.status === 'active' && p.paymentStatus === 'success' && !p.upgradedToRequestId)
   const paymentRequests = data?.paymentRequests || []
   const walletTransactions = wallet.transactions || []
+
+  const marketNotice = data?.marketNotice || wallet?.marketNotice || null
+  const todayClosureNotice = (() => {
+    if (marketNotice?.todayNotice) return marketNotice.todayNotice
+    const ms = getMarketStatus()
+    if (ms.reasonType === 'weekend' || ms.reasonType === 'holiday') {
+      const isWeekend = ms.reasonType === 'weekend'
+      const dayHi = ms.day === 6 ? 'शनिवार' : ms.day === 0 ? 'रविवार' : ''
+      const dayEn = ms.day === 6 ? 'Saturday' : ms.day === 0 ? 'Sunday' : ''
+      return {
+        type: 'same_day',
+        dateISO: ms.istDate,
+        formattedDate: fmtDate(ms.istDate),
+        reasonType: ms.reasonType,
+        reasonEn: ms.closeReason,
+        reasonHi: isWeekend ? `साप्ताहिक अवकाश (${dayHi})` : ms.closeReason,
+        titleEn: isWeekend ? `Market Closed Today (${dayEn} Off)` : `Market Closed Today — ${ms.closeReason}`,
+        titleHi: isWeekend ? `आज बाज़ार बंद है (${dayHi} अवकाश)` : `आज बाज़ार बंद है (${ms.closeReason})`,
+        messageEn: `Today (${fmtDate(ms.istDate)}) the market is closed (${ms.closeReason}). Therefore, today's daily payout will not be credited to your wallet.`,
+        messageHi: `आज (${fmtDate(ms.istDate)}) मार्केट बंद होने के कारण आपके वॉलेट में आज का दैनिक पेआउट (पैसा) नहीं आएगा।`,
+      }
+    }
+    return null
+  })()
+
+  useEffect(() => {
+    if (!loading && data && todayClosureNotice && !closurePopupShownRef.current) {
+      closurePopupShownRef.current = true
+      setClosurePopupOpen(true)
+    }
+  }, [loading, data, todayClosureNotice])
 
   useEffect(() => {
     if (activePaidPlans.length > 0 && !activePaidPlans.some(p => p.id === selectedPlanRequestId)) {
@@ -464,6 +501,8 @@ export default function ClientDashboardPage() {
             <span>{error}</span>
           </div>
         )}
+
+        
 
         {/* Summary Grid (including separate Referral Earnings) */}
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
@@ -1019,19 +1058,36 @@ export default function ClientDashboardPage() {
                     {[1, 2].map(i => <div key={i} className="h-16 rounded-xl bg-[#f1f5f9] animate-pulse" />)}
                   </div>
                 ) : plans.length === 0 ? (
-                  <div className="text-center py-10 text-xs text-[#64748b]">
-                    No investment plans found. <Link to="/plans" className="text-[#1d4ed8] font-bold hover:underline">Explore Plans →</Link>
+                  <div className="text-center py-10 space-y-3 text-xs text-[#64748b]">
+                    <p>No investment plans found.</p>
+                    <button
+                      type="button"
+                      onClick={() => { setAddPlanMsg(''); setAddPlanOpen(true) }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-[#1d4ed8] hover:bg-[#1e40af] !text-white cursor-pointer transition-colors"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Add Plan
+                    </button>
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    <div className="flex justify-end">
-                      <Link
-                        to="/plans"
-                        className="inline-flex items-center gap-1 text-xs font-bold text-[#1d4ed8] hover:underline"
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] text-[#64748b]">
+                        Add another plan (same or different) using your existing profile &amp; ID.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => { setAddPlanMsg(''); setAddPlanOpen(true) }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#eff6ff] text-[#1d4ed8] border border-[#bfdbfe] hover:bg-[#dbeafe] cursor-pointer transition-colors shrink-0"
                       >
                         <Plus className="h-3.5 w-3.5" /> Add Plan
-                      </Link>
+                      </button>
                     </div>
+                    {addPlanMsg && (
+                      <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 flex items-start gap-2">
+                        <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                        <span>{addPlanMsg}</span>
+                      </div>
+                    )}
                     {plans.map(plan => {
                       const pendingUpgrade = plans.find(
                         p => p.upgradedFromRequestId === plan.id && p.status === 'pending'
@@ -1114,12 +1170,15 @@ export default function ClientDashboardPage() {
                                   : (plan.transactionId ? 'Update Payment UTR / View Bank Details' : 'Pay & Enter Transaction / UTR ID')}
                               </button>
 
-                              {utrEditPlanId === plan.id && (
+                              {utrEditPlanId === plan.id && (() => {
+                                const pendingGst = calculatePlanGst(Number(plan.upgradeDifferencePaise || plan.dealAmountPaise || 0) / 100)
+                                return (
                                 <div className="space-y-3 pt-1">
                                   <CompanyBankCard
-                                    amountLabel={fmtINR(plan.upgradeDifferencePaise || plan.dealAmountPaise)}
+                                    amountLabel={pendingGst.totalPayableFormatted}
                                     planName={plan.planName}
                                     clientName={client?.fullName}
+                                    gstBreakdown={pendingGst}
                                   />
                                   <form onSubmit={(e) => handleSavePendingUtr(e, plan.id)} className="flex gap-2">
                                     <input
@@ -1139,7 +1198,8 @@ export default function ClientDashboardPage() {
                                     </button>
                                   </form>
                                 </div>
-                              )}
+                                )
+                              })()}
                             </div>
                           )}
 
@@ -1227,6 +1287,32 @@ export default function ClientDashboardPage() {
         </div>
       </div>
 
+      {closurePopupOpen && todayClosureNotice && (
+        <ClientMarketClosureModal
+          notice={todayClosureNotice}
+          onClose={() => setClosurePopupOpen(false)}
+        />
+      )}
+
+      {addPlanOpen && (
+        <ClientAddPlanModal
+          client={client}
+          existingPlans={plans}
+          token={token}
+          onClose={() => setAddPlanOpen(false)}
+          onAdded={(resData) => {
+            setAddPlanOpen(false)
+            setActiveTab('plans')
+            setAddPlanMsg(
+              resData?.requestNumber
+                ? `New plan request ${resData.requestNumber} (${resData.planName}) added under your ID (${client?.registrationId || 'same account'}). It will activate once payment is verified.`
+                : 'New plan request added under your profile.'
+            )
+            loadProfile()
+          }}
+        />
+      )}
+
       {upgradePlanTarget && (
         <ClientUpgradeModal
           currentPlan={upgradePlanTarget}
@@ -1239,6 +1325,341 @@ export default function ClientDashboardPage() {
           }}
         />
       )}
+    </div>
+  )
+}
+
+function ClientMarketClosureModal({ notice, onClose }) {
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [onClose])
+
+  if (!notice) return null
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="client-market-closure-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        className="relative w-full max-w-[92vw] sm:max-w-md rounded-2xl sm:rounded-3xl bg-white border-2 border-rose-200 shadow-2xl overflow-hidden max-h-[90vh] overflow-y-auto"
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="h-1.5 bg-gradient-to-r from-rose-600 via-[#d4af37] to-[#0b1e3f]" />
+
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close market closure popup"
+          className="absolute top-3.5 right-3.5 h-8 w-8 rounded-full flex items-center justify-center text-[#64748b] hover:text-[#0b1e3f] hover:bg-[#f1f5f9] transition-colors cursor-pointer"
+        >
+          <X className="h-4 w-4" />
+        </button>
+
+        <div className="p-4 sm:p-6 space-y-3.5">
+          <div className="flex items-start gap-3 pr-7">
+            <div className="h-10 w-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+              <CalendarOff className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-rose-50 text-rose-700 border border-rose-200">
+                {notice.reasonType === 'holiday' ? 'Market Holiday · अवकाश' : 'Weekend Off · साप्ताहिक अवकाश'}
+              </span>
+              <h3
+                id="client-market-closure-title"
+                className="text-sm sm:text-base font-black text-[#0b1e3f] mt-1 leading-snug"
+              >
+                {notice.titleHi || 'आज बाज़ार बंद है'}
+              </h3>
+              <p className="text-[11px] font-bold text-[#64748b] mt-0.5">
+                {notice.titleEn} {notice.formattedDate ? `· ${notice.formattedDate}` : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-xl sm:rounded-2xl bg-rose-50/80 border border-rose-200 p-3.5 space-y-1.5">
+            <p className="text-xs sm:text-sm font-extrabold text-rose-900 leading-relaxed">
+              आज आपके वॉलेट में पैसा नहीं आएगा, मार्केट बंद होने के कारण।
+            </p>
+            <p className="text-[11px] sm:text-xs text-[#334155] leading-relaxed">
+              {notice.messageHi}
+            </p>
+          </div>
+
+          <p className="text-[11px] text-[#64748b] leading-relaxed">
+            {notice.messageEn}
+          </p>
+
+          <div className="pt-1 flex justify-end">
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-extrabold bg-[#0b1e3f] hover:bg-[#1d4ed8] !text-white transition-colors cursor-pointer"
+            >
+              <span className="!text-white">ठीक है / OK</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ClientAddPlanModal({ client, existingPlans = [], token, onClose, onAdded }) {
+  const [plans, setPlans]           = useState([])
+  const [loading, setLoading]       = useState(true)
+  const [selectedSlug, setSelectedSlug] = useState('')
+  const [txId, setTxId]             = useState('')
+  const [notes, setNotes]           = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [err, setErr]               = useState('')
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [onClose])
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    api.plans.list()
+      .then(res => {
+        if (!active) return
+        const raw = res?.data?.plans || []
+        const formatted = raw
+          .map(p => ({
+            slug: p.slug,
+            name: p.name,
+            dealPaise: Math.round(Number(p.dealAmountINR || 0) * 100),
+            dailyPaise: Math.round(Number(p.associatedValueINR || p.dailyReturn || 0) * 100),
+          }))
+          .sort((a, b) => a.dealPaise - b.dealPaise)
+        setPlans(formatted)
+        if (formatted.length > 0) setSelectedSlug(formatted[0].slug)
+      })
+      .catch(() => setErr('Unable to load available plans.'))
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [])
+
+  const ownedCountBySlug = existingPlans.reduce((acc, p) => {
+    if (p.status !== 'cancelled' && p.planSlug) {
+      acc[p.planSlug] = (acc[p.planSlug] || 0) + 1
+    }
+    return acc
+  }, {})
+
+  const selectedPlan = plans.find(p => p.slug === selectedSlug) || null
+  const planGst = calculatePlanGst((selectedPlan?.dealPaise || 0) / 100)
+  const primaryBank = (client?.bankAccounts || []).find(b => b.isPrimary) || client?.bankAccounts?.[0] || null
+  const addressLabel = [client?.city, client?.state, client?.postalCode].filter(Boolean).join(', ')
+
+  const handleSubmit = async (e) => {
+    e.preventDefault()
+    if (!selectedSlug) { setErr('Please select a plan to add.'); return }
+    setSubmitting(true)
+    setErr('')
+    try {
+      const res = await api.clientPortal.addPlan({
+        planSlug: selectedSlug,
+        transactionId: txId.trim() || undefined,
+        notes: notes.trim() || undefined,
+      }, token)
+      onAdded(res?.data || {})
+    } catch (e2) {
+      setErr(e2.message || 'Could not add plan request.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="client-add-plan-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="relative w-full max-w-lg rounded-3xl bg-white border border-[#e2e8f0] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[#e2e8f0] bg-white shrink-0">
+          <div>
+            <h3 id="client-add-plan-title" className="text-base font-black text-[#0b1e3f] flex items-center gap-2">
+              <Plus className="h-4 w-4 text-[#1d4ed8]" /> Add New Plan
+            </h3>
+            <p className="text-xs text-[#64748b]">
+              {client?.fullName || 'Client'}
+              {client?.registrationId ? ` · ${client.registrationId}` : ''}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close add plan modal"
+            className="h-8 w-8 rounded-full flex items-center justify-center text-[#64748b] hover:bg-[#f1f5f9] cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
+          {/* Prefilled read-only client details summary */}
+          <div className="rounded-xl p-3.5 bg-[#f8fafc] border border-[#e2e8f0] text-xs space-y-1.5">
+            <p className="text-[11px] font-black uppercase tracking-wider text-[#0b1e3f] flex items-center gap-1.5 pb-1 border-b border-[#e2e8f0]">
+              <User className="h-3.5 w-3.5 text-[#1d4ed8]" /> Saved Client Details (No Re-entry Needed)
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
+              <div><span className="text-[#64748b]">Name:</span> <strong className="text-[#0b1e3f]">{client?.fullName || '—'}</strong></div>
+              <div><span className="text-[#64748b]">Client ID:</span> <strong className="font-mono text-[#0b1e3f]">{client?.registrationId || '—'}</strong></div>
+              <div><span className="text-[#64748b]">Mobile:</span> <strong className="text-[#0b1e3f]">{client?.mobile || '—'}</strong></div>
+              <div className="truncate"><span className="text-[#64748b]">Email:</span> <strong className="text-[#0b1e3f]">{client?.email || '—'}</strong></div>
+              {client?.panNumber && (
+                <div><span className="text-[#64748b]">PAN:</span> <strong className="font-mono text-[#0b1e3f]">{client.panNumber}</strong></div>
+              )}
+              {primaryBank && (
+                <div className="truncate">
+                  <span className="text-[#64748b]">Bank:</span>{' '}
+                  <strong className="text-[#0b1e3f]">{primaryBank.bankName}</strong>
+                </div>
+              )}
+              {client?.nomineeName && (
+                <div className="truncate">
+                  <span className="text-[#64748b]">Nominee:</span>{' '}
+                  <strong className="text-[#0b1e3f]">{client.nomineeName}{client.nomineeRelation ? ` (${client.nomineeRelation})` : ''}</strong>
+                </div>
+              )}
+              {addressLabel && (
+                <div className="truncate">
+                  <span className="text-[#64748b]">Location:</span>{' '}
+                  <strong className="text-[#0b1e3f]">{addressLabel}</strong>
+                </div>
+              )}
+            </div>
+            <p className="text-[11px] text-[#475569] pt-1.5 border-t border-[#e2e8f0]">
+              You can select <strong>any plan — including a plan you already have</strong>. Each added plan is tracked separately with its own Request ID and daily payout schedule.
+            </p>
+          </div>
+
+          {loading ? (
+            <p className="text-xs text-[#64748b] text-center py-4">Loading available plans…</p>
+          ) : plans.length === 0 ? (
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3 font-semibold">
+              No active plans are available right now.
+            </p>
+          ) : (
+            <>
+              <div>
+                <label className="block text-xs font-bold text-[#0b1e3f] uppercase mb-1.5">Select Plan</label>
+                <select
+                  value={selectedSlug}
+                  onChange={e => setSelectedSlug(e.target.value)}
+                  className="w-full rounded-xl px-3.5 py-2.5 text-xs font-bold bg-white border border-[#cbd5e1]"
+                >
+                  {plans.map(p => {
+                    const count = ownedCountBySlug[p.slug] || 0
+                    return (
+                      <option key={p.slug} value={p.slug}>
+                        {p.name} — Deal: {fmtINR(p.dealPaise)} · Daily: {fmtINR(p.dailyPaise)}/day{count > 0 ? ` (Already have ${count})` : ''}
+                      </option>
+                    )
+                  })}
+                </select>
+                {selectedPlan && (ownedCountBySlug[selectedPlan.slug] || 0) > 0 && (
+                  <p className="text-[11px] text-[#1d4ed8] font-semibold mt-1">
+                    You already have {ownedCountBySlug[selectedPlan.slug]} {selectedPlan.name} plan{ownedCountBySlug[selectedPlan.slug] > 1 ? 's' : ''}. This will be added as a separate new plan under your same ID.
+                  </p>
+                )}
+              </div>
+
+              {selectedPlan && (
+                <div className="rounded-xl p-3.5 bg-blue-50 border border-blue-200 text-xs space-y-1">
+                  <div className="flex justify-between">
+                    <span className="text-[#475569]">Daily Payout (Mon–Fri)</span>
+                    <span className="font-extrabold text-[#059669]">{fmtINR(selectedPlan.dailyPaise)} / day</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#475569] font-medium">Plan Amount (Base)</span>
+                    <span className="font-bold text-[#0b1e3f]">{planGst.baseFormatted}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#92400e] font-semibold">+ GST (18%)</span>
+                    <span className="font-extrabold text-[#b45309]">{planGst.gstFormatted}</span>
+                  </div>
+                  <div className="flex justify-between pt-1 border-t border-blue-200">
+                    <span className="text-[#1d4ed8] font-bold">Total Payable (Incl. 18% GST)</span>
+                    <span className="font-black text-[#059669]">{planGst.totalPayableFormatted}</span>
+                  </div>
+                </div>
+              )}
+
+              <CompanyBankCard
+                amountLabel={planGst.totalPayableFormatted}
+                planName={selectedPlan?.name || ''}
+                clientName={client?.fullName}
+                gstBreakdown={planGst}
+              />
+
+              <div>
+                <label className="block text-xs font-bold text-[#0b1e3f] uppercase mb-1">Transaction / UTR ID (Optional)</label>
+                <input
+                  type="text"
+                  maxLength={200}
+                  value={txId}
+                  onChange={e => setTxId(e.target.value)}
+                  placeholder="Enter UTR ID now, or submit and update it later"
+                  className="w-full rounded-xl px-3.5 py-2.5 text-xs font-mono border border-[#cbd5e1]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#0b1e3f] uppercase mb-1">Note (Optional)</label>
+                <input
+                  type="text"
+                  maxLength={1000}
+                  value={notes}
+                  onChange={e => setNotes(e.target.value)}
+                  placeholder="Optional remark"
+                  className="w-full rounded-xl px-3.5 py-2 text-xs border border-[#cbd5e1]"
+                />
+              </div>
+
+              {err && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">{err}</div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-white border border-[#cbd5e1] text-[#475569] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-5 py-2 rounded-xl text-xs font-bold bg-[#1d4ed8] hover:bg-[#1e40af] !text-white cursor-pointer disabled:opacity-50"
+                >
+                  {submitting ? 'Adding…' : 'Add Plan Request'}
+                </button>
+              </div>
+            </>
+          )}
+        </form>
+      </div>
     </div>
   )
 }
@@ -1280,6 +1701,7 @@ function ClientUpgradeModal({ currentPlan, clientName, token, onClose, onUpgrade
 
   const selectedTarget = plans.find(p => p.slug === targetSlug) || null
   const diffPaise = selectedTarget ? Math.max(0, selectedTarget.dealPaise - currentDealPaise) : 0
+  const upgradeGst = calculatePlanGst(diffPaise / 100)
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -1360,16 +1782,25 @@ function ClientUpgradeModal({ currentPlan, clientName, token, onClose, onUpgrade
                     <span className="font-extrabold text-[#059669]">{fmtINR(selectedTarget.dailyPaise)} / day</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[#1d4ed8] font-bold">Upgrade Balance Payable</span>
-                    <span className="font-black text-[#1d4ed8]">{fmtINR(diffPaise)}</span>
+                    <span className="text-[#475569] font-medium">Upgrade Balance (Base)</span>
+                    <span className="font-bold text-[#0b1e3f]">{upgradeGst.baseFormatted}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#92400e] font-semibold">+ GST (18%)</span>
+                    <span className="font-extrabold text-[#b45309]">{upgradeGst.gstFormatted}</span>
+                  </div>
+                  <div className="flex justify-between pt-1 border-t border-blue-200">
+                    <span className="text-[#1d4ed8] font-bold">Total Payable (Incl. 18% GST)</span>
+                    <span className="font-black text-[#059669]">{upgradeGst.totalPayableFormatted}</span>
                   </div>
                 </div>
               )}
 
               <CompanyBankCard
-                amountLabel={fmtINR(diffPaise)}
+                amountLabel={upgradeGst.totalPayableFormatted}
                 planName={`${selectedTarget?.name || ''} (Upgrade from ${currentPlan.planName})`}
                 clientName={clientName}
+                gstBreakdown={upgradeGst}
               />
 
               <div>

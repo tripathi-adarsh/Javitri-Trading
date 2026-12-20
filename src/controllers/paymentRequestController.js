@@ -17,6 +17,7 @@ const {
 const { audit } = require('../utils/auditLogger')
 const { resolveFullPan, resolveFullAccountNumber } = require('../utils/encryption')
 const { ensureClientReferralCode, getPlanReferralRewards } = require('../utils/referralService')
+const { getHolidaysMap, getClientMarketClosureNotice } = require('../utils/marketHolidays')
 const {
   toISTDateISO,
   getPlanWindow,
@@ -104,7 +105,7 @@ exports.getMyProfile = async (req, res, next) => {
     client = await findClientForUser(req.user)
     const referralCode = await ensureClientReferralCode(client)
 
-    const [planRequests, paymentRequests, walletTransactions, allDailyCredits, referralsMade, allPlanRewards] = await Promise.all([
+    const [planRequests, paymentRequests, walletTransactions, allDailyCredits, referralsMade, allPlanRewards, holidaysMap] = await Promise.all([
       ClientPlanRequest.findAll({
         where: { client_id: client.id },
         include: [
@@ -166,11 +167,13 @@ exports.getMyProfile = async (req, res, next) => {
         order: [['created_at', 'DESC']],
       }),
       getPlanReferralRewards({ activeOnly: true }),
+      getHolidaysMap(),
     ])
 
     const windowCtx = {
       ...buildPlanWindowContext(planRequests, allDailyCredits),
       kyc: client.kyc,
+      holidaysMap,
     }
 
     let totalDealAmountPaise = 0
@@ -361,14 +364,17 @@ exports.getMyProfile = async (req, res, next) => {
     const hasConfirmedPlanPayment = planRequests.some(
       pr => pr.payment_status === 'success' && pr.status !== 'cancelled'
     )
-    const schedule = getNextWalletScheduleInfo(kycStatus, planRequests, new Date(), windowCtx)
+    const now = new Date()
+    const schedule = getNextWalletScheduleInfo(kycStatus, planRequests, now, windowCtx)
+    const marketNotice = schedule.marketNotice || getClientMarketClosureNotice(now, holidaysMap)
 
-    const windowStatus = getPayoutRequestWindowStatusIST(new Date())
+    const windowStatus = getPayoutRequestWindowStatusIST(now)
 
     res.json({
       success: true,
       data: {
         todayDate: today,
+        marketNotice,
         client: {
           id: client.id,
           registrationId: client.registration_id,

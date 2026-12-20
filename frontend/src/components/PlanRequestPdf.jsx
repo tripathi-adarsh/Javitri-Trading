@@ -1,5 +1,6 @@
 import jsPDF from 'jspdf'
 import html2canvas from 'html2canvas'
+import { calculatePlanGst } from '../utils/tradingCalculations.js'
 
 const CO = {
   name:    'JAVITRI TRADING SERVICE PRIVATE LIMITED',
@@ -50,6 +51,7 @@ export function PlanRequestPdf({ data }) {
   if (!data) return null
 
   const dealAmt  = Number(data.plan?.dealAmountINR || 0)
+  const gstInfo  = calculatePlanGst(dealAmt)
   const dailyAmt = Number(data.plan?.proposedDailyINR || 0)
   const weeklyAmt  = dailyAmt * 5
   const monthlyAmt = dailyAmt * 22
@@ -212,6 +214,34 @@ export function PlanRequestPdf({ data }) {
                 </tr>
               </tbody>
             </table>
+
+            {/* 18% GST Calculation Bar */}
+            <div style={{
+              marginTop: '10px',
+              padding: '10px 12px',
+              borderRadius: '8px',
+              backgroundColor: '#fffbeb',
+              border: '1px solid #fde68a',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '12px',
+              fontSize: '11px',
+            }}>
+              <div>
+                <span style={{ color: subtle }}>Plan Amount (Base): </span>
+                <strong style={{ color: dark }}>{gstInfo.baseFormatted}</strong>
+              </div>
+              <div>
+                <span style={{ color: '#92400e', fontWeight: '700' }}>+ GST (18%): </span>
+                <strong style={{ color: '#b45309' }}>{gstInfo.gstFormatted}</strong>
+              </div>
+              <div>
+                <span style={{ color: navy, fontWeight: '800' }}>Total Payable (Incl. 18% GST): </span>
+                <strong style={{ color: '#059669', fontSize: '12px', fontWeight: '900' }}>{gstInfo.totalPayableFormatted}</strong>
+              </div>
+            </div>
+
             <div style={{ fontSize: '9.5px', color: subtle, marginTop: '8px', borderTop: `1px solid ${border}`, paddingTop: '6px' }}>
               * Operating Cycle: Monday to Friday (5 trading sessions/week, ~22 sessions/month). Saturday &amp; Sunday closed (market holidays).
             </div>

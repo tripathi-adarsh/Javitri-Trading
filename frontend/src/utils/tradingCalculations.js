@@ -10,6 +10,8 @@
 
 export const TRADING_DAYS_PER_WEEK = 5
 export const TRADING_DAYS_PER_MONTH = 22
+export const GST_RATE = 0.18
+export const GST_PERCENT = 18
 
 export const TRADING_PLANS = [
   {
@@ -216,6 +218,24 @@ export function parseFeatures(features) {
 export function formatINR(val) {
   if (val == null || isNaN(val)) return '₹0'
   return '₹' + Math.round(val).toLocaleString('en-IN')
+}
+
+/**
+ * Calculate 18% GST (exclusive) and total payable amount for a given plan base amount in INR.
+ */
+export function calculatePlanGst(dealAmountINR) {
+  const baseAmount = Math.max(0, Number(dealAmountINR) || 0)
+  const gstAmount = Math.round(baseAmount * GST_RATE)
+  const totalPayable = baseAmount + gstAmount
+  return {
+    baseAmount,
+    gstAmount,
+    totalPayable,
+    gstRatePercent: GST_PERCENT,
+    baseFormatted: formatINR(baseAmount),
+    gstFormatted: formatINR(gstAmount),
+    totalPayableFormatted: formatINR(totalPayable),
+  }
 }
 
 /**

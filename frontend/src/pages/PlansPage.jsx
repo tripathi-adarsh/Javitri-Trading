@@ -13,6 +13,7 @@ import {
   TRADING_DAYS_PER_WEEK,
   TRADING_DAYS_PER_MONTH,
   formatINR,
+  calculatePlanGst,
   calculateTradingProjections,
   parseFeatures
 } from '../utils/tradingCalculations.js'
@@ -148,6 +149,7 @@ export default function PlansPage() {
                 const daily = Number(plan.proposedDailyINR || plan.associatedValueINR || 0)
                 const weekly = daily * TRADING_DAYS_PER_WEEK
                 const monthly = daily * TRADING_DAYS_PER_MONTH
+                const gst = calculatePlanGst(plan.dealAmountINR)
                 const featuresList = parseFeatures(plan.features)
 
                 return (
@@ -168,12 +170,28 @@ export default function PlansPage() {
                       </div>
 
                       {/* Principal Amount */}
-                      <div className="mb-4">
+                      <div className="mb-3">
                         <p className="text-[10px] uppercase font-bold tracking-wider text-[#64748b]">Investment Amount</p>
                         <p className="text-2xl font-black text-[#0b1e3f] mt-0.5">{formatINR(plan.dealAmountINR)}</p>
                         {plan.tagline && (
                           <p className="text-xs text-[#b45309] font-bold mt-1">{plan.tagline}</p>
                         )}
+                      </div>
+
+                      {/* 18% GST Calculation Section */}
+                      <div className="rounded-2xl p-3.5 bg-amber-50/70 border border-amber-200/80 space-y-1.5 text-xs my-3">
+                        <div className="flex justify-between items-center">
+                          <span className="text-[#475569] font-medium">{t('plans_base_amount_label')}</span>
+                          <span className="font-bold text-[#0b1e3f]">{gst.baseFormatted}</span>
+                        </div>
+                        <div className="flex justify-between items-center">
+                          <span className="text-[#92400e] font-semibold">+ {t('plans_gst_label')}</span>
+                          <span className="font-extrabold text-[#b45309]">{gst.gstFormatted}</span>
+                        </div>
+                        <div className="flex justify-between items-center pt-1.5 border-t border-amber-200">
+                          <span className="text-[#0b1e3f] font-extrabold">{t('plans_total_payable_label')}</span>
+                          <span className="font-black text-[#059669] text-sm">{gst.totalPayableFormatted}</span>
+                        </div>
                       </div>
 
                       {/* Highlighted Return Box */}
@@ -221,11 +239,15 @@ export default function PlansPage() {
                 const d = Number(p.proposedDailyINR || p.associatedValueINR || 0)
                 const w = d * TRADING_DAYS_PER_WEEK
                 const m = d * TRADING_DAYS_PER_MONTH
+                const gst = calculatePlanGst(p.dealAmountINR)
                 return (
                   <div key={p.slug || p.name} className="p-4 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-xs font-black text-[#1d4ed8]">{p.name}</p>
-                      <p className="text-base font-black text-[#0b1e3f]">{formatINR(p.dealAmountINR)}</p>
+                      <p className="text-base font-black text-[#0b1e3f]">{gst.baseFormatted}</p>
+                      <p className="text-[11px] font-bold text-[#b45309]">
+                        + 18% GST: {gst.gstFormatted} · <span className="text-[#059669] font-black">Total: {gst.totalPayableFormatted}</span>
+                      </p>
                       <p className="text-[11px] text-[#475569] font-semibold mt-0.5">
                         Daily: <strong className="text-[#1d4ed8]">{formatINR(d)}</strong> · Monthly: <strong className="text-[#b45309]">{formatINR(m)}</strong>
                       </p>
@@ -248,13 +270,15 @@ export default function PlansPage() {
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-[#e2e8f0] bg-white text-[#0b1e3f] uppercase font-black text-[10px] tracking-wider">
-                    <th className="py-4 px-6">Plan Name</th>
-                    <th className="py-4 px-6">Principal Amount</th>
-                    <th className="py-4 px-6">Daily</th>
-                    <th className="py-4 px-6">Weekly</th>
-                    <th className="py-4 px-6">Monthly</th>
-                    <th className="py-4 px-6">Schedule</th>
-                    <th className="py-4 px-6 text-right">Action</th>
+                    <th className="py-4 px-5">Plan Name</th>
+                    <th className="py-4 px-5">Principal Amount</th>
+                    <th className="py-4 px-5 text-[#92400e]">18% GST</th>
+                    <th className="py-4 px-5 text-[#059669]">Total (Incl. GST)</th>
+                    <th className="py-4 px-5">Daily</th>
+                    <th className="py-4 px-5">Weekly</th>
+                    <th className="py-4 px-5">Monthly</th>
+                    <th className="py-4 px-5">Schedule</th>
+                    <th className="py-4 px-5 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#e2e8f0]">
@@ -262,16 +286,19 @@ export default function PlansPage() {
                     const d = Number(p.proposedDailyINR || p.associatedValueINR || 0)
                     const w = d * TRADING_DAYS_PER_WEEK
                     const m = d * TRADING_DAYS_PER_MONTH
+                    const gst = calculatePlanGst(p.dealAmountINR)
 
                     return (
                       <tr key={p.slug || p.name} className="hover:bg-blue-50/40 transition-colors">
-                        <td className="py-4 px-6 font-bold text-[#0b1e3f]">{p.name}</td>
-                        <td className="py-4 px-6 font-black text-[#0b1e3f]">{formatINR(p.dealAmountINR)}</td>
-                        <td className="py-4 px-6 font-black text-[#1d4ed8]">{formatINR(d)}</td>
-                        <td className="py-4 px-6 font-bold text-[#0b1e3f]">{formatINR(w)}</td>
-                        <td className="py-4 px-6 font-bold text-[#b45309]">{formatINR(m)}</td>
-                        <td className="py-4 px-6 text-[#64748b]">Mon–Fri (5 days)</td>
-                        <td className="py-4 px-6 text-right">
+                        <td className="py-4 px-5 font-bold text-[#0b1e3f]">{p.name}</td>
+                        <td className="py-4 px-5 font-black text-[#0b1e3f]">{gst.baseFormatted}</td>
+                        <td className="py-4 px-5 font-bold text-[#b45309]">{gst.gstFormatted}</td>
+                        <td className="py-4 px-5 font-black text-[#059669]">{gst.totalPayableFormatted}</td>
+                        <td className="py-4 px-5 font-black text-[#1d4ed8]">{formatINR(d)}</td>
+                        <td className="py-4 px-5 font-bold text-[#0b1e3f]">{formatINR(w)}</td>
+                        <td className="py-4 px-5 font-bold text-[#b45309]">{formatINR(m)}</td>
+                        <td className="py-4 px-5 text-[#64748b]">Mon–Fri (5 days)</td>
+                        <td className="py-4 px-5 text-right">
                           <button
                             type="button"
                             onClick={() => handleEnquire(p)}

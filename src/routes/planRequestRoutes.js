@@ -13,6 +13,13 @@ router.post('/', [
   body('transactionId').optional({ nullable: true, checkFalsy: true }).trim().isLength({ max: 200 }),
 ], validate, ctrl.createPlanRequest)
 
+// POST /api/v1/plan-requests/my — authenticated client adds another plan (same or different) under own profile
+router.post('/my', authenticate, [
+  body('planSlug').trim().notEmpty().withMessage('planSlug required').isLength({ max: 50 }),
+  body('transactionId').optional({ nullable: true, checkFalsy: true }).trim().isLength({ max: 200 }),
+  body('notes').optional({ nullable: true, checkFalsy: true }).trim().isLength({ max: 1000 }),
+], validate, ctrl.clientCreatePlanRequest)
+
 // POST /api/v1/plan-requests/my/:id/upgrade — client requests upgrade of own active plan
 router.post('/my/:id/upgrade', authenticate, [
   param('id').isUUID(),

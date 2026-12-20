@@ -1,5 +1,5 @@
 'use strict'
-const { Plan } = require('../models/index')
+const { Plan, ClientPlanRequest } = require('../models/index')
 
 // ── Get all active plans (public) ─────────────────────────────────────────────
 
@@ -113,7 +113,21 @@ exports.updatePlan = async (req, res, next) => {
     const {
       name, tagline, priceINR, platformFeeINR,
       billingCycle, badge, color, features, notIncluded, sortOrder, isActive, referralBonusINR,
+      syncExistingRequests,
     } = req.body
+
+    let cleanName = undefined
+    if (name !== undefined) {
+      cleanName = String(name || '').trim()
+      if (!cleanName) {
+        return res.status(422).json({ success: false, message: 'Plan name cannot be empty' })
+      }
+      if (cleanName.length > 100) {
+        return res.status(422).json({ success: false, message: 'Plan name must be 100 characters or fewer' })
+      }
+    }
+
+    const previousName = plan.name
 
     let nextReferralBonusPaise = undefined
     if (referralBonusINR !== undefined) {
@@ -125,7 +139,7 @@ exports.updatePlan = async (req, res, next) => {
     }
 
     await plan.update({
-      ...(name             !== undefined && { name }),
+      ...(cleanName        !== undefined && { name: cleanName }),
       ...(tagline          !== undefined && { tagline }),
       ...(priceINR         !== undefined && { price_paise: Math.round(priceINR * 100) }),
       ...(platformFeeINR   !== undefined && { platform_fee_paise: Math.round(platformFeeINR * 100) }),
@@ -145,7 +159,16 @@ exports.updatePlan = async (req, res, next) => {
       ...(req.body.termsVersion         !== undefined && { terms_version:          req.body.termsVersion }),
     })
 
-    res.json({ success: true, data: { plan } })
+    let syncedRequestsCount = 0
+    if (syncExistingRequests && cleanName !== undefined && cleanName !== previousName) {
+      const [updatedCount] = await ClientPlanRequest.update(
+        { plan_name: cleanName },
+        { where: { plan_slug: plan.slug } }
+      )
+      syncedRequestsCount = Number(updatedCount || 0)
+    }
+
+    res.json({ success: true, data: { plan, syncedRequestsCount } })
   } catch (err) {
     next(err)
   }

@@ -84,6 +84,8 @@ export const api = {
     planBySlug:     (slug)  => request(`/plans/${slug}`),
     // Validate optional referral code
     validateReferralCode: (code) => request(`/referrals/validate?code=${encodeURIComponent(code)}`),
+    // Bilingual FAQs (public)
+    faqs:                 ()     => request('/faqs'),
   },
 
   // ── Legacy plan/order/payment routes (public client flow) ─────────────────
@@ -208,11 +210,25 @@ export const api = {
       updateSettings: (body, token) => request('/referrals/settings', { method: 'PUT', body, headers: authHeader(token) }),
       list:           (token)       => request('/referrals',          { headers: authHeader(token) }),
     },
+
+    faqs: {
+      listAll:       (token)           => request('/faqs/admin',          { headers: authHeader(token) }),
+      resetDefaults: (token)           => request('/faqs/reset-defaults', { method: 'POST', headers: authHeader(token) }),
+      create:        (body, token)     => request('/faqs',                { method: 'POST', body, headers: authHeader(token) }),
+      update:        (id, body, token) => request(`/faqs/${id}`,          { method: 'PUT', body, headers: authHeader(token) }),
+      remove:        (id, token)       => request(`/faqs/${id}`,          { method: 'DELETE', headers: authHeader(token) }),
+    },
+
+    marketHolidays: {
+      create: (body, token) => request('/market/holidays',       { method: 'POST', body, headers: authHeader(token) }),
+      remove: (id, token)   => request(`/market/holidays/${id}`, { method: 'DELETE', headers: authHeader(token) }),
+    },
   },
 
   // ── Client portal routes (authenticated client) ───────────────────────────
   clientPortal: {
     profile:               (token)           => request('/payment-requests/my-profile',     { headers: authHeader(token) }),
+    addPlan:               (body, token)     => request('/plan-requests/my',                { method: 'POST', body, headers: authHeader(token) }),
     createPaymentRequest:  (body, token)     => request('/payment-requests/my',             { method: 'POST', body, headers: authHeader(token) }),
     reportIssue:           (id, body, token) => request(`/payment-requests/my/${id}/issue`, { method: 'POST', body, headers: authHeader(token) }),
     upgradePlan:           (id, body, token) => request(`/plan-requests/my/${id}/upgrade`,     { method: 'POST', body, headers: authHeader(token) }),
@@ -229,8 +245,9 @@ export const api = {
     submit: (body) => request('/contact', { method: 'POST', body }),
   },
 
-  // ── Live NSE Market Indices ───────────────────────────────────────────────
+  // ── Live NSE Market Indices & Holidays ────────────────────────────────────
   market: {
-    indices: () => request(`/market/indices?_=${Date.now()}`, { cache: 'no-store' }),
+    indices:  () => request(`/market/indices?_=${Date.now()}`, { cache: 'no-store' }),
+    holidays: () => request('/market/holidays'),
   },
 }

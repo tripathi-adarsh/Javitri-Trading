@@ -1,11 +1,13 @@
-import { Routes, Route, Navigate, Link, Outlet } from 'react-router-dom'
+import { useState } from 'react'
+import { Routes, Route, Navigate, Link, Outlet, useLocation } from 'react-router-dom'
 import { TradingProvider, useTrading } from './context/TradingContext.jsx'
 import { LanguageProvider, useLang } from './context/LanguageContext.jsx'
 import { MarketProvider } from './context/MarketContext.jsx'
 
 // Layout
-import Navbar      from './components/layout/Navbar.jsx'
-import AdminLayout from './components/layout/AdminLayout.jsx'
+import Navbar              from './components/layout/Navbar.jsx'
+import AdminLayout         from './components/layout/AdminLayout.jsx'
+import ScheduleNoticeModal from './components/ScheduleNoticeModal.jsx'
 
 // Public pages
 import HomePage           from './pages/HomePage.jsx'
@@ -17,6 +19,7 @@ import ServicesPage       from './pages/ServicesPage.jsx'
 import LearningPage       from './pages/LearningPage.jsx'
 import RiskDisclosurePage from './pages/RiskDisclosurePage.jsx'
 import GenerateInvoicePage from './pages/GenerateInvoicePage.jsx'
+import FaqPage            from './pages/FaqPage.jsx'
 
 // Client flow
 import RegisterPage        from './pages/RegisterPage.jsx'
@@ -38,6 +41,7 @@ import PaymentRequestsPage   from './pages/admin/PaymentRequestsPage.jsx'
 import PayoutReportsPage     from './pages/admin/PayoutReportsPage.jsx'
 import ContactMessagesPage   from './pages/admin/ContactMessagesPage.jsx'
 import InvoicesPage          from './pages/admin/InvoicesPage.jsx'
+import FaqHolidaysPage       from './pages/admin/FaqHolidaysPage.jsx'
 
 // ── Guards & stubs ────────────────────────────────────────────────────────────
 function AuthLoadingScreen() {
@@ -82,6 +86,7 @@ function AppRoutes() {
         <Route path="/services"        element={<ServicesPage />} />
         <Route path="/learning"        element={<LearningPage />} />
         <Route path="/risk-disclosure" element={<RiskDisclosurePage />} />
+        <Route path="/faq"             element={<FaqPage />} />
         <Route path="/register"        element={<RegisterPage />} />
         <Route path="/deal-summary"    element={<DealSummaryPage />} />
         <Route path="/consent"         element={<ConsentPage />} />
@@ -118,6 +123,7 @@ function AppRoutes() {
               <Route path="payout-reports"     element={<PayoutReportsPage />} />
               <Route path="invoices"           element={<AdminRoute allowedRoles={['admin', 'super_admin']}><InvoicesPage /></AdminRoute>} />
               <Route path="contact-messages"   element={<ContactMessagesPage />} />
+              <Route path="faqs"               element={<AdminRoute allowedRoles={['admin', 'super_admin']}><FaqHolidaysPage /></AdminRoute>} />
               <Route path="kyc-review"         element={<KycReviewPage />} />
               <Route path="plans"              element={<AdminPlansPage />} />
               <Route path="*"                  element={<Navigate to="/admin/dashboard" replace />} />
@@ -133,6 +139,13 @@ function AppRoutes() {
 
 // ── Public shell ──────────────────────────────────────────────────────────────
 function PublicShell() {
+  const location = useLocation()
+  const isHomePage = location.pathname === '/'
+  const params = new URLSearchParams(location.search)
+  const hasReferralAutoModal = Boolean((params.get('ref') || '').trim()) && isHomePage
+  const [noticeDismissed, setNoticeDismissed] = useState(false)
+  const noticeOpen = isHomePage && !hasReferralAutoModal && !noticeDismissed
+
   return (
     <div className="min-h-screen bg-white text-[#1e293b] flex flex-col justify-between">
       <div>
@@ -140,6 +153,7 @@ function PublicShell() {
         <main><Outlet /></main>
       </div>
       <PublicFooter />
+      <ScheduleNoticeModal isOpen={noticeOpen} onClose={() => setNoticeDismissed(true)} />
     </div>
   )
 }
@@ -169,6 +183,7 @@ function PublicFooter() {
     { to: '/about',       label: t('nav_about') || 'About Us' },
     { to: '/plans',       label: t('nav_plans') || 'Investment Plans' },
     { to: '/services',    label: t('nav_services') || 'Services' },
+    { to: '/faq',         label: 'FAQ (प्रश्न-उत्तर)' },
     { to: '/contact',     label: t('nav_contact') || 'Contact Us' },
   ]
 

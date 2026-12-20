@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { api } from '../utils/api.js'
+import { calculatePlanGst } from '../utils/tradingCalculations.js'
 import { PlanRequestPdf, generatePlanRequestPdfBlob } from './PlanRequestPdf.jsx'
 import CompanyBankCard from './CompanyBankCard.jsx'
 
@@ -28,8 +29,8 @@ const schema = z.object({
   fullName:  z.string().min(2, 'Full name required').max(200),
   mobile:    z.string().regex(/^[6-9]\d{9}$/, 'Valid 10-digit mobile required'),
   email:     z.string().email('Valid email required'),
-  aadhaar:   z.string().regex(/^\d{12}$/, 'Aadhaar must be 12 digits').optional().or(z.literal('')),
-  pan:       z.string().regex(/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/, 'Invalid PAN (e.g. ABCDE1234F)').optional().or(z.literal('')),
+  aadhaar:   z.string().trim().min(1, 'Aadhaar number is required').regex(/^\d{12}$/, 'Aadhaar must be 12 digits'),
+  pan:       z.string().trim().min(1, 'PAN number is required').regex(/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/, 'Invalid PAN (e.g. ABCDE1234F)'),
   city:       z.string().min(2, 'City required').optional().or(z.literal('')),
   state:      z.string().min(2, 'State required').optional().or(z.literal('')),
   postalCode: z.string().regex(/^\d{6}$/, '6-digit PIN required').optional().or(z.literal('')),
@@ -97,6 +98,7 @@ export default function PlanEnquiryModal({
   const [submitted, setSubmitted]     = useState(false)
   const [isExisting, setIsExisting]   = useState(false)
   const [existingClientId, setExistingClientId] = useState(null)
+  const [existingClientName, setExistingClientName] = useState('')
   const [checkingClient, setCheckingClient] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [regId, setRegId]             = useState('')
@@ -107,6 +109,8 @@ export default function PlanEnquiryModal({
   const [pdfBusy, setPdfBusy]         = useState(false)
   const [copiedCreds, setCopiedCreds] = useState(false)
   const overlayRef = useRef(null)
+  const lastCheckedMobileRef = useRef('')
+  const mobileCheckReqRef = useRef(0)
 
   const [docs, setDocs] = useState({
     aadhaarFront: null,
@@ -149,7 +153,10 @@ export default function PlanEnquiryModal({
       setSubmitted(false)
       setIsExisting(false)
       setExistingClientId(null)
+      setExistingClientName('')
       setCheckingClient(false)
+      lastCheckedMobileRef.current = ''
+      mobileCheckReqRef.current += 1
       setSubmitError('')
       setRegId('')
       setTransactionId('')
@@ -183,12 +190,61 @@ export default function PlanEnquiryModal({
 
   if (!isOpen) return null
 
+  const selectedGst = selectedPlan ? calculatePlanGst(selectedPlan.dealAmountINR) : null
+
   const stepFields = {
     1: ['fullName', 'mobile', 'email', 'aadhaar', 'pan', 'city', 'state', 'postalCode'],
     2: ['nomineeName', 'nomineeRelation', 'nomineeMobile'],
     3: ['accountHolderName', 'bankName', 'accountNumber', 'ifscCode'],
     4: [],
     5: [],
+  }
+
+  const handleMobileAutoCheck = async (rawValue) => {
+    const digits = String(rawValue || '').replace(/\D+/g, '').slice(0, 10)
+    if (digits !== lastCheckedMobileRef.current) {
+      setIsExisting(false)
+      setExistingClientId(null)
+      setExistingClientName('')
+      setRegId('')
+      setSubmitError('')
+    }
+
+    if (!/^[6-9]\d{9}$/.test(digits)) {
+      lastCheckedMobileRef.current = ''
+      mobileCheckReqRef.current += 1
+      setCheckingClient(false)
+      return
+    }
+
+    if (lastCheckedMobileRef.current === digits) return
+    lastCheckedMobileRef.current = digits
+    const reqId = ++mobileCheckReqRef.current
+    setCheckingClient(true)
+
+    try {
+      const res = await api.public.checkClient({ mobile: digits })
+      if (mobileCheckReqRef.current !== reqId) return
+      if (res?.exists && res?.data?.clientId) {
+        setIsExisting(true)
+        setExistingClientId(res.data.clientId)
+        setExistingClientName(res.data.fullName || '')
+        setRegId(res.data.registrationId || '')
+        if (res.data.fullName && !watch('fullName')) {
+          setValue('fullName', res.data.fullName)
+        }
+        setStep(5)
+      }
+    } catch {
+      // Allow user to continue manually on transient network failure
+      if (mobileCheckReqRef.current === reqId) {
+        lastCheckedMobileRef.current = ''
+      }
+    } finally {
+      if (mobileCheckReqRef.current === reqId) {
+        setCheckingClient(false)
+      }
+    }
   }
 
   const nextStep = async () => {
@@ -203,10 +259,14 @@ export default function PlanEnquiryModal({
         const mobile = watch('mobile')
         const email  = watch('email')
         const res = await api.public.checkClient({ mobile, email })
-        if (res.exists) {
+        if (res?.exists && res?.data?.clientId) {
           setIsExisting(true)
           setExistingClientId(res.data.clientId)
-          setRegId(res.data.registrationId)
+          setExistingClientName(res.data.fullName || '')
+          setRegId(res.data.registrationId || '')
+          if (res.data.fullName && !watch('fullName')) {
+            setValue('fullName', res.data.fullName)
+          }
           setStep(5)
           return
         }
@@ -268,44 +328,62 @@ export default function PlanEnquiryModal({
     }
   }
 
-  const onSubmit = async (data) => {
+  const submitExistingClient = async () => {
     if (!selectedPlan) { setSubmitError('Please select a plan'); return }
     if (!consentChecked) { setSubmitError('Please confirm the agreement to proceed.'); return }
     setSubmitting(true)
     setSubmitError('')
     try {
-      if (isExisting && existingClientId) {
-        const cleanTxId = transactionId.trim() || undefined
-        const reqRes = await api.planRequests.create({
-          clientId:      existingClientId,
-          planSlug:      selectedPlan.slug,
-          planName:      selectedPlan.name,
-          dealAmount:    selectedPlan.dealAmountINR * 100,
-          dailyAmount:   selectedPlan.proposedDailyINR ? selectedPlan.proposedDailyINR * 100 : null,
-          transactionId: cleanTxId,
-        })
-        setSubmittedSummary({
-          regId,
-          requestNumber: reqRes?.data?.requestNumber || '',
-          transactionId: reqRes?.data?.transactionId || cleanTxId || '',
-          plan: selectedPlan,
-          clientName: data.fullName,
-          mobile: data.mobile,
-          email: data.email,
-          city: data.city,
-          state: data.state,
-          postalCode: data.postalCode,
-          nomineeName: data.nomineeName,
-          nomineeRelation: data.nomineeRelation,
-          bankName: data.bankName,
-          credentials: reqRes?.data?.credentials || { email: data.email, password: null, isNewAccount: false },
-          submittedDate: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
-        })
-        setSubmitted(true)
-        return
-      }
+      const cleanTxId = transactionId.trim() || undefined
+      const currentName = existingClientName || watch('fullName') || ''
+      const currentMobile = watch('mobile') || ''
+      const currentEmail = watch('email') || ''
+      const reqRes = await api.planRequests.create({
+        clientId:      existingClientId,
+        planSlug:      selectedPlan.slug,
+        planName:      selectedPlan.name,
+        dealAmount:    selectedPlan.dealAmountINR * 100,
+        dailyAmount:   selectedPlan.proposedDailyINR ? selectedPlan.proposedDailyINR * 100 : null,
+        transactionId: cleanTxId,
+      })
+      setSubmittedSummary({
+        regId,
+        requestNumber: reqRes?.data?.requestNumber || '',
+        transactionId: reqRes?.data?.transactionId || cleanTxId || '',
+        plan: selectedPlan,
+        clientName: currentName,
+        mobile: currentMobile,
+        email: currentEmail,
+        city: watch('city') || '',
+        state: watch('state') || '',
+        postalCode: watch('postalCode') || '',
+        nomineeName: watch('nomineeName') || '',
+        nomineeRelation: watch('nomineeRelation') || '',
+        bankName: watch('bankName') || '',
+        credentials: reqRes?.data?.credentials || { email: currentEmail, password: null, isNewAccount: false },
+        submittedDate: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+      })
+      setSubmitted(true)
+    } catch (err) {
+      setSubmitError(err.message || 'Submission failed. Please try again or contact us directly.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
 
+  const onSubmit = async (data) => {
+    if (!selectedPlan) { setSubmitError('Please select a plan'); return }
+    if (!consentChecked) { setSubmitError('Please confirm the agreement to proceed.'); return }
+    if (isExisting && existingClientId) {
+      await submitExistingClient()
+      return
+    }
+    setSubmitting(true)
+    setSubmitError('')
+    try {
       const missing = []
+      if (!data.aadhaar?.trim())            missing.push('Aadhaar Number')
+      if (!data.pan?.trim())                missing.push('PAN Number')
       if (!data.city?.trim())               missing.push('City')
       if (!data.state?.trim())              missing.push('State')
       if (!data.postalCode?.trim())         missing.push('PIN Code')
@@ -442,6 +520,7 @@ export default function PlanEnquiryModal({
 
       const loginUrl = `${window.location.origin}/admin/login`
       const creds = submittedSummary.credentials
+      const submittedGst = submittedSummary.plan ? calculatePlanGst(submittedSummary.plan.dealAmountINR) : null
       const summaryLines = [
         `*Javitri Trading Service Pvt. Ltd.*`,
         `Plan Registration Confirmation`,
@@ -450,6 +529,8 @@ export default function PlanEnquiryModal({
         `*Registration ID:* ${submittedSummary.regId || '—'}`,
         submittedSummary.requestNumber ? `*Request No:* ${submittedSummary.requestNumber}` : null,
         `*Selected Plan:* ${submittedSummary.plan?.name} (${submittedSummary.plan?.deal})`,
+        submittedGst ? `*GST (18%):* ${submittedGst.gstFormatted}` : null,
+        submittedGst ? `*Total Payable (Incl. 18% GST):* ${submittedGst.totalPayableFormatted}` : null,
         `*Daily Estimate:* ${submittedSummary.plan?.daily} / day (Mon-Fri)`,
         submittedSummary.transactionId ? `*Transaction / UTR ID:* ${submittedSummary.transactionId}` : null,
         ``,
@@ -503,6 +584,7 @@ export default function PlanEnquiryModal({
   /* ── Success Screen ── */
   if (submitted) {
     const creds = submittedSummary?.credentials
+    const submittedGst = submittedSummary?.plan ? calculatePlanGst(submittedSummary.plan.dealAmountINR) : null
     return (
       <>
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" onClick={onClose}>
@@ -542,6 +624,11 @@ export default function PlanEnquiryModal({
                   <p className="text-sm font-black text-[#0b1e3f]">
                     {submittedSummary.plan.name} · {submittedSummary.plan.deal}
                   </p>
+                  {submittedGst && (
+                    <p className="text-[11px] font-bold text-[#92400e] mt-0.5">
+                      + 18% GST ({submittedGst.gstFormatted}) = <span className="text-[#059669] font-black">{submittedGst.totalPayableFormatted}</span>
+                    </p>
+                  )}
                 </div>
               )}
               {submittedSummary?.transactionId && (
@@ -688,7 +775,12 @@ export default function PlanEnquiryModal({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit(onSubmit, onInvalid)} className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+        <form
+          onSubmit={isExisting && existingClientId
+            ? (e) => { e.preventDefault(); submitExistingClient() }
+            : handleSubmit(onSubmit, onInvalid)}
+          className="flex-1 overflow-y-auto px-6 py-5 space-y-4"
+        >
 
           {/* STEP 0: Select Plan */}
           {step === 0 && (
@@ -704,9 +796,10 @@ export default function PlanEnquiryModal({
                 </div>
               )}
               <p className="text-sm font-black text-[#0b1e3f] mb-3">Select Your Investment Plan</p>
-              <div className="grid grid-cols-2 gap-3 max-h-[50vh] overflow-y-auto pr-1">
+              <div className="grid grid-cols-2 gap-3 max-h-[42vh] overflow-y-auto pr-1">
                 {plansList.map(plan => {
                   const isSel = selectedPlan?.slug === plan.slug
+                  const gst = calculatePlanGst(plan.dealAmountINR)
                   return (
                     <button
                       key={plan.slug}
@@ -721,11 +814,32 @@ export default function PlanEnquiryModal({
                       {isSel && <div className="absolute top-0 left-0 right-0 h-1 royal-gold-line" />}
                       <p className="text-xs font-bold text-[#64748b]">{plan.name}</p>
                       <p className="text-base font-black text-[#0b1e3f] mt-0.5">{plan.deal}</p>
+                      <p className="text-[11px] font-bold text-[#b45309] mt-0.5">+ 18% GST: {gst.gstFormatted}</p>
+                      <p className="text-[11px] font-black text-[#059669]">Total: {gst.totalPayableFormatted}</p>
                       <p className="text-xs font-black text-[#1d4ed8] mt-1">{plan.daily} / day* (Mon–Fri)</p>
                     </button>
                   )
                 })}
               </div>
+              {selectedPlan && selectedGst && (
+                <div className="mt-3 rounded-2xl p-3.5 bg-amber-50/80 border border-amber-200 space-y-1 text-xs">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-[#92400e] mb-1">
+                    18% GST Breakdown — {selectedPlan.name}
+                  </p>
+                  <div className="flex justify-between items-center">
+                    <span className="text-[#475569] font-medium">Plan Amount (Base)</span>
+                    <span className="font-bold text-[#0b1e3f]">{selectedGst.baseFormatted}</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-[#92400e] font-semibold">+ GST (18%)</span>
+                    <span className="font-extrabold text-[#b45309]">{selectedGst.gstFormatted}</span>
+                  </div>
+                  <div className="flex justify-between items-center pt-1 border-t border-amber-200">
+                    <span className="font-extrabold text-[#0b1e3f]">Total Payable (Incl. 18% GST)</span>
+                    <span className="font-black text-[#059669] text-sm">{selectedGst.totalPayableFormatted}</span>
+                  </div>
+                </div>
+              )}
               <p className="text-[11px] mt-3 text-center text-[#64748b]">
                 * Proposed daily figures operate on a Monday to Friday schedule (5 trading sessions/week, ~22 days/month). Educational &amp; illustrative.
               </p>
@@ -743,30 +857,61 @@ export default function PlanEnquiryModal({
                 <p className="text-sm font-extrabold text-[#0f172a]">Personal Information</p>
               </div>
               {selectedPlan && (
-                <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#eff6ff] border border-[#bfdbfe]">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#eff6ff] border border-[#bfdbfe]">
                   <span className="text-xs font-bold text-[#2563eb]">Selected: {selectedPlan.name}</span>
-                  <span className="text-xs font-extrabold text-[#0f172a]">{selectedPlan.deal}</span>
+                  <span className="text-xs font-extrabold text-[#0f172a]">
+                    {selectedPlan.deal}
+                    {selectedGst && (
+                      <span className="text-[#92400e] font-bold">
+                        {' '}+ 18% GST ({selectedGst.gstFormatted}) = <span className="text-[#059669]">{selectedGst.totalPayableFormatted}</span>
+                      </span>
+                    )}
+                  </span>
                 </div>
               )}
-              <Field label="Full Name" required error={errors.fullName?.message}>
-                <TextInput register={register} name="fullName" placeholder="As per official Aadhaar / PAN" error={errors.fullName} />
+              <Field label="Mobile Number" required error={errors.mobile?.message}>
+                <div className="relative">
+                  <TextInput
+                    register={register}
+                    name="mobile"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    placeholder="10-digit mobile number"
+                    error={errors.mobile}
+                    className={checkingClient ? 'pr-24' : ''}
+                    onChange={e => {
+                      const cleaned = e.target.value.replace(/\D+/g, '').slice(0, 10)
+                      e.target.value = cleaned
+                      handleMobileAutoCheck(cleaned)
+                    }}
+                  />
+                  {checkingClient && (
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 text-[11px] font-bold text-[#1d4ed8]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" /> Checking…
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-[#64748b] mt-1">
+                  Already registered? Enter your 10-digit mobile number to jump directly to Payment.
+                </p>
               </Field>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Field label="Mobile Number" required error={errors.mobile?.message}>
-                  <TextInput register={register} name="mobile" type="tel" placeholder="10-digit mobile" error={errors.mobile} />
+                <Field label="Full Name" required error={errors.fullName?.message}>
+                  <TextInput register={register} name="fullName" placeholder="As per official Aadhaar / PAN" error={errors.fullName} />
                 </Field>
                 <Field label="Email Address" required error={errors.email?.message}>
                   <TextInput register={register} name="email" type="email" placeholder="client@example.com" error={errors.email} />
                 </Field>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Field label="Aadhaar Number" error={errors.aadhaar?.message}>
-                  <TextInput register={register} name="aadhaar" placeholder="12-digit Aadhaar number" error={errors.aadhaar}
-                    onChange={e => { e.target.value = e.target.value.replace(/\s+/g, '') }} />
+                <Field label="Aadhaar Number" required error={errors.aadhaar?.message}>
+                  <TextInput register={register} name="aadhaar" inputMode="numeric" maxLength={12} placeholder="12-digit Aadhaar number" error={errors.aadhaar}
+                    onChange={e => { e.target.value = e.target.value.replace(/\D+/g, '').slice(0, 12) }} />
                 </Field>
-                <Field label="PAN Number" error={errors.pan?.message}>
-                  <TextInput register={register} name="pan" placeholder="ABCDE1234F" error={errors.pan}
-                    onChange={e => { e.target.value = e.target.value.toUpperCase().trim() }} />
+                <Field label="PAN Number" required error={errors.pan?.message}>
+                  <TextInput register={register} name="pan" maxLength={10} placeholder="ABCDE1234F" error={errors.pan}
+                    onChange={e => { e.target.value = e.target.value.toUpperCase().replace(/\s+/g, '').slice(0, 10) }} />
                 </Field>
               </div>
               <div className="pt-2 border-t border-[#e2e8f0]">
@@ -971,9 +1116,25 @@ export default function PlanEnquiryModal({
                   <span className="text-[#64748b] font-medium">Selected Plan</span>
                   <span className="font-extrabold text-[#0f172a]">{selectedPlan ? `${selectedPlan.name} (${selectedPlan.deal})` : '—'}</span>
                 </div>
+                {selectedGst && (
+                  <div className="rounded-xl p-3 bg-amber-50/80 border border-amber-200 space-y-1">
+                    <div className="flex justify-between items-center">
+                      <span className="text-[#475569] font-medium">Plan Amount (Base)</span>
+                      <span className="font-bold text-[#0f172a]">{selectedGst.baseFormatted}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-[#92400e] font-semibold">+ GST (18%)</span>
+                      <span className="font-extrabold text-[#b45309]">{selectedGst.gstFormatted}</span>
+                    </div>
+                    <div className="flex justify-between items-center pt-1 border-t border-amber-200">
+                      <span className="text-[#0b1e3f] font-extrabold">Total Payable (Incl. 18% GST)</span>
+                      <span className="font-black text-[#059669] text-sm">{selectedGst.totalPayableFormatted}</span>
+                    </div>
+                  </div>
+                )}
                 <div className="flex justify-between items-center py-1 border-b border-[#e2e8f0]">
                   <span className="text-[#64748b] font-medium">Client Full Name</span>
-                  <span className="font-bold text-[#0f172a]">{watch('fullName') || '—'}</span>
+                  <span className="font-bold text-[#0f172a]">{existingClientName || watch('fullName') || '—'}</span>
                 </div>
                 <div className="flex justify-between items-center py-1 border-b border-[#e2e8f0]">
                   <span className="text-[#64748b] font-medium">Contact Mobile</span>
@@ -1003,9 +1164,10 @@ export default function PlanEnquiryModal({
 
               {/* Company Bank Details & Payment Instructions */}
               <CompanyBankCard
-                amountLabel={selectedPlan?.deal || ''}
+                amountLabel={selectedGst?.totalPayableFormatted || selectedPlan?.deal || ''}
                 planName={selectedPlan?.name || ''}
                 clientName={watch('fullName') || ''}
+                gstBreakdown={selectedGst}
               />
 
               {/* Transaction / UTR ID Input */}
@@ -1074,7 +1236,7 @@ export default function PlanEnquiryModal({
           ) : (
             <button
               type="button"
-              onClick={handleSubmit(onSubmit, onInvalid)}
+              onClick={isExisting && existingClientId ? submitExistingClient : handleSubmit(onSubmit, onInvalid)}
               disabled={submitting || !consentChecked}
               className="flex items-center gap-2 px-7 py-3 rounded-xl text-xs font-extrabold !text-white btn-gold disabled:opacity-50 transition-all cursor-pointer"
             >

@@ -10,12 +10,14 @@ import {
 import { useLang } from '../context/LanguageContext.jsx'
 import { useMarket } from '../context/MarketContext.jsx'
 import PlanEnquiryModal from '../components/PlanEnquiryModal.jsx'
+import FaqSection from '../components/FaqSection.jsx'
 import {
   TRADING_PLANS,
   TENURE_OPTIONS,
   TRADING_DAYS_PER_WEEK,
   TRADING_DAYS_PER_MONTH,
   formatINR,
+  calculatePlanGst,
   calculateTradingProjections,
   parseFeatures
 } from '../utils/tradingCalculations.js'
@@ -441,6 +443,7 @@ export default function HomePage() {
                 const daily = Number(plan.proposedDailyINR || plan.associatedValueINR || 0)
                 const monthlyEst = daily * 22
                 const weeklyEst = daily * 5
+                const gst = calculatePlanGst(plan.dealAmountINR)
                 const featuresList = parseFeatures(plan.features)
 
                 return (
@@ -461,6 +464,22 @@ export default function HomePage() {
                         {plan.tagline && (
                           <p className="text-xs text-[#b45309] mt-0.5 font-bold">{plan.tagline}</p>
                         )}
+                      </div>
+
+                      {/* 18% GST Calculation Section */}
+                      <div className="my-3 p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/80 space-y-1.5 text-xs">
+                        <div className="flex justify-between items-center">
+                          <span className="text-[#475569] font-medium">{t('plans_base_amount_label')}</span>
+                          <span className="font-bold text-[#0b1e3f]">{gst.baseFormatted}</span>
+                        </div>
+                        <div className="flex justify-between items-center">
+                          <span className="text-[#92400e] font-semibold">+ {t('plans_gst_label')}</span>
+                          <span className="font-extrabold text-[#b45309]">{gst.gstFormatted}</span>
+                        </div>
+                        <div className="flex justify-between items-center pt-1.5 border-t border-amber-200">
+                          <span className="text-[#0b1e3f] font-extrabold">{t('plans_total_payable_label')}</span>
+                          <span className="font-black text-[#059669] text-sm">{gst.totalPayableFormatted}</span>
+                        </div>
                       </div>
 
                       {/* Return Box */}
@@ -674,6 +693,9 @@ export default function HomePage() {
           </div>
         </div>
       </section>
+
+      {/* ── 7. FREQUENTLY ASKED QUESTIONS (Bilingual EN/HI + Admin Editable) ── */}
+      <FaqSection id="faq" />
 
       {/* ── 8. CALL TO ACTION BANNER ── */}
       <section className="py-10 sm:py-16 bg-white">

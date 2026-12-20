@@ -22,6 +22,8 @@ const WalletTransaction  = require('./WalletTransaction')
 const Invoice            = require('./Invoice')
 const AppSetting         = require('./AppSetting')
 const ClientReferral     = require('./ClientReferral')
+const FaqItem            = require('./FaqItem')
+const MarketHoliday      = require('./MarketHoliday')
 
 // ── User ↔ Employee ───────────────────────────────────────────────────────────
 User.hasOne(Employee,     { foreignKey: 'user_id', as: 'employeeProfile' })
@@ -176,4 +178,6 @@ module.exports = {
   Invoice,
   AppSetting,
   ClientReferral,
+  FaqItem,
+  MarketHoliday,
 }

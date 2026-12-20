@@ -37,6 +37,11 @@ export default function AdminPlansPage() {
 
   const handleSave = async () => {
     if (!editing) return
+    const cleanName = String(editing.name || '').trim()
+    if (!cleanName) {
+      alert('Plan name cannot be empty')
+      return
+    }
     setSaving(true)
     try {
       const rawRef = editing.referral_bonus_inr
@@ -49,12 +54,14 @@ export default function AdminPlansPage() {
         return
       }
       await api.admin.plans.update(editing.id, {
+        name:                 cleanName,
         associatedValueType:  editing.associated_value_type,
         associatedValueLabel: editing.associated_value_label,
         complianceStatus:     editing.compliance_status,
         isActive:             editing.is_active,
         riskDisclosure:       editing.risk_disclosure,
         referralBonusINR,
+        syncExistingRequests: Boolean(editing.sync_existing_requests),
       }, token)
       setEditing(null)
       fetchPlans()
@@ -92,6 +99,9 @@ export default function AdminPlansPage() {
                 <div className="flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2 mb-2">
                     <p className="text-base font-extrabold text-[#0f172a]">{plan.name}</p>
+                    <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-[#64748b] border border-slate-200">
+                      {plan.slug}
+                    </span>
                     <Badge color={plan.is_active ? 'emerald' : 'gray'}>
                       {plan.is_active ? 'Active' : 'Inactive'}
                     </Badge>
@@ -122,6 +132,8 @@ export default function AdminPlansPage() {
                     variant="secondary"
                     onClick={() => setEditing({
                       ...plan,
+                      original_name: plan.name,
+                      sync_existing_requests: true,
                       referral_bonus_inr: plan.referral_bonus_paise ? String(Number(plan.referral_bonus_paise) / 100) : '',
                     })}
                   >
@@ -133,6 +145,33 @@ export default function AdminPlansPage() {
               {/* Inline editor */}
               {isEditingThis && (
                 <div className="mt-5 pt-5 border-t border-[#f1f5f9] grid grid-cols-1 sm:grid-cols-2 gap-4 bg-[#f8fafc] p-5 rounded-xl border border-[#e2e8f0]">
+                  <div className="sm:col-span-2 space-y-2">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-[#475569]">
+                      Plan Name (shown everywhere on website &amp; dashboards) <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={100}
+                      value={editing.name || ''}
+                      onChange={e => setEditing(prev => ({ ...prev, name: e.target.value }))}
+                      placeholder="e.g. Starter Plan, Silver Plan, Gold Plan"
+                      className="w-full px-3.5 py-2.5 bg-white border border-[#cbd5e1] rounded-xl text-sm font-bold text-[#0f172a] focus:outline-none focus:border-[#059669]"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748b]">
+                      <span>Internal ID (unchanged): <strong className="font-mono text-[#334155]">{plan.slug}</strong></span>
+                      {String(editing.name || '').trim() !== String(editing.original_name || '') && (
+                        <label className="inline-flex items-center gap-1.5 font-semibold text-[#0b1e3f] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(editing.sync_existing_requests)}
+                            onChange={e => setEditing(prev => ({ ...prev, sync_existing_requests: e.target.checked }))}
+                            className="rounded border-[#cbd5e1] text-[#059669] focus:ring-[#059669] h-3.5 w-3.5"
+                          />
+                          <span>Also update existing client requests ({editing.original_name} → {String(editing.name || '').trim() || '…'})</span>
+                        </label>
+                      )}
+                    </div>
+                  </div>
                   <div>
                     <label className="block text-xs font-bold uppercase tracking-wider text-[#475569] mb-1.5">
                       Associated Value Type <span className="text-red-500">*</span>

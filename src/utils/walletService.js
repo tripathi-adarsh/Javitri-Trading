@@ -9,6 +9,11 @@ const {
   PaymentRequest,
   WalletTransaction,
 } = require('../models/index')
+const {
+  getHolidaysMap,
+  isOperationalMarketDay,
+  getClientMarketClosureNotice,
+} = require('./marketHolidays')
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000
 const PLAN_PAYOUT_MONTHS = 3
@@ -257,7 +262,7 @@ async function syncDailyWalletPayouts({ clientId = null, now = new Date() } = {}
   const planIds = eligiblePlans.map(p => p.id)
 
   const allClientIds = [...new Set(eligiblePlans.map(p => p.client_id).filter(Boolean))]
-  const [existingLegacyPayouts, existingWalletCredits, existingWalletDebits, allClientPlans] = await Promise.all([
+  const [existingLegacyPayouts, existingWalletCredits, existingWalletDebits, allClientPlans, holidaysMap] = await Promise.all([
     DailyPayout.findAll({
       where: { plan_request_id: { [Op.in]: planIds } },
       attributes: ['plan_request_id', 'payout_date', 'notes'],
@@ -282,6 +287,7 @@ async function syncDailyWalletPayouts({ clientId = null, now = new Date() } = {}
       where: { client_id: { [Op.in]: allClientIds }, payment_status: 'success' },
       attributes: ['id', 'client_id', 'upgraded_from_request_id', 'payment_marked_at', 'wallet_start_date', 'updated_at', 'created_at'],
     }),
+    getHolidaysMap(),
   ])
 
   const withdrawalLookup = await buildWalletWithdrawalMirrorLookup(
@@ -354,8 +360,8 @@ async function syncDailyWalletPayouts({ clientId = null, now = new Date() } = {}
       // Stop if 9:00 AM IST for cursorISO hasn't occurred yet or exceeds 3-month plan tenure
       if (now < creditAt || creditAt > expiresAt) break
 
-      // Only credit Monday to Friday; Saturday and Sunday are closed
-      if (isTradingWeekday(cursorISO) && creditAt >= eligibleAt) {
+      // Only credit on operational market days (Mon–Fri excluding NSE/Admin market holidays)
+      if (isOperationalMarketDay(cursorISO, holidaysMap) && creditAt >= eligibleAt) {
         const creditKey = `PAYOUT:${planReq.id}:${cursorISO}`
         const legacyKey = `${planReq.id}::${cursorISO}`
 
@@ -553,11 +559,12 @@ function getNextWalletScheduleInfo(kycStatus, planRequests = [], now = new Date(
 
   const todayISO = toISTDateISO(now)
   const today9AM = getIST9AMDate(todayISO)
+  const holidaysMap = options?.holidaysMap || null
   let candidateISO = now < today9AM ? todayISO : addDaysISO(todayISO, 1)
 
-  // Skip Saturday & Sunday to find next trading weekday (Mon-Fri)
-  for (let i = 0; i < 7; i++) {
-    if (isTradingWeekday(candidateISO)) break
+  // Skip Saturday, Sunday & Market Holidays to find next operational market day
+  for (let i = 0; i < 30; i++) {
+    if (isOperationalMarketDay(candidateISO, holidaysMap)) break
     candidateISO = addDaysISO(candidateISO, 1)
   }
 
@@ -566,8 +573,9 @@ function getNextWalletScheduleInfo(kycStatus, planRequests = [], now = new Date(
     dailyEarningPaise,
     activeEligiblePlansCount: activePaidPlans.length,
     nextCreditDateISO: candidateISO,
-    nextCreditTimeLabel: '09:00 AM IST (Mon–Fri)',
+    nextCreditTimeLabel: '09:00 AM IST (Mon–Fri, excl. Holidays)',
     tenureMonths: PLAN_PAYOUT_MONTHS,
+    marketNotice: getClientMarketClosureNotice(now, holidaysMap),
   }
 }
 

@@ -253,9 +253,96 @@ function UpgradePlanModal({ request, token, onClose, onUpgraded }) {
   )
 }
 
-/* ── Single request card ── */
-function RequestCard({ r, token, onUpdate, isAdmin, employees = [] }) {
-  const [open,        setOpen]        = useState(false)
+/* ── Helpers for client grouping & sorting ── */
+function getPlanRequestRank(r) {
+  if (r.paymentStatus === 'failed' || r.status === 'cancelled') return 3
+  if (r.paymentStatus === 'pending') return 0
+  if (r.status === 'active') return 1
+  return 2
+}
+
+function getClientGroupRank(plans) {
+  if (plans.some(p => p.paymentStatus === 'pending')) return 0
+  if (plans.some(p => p.status === 'active' || p.status === 'completed')) return 1
+  return 2
+}
+
+function isUpgradedPlanEntry(p) {
+  return Boolean(
+    (Array.isArray(p.upgradeTrack) && p.upgradeTrack.length > 1) ||
+    p.upgradedFrom ||
+    p.upgradedTo
+  )
+}
+
+function groupRequestsByClient(rows = []) {
+  const map = new Map()
+  for (const r of rows) {
+    const key = r.clientId || r.registrationId || r.clientMobile || r.id
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        clientId: r.clientId,
+        clientName: r.clientName || 'Client',
+        clientMobile: r.clientMobile || '',
+        clientEmail: r.clientEmail || '',
+        registrationId: r.registrationId || '',
+        isReferredClient: Boolean(r.isReferredClient),
+        nomineeInfo: r.nomineeInfo || null,
+        plans: [],
+        latestCreatedTs: 0,
+      })
+    }
+    const group = map.get(key)
+    group.plans.push(r)
+    if (!group.nomineeInfo && r.nomineeInfo) group.nomineeInfo = r.nomineeInfo
+    if (r.isReferredClient) group.isReferredClient = true
+    const ts = r.createdAt ? new Date(r.createdAt).getTime() : 0
+    if (ts > group.latestCreatedTs) group.latestCreatedTs = ts
+  }
+
+  return [...map.values()]
+    .map(group => {
+      const sortedPlans = group.plans.slice().sort((a, b) => {
+        const rd = getPlanRequestRank(a) - getPlanRequestRank(b)
+        if (rd !== 0) return rd
+        return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      })
+      const oldestPlan = group.plans.slice().sort(
+        (a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()
+      )[0]
+      const activePlans = sortedPlans.filter(p => p.status === 'active' && p.paymentStatus === 'success')
+      const pendingCount = sortedPlans.filter(p => p.paymentStatus === 'pending').length
+      const upgradedCount = sortedPlans.filter(isUpgradedPlanEntry).length
+      const completedCount = sortedPlans.filter(p => p.status === 'completed').length
+      const failedCount = sortedPlans.filter(p => p.paymentStatus === 'failed' || p.status === 'cancelled').length
+      const activeDealTotal = activePlans.reduce((sum, p) => sum + Number(p.dealAmount || 0), 0)
+      const activeDailyTotal = activePlans.reduce((sum, p) => sum + Number(p.dailyAmount || 0), 0)
+      const pendingUtrPlan = sortedPlans.find(p => p.paymentStatus === 'pending' && p.transactionId)
+
+      return {
+        ...group,
+        plans: sortedPlans,
+        oldestPlanId: oldestPlan?.id || null,
+        rank: getClientGroupRank(sortedPlans),
+        activeCount: activePlans.length,
+        pendingCount,
+        upgradedCount,
+        completedCount,
+        failedCount,
+        activeDealTotal,
+        activeDailyTotal,
+        hasPendingUtr: Boolean(pendingUtrPlan),
+      }
+    })
+    .sort((a, b) => {
+      if (a.rank !== b.rank) return a.rank - b.rank
+      return b.latestCreatedTs - a.latestCreatedTs
+    })
+}
+
+/* ── Single plan entry inside a client's grouped section ── */
+function PlanEntryCard({ r, token, onUpdate, isAdmin, employees = [], planLabel = null }) {
   const [marking,     setMarking]     = useState(false)
   const [empId,       setEmpId]       = useState(r.assignedEmployeeId || '')
   const [assigning,   setAssigning]   = useState(false)
@@ -271,6 +358,10 @@ function RequestCard({ r, token, onUpdate, isAdmin, employees = [] }) {
   useEffect(() => {
     setEmpId(r.assignedEmployeeId || '')
   }, [r.assignedEmployeeId])
+
+  useEffect(() => {
+    setTxId(r.transactionId || '')
+  }, [r.transactionId])
 
   const assignEmp = async () => {
     setAssigning(true)
@@ -295,38 +386,37 @@ function RequestCard({ r, token, onUpdate, isAdmin, employees = [] }) {
     finally { setMarking(false) }
   }
 
+  const hasUpgradeChain = Array.isArray(r.upgradeTrack) && r.upgradeTrack.length > 1
+  const borderTone = r.paymentStatus === 'pending'
+    ? 'border-amber-200 bg-amber-50/20'
+    : (r.status === 'active' && r.paymentStatus === 'success')
+      ? 'border-emerald-200 bg-white'
+      : (r.paymentStatus === 'failed' || r.status === 'cancelled')
+        ? 'border-red-200 bg-red-50/10'
+        : 'border-[#e2e8f0] bg-white'
+
   return (
-    <div className="rounded-2xl overflow-hidden bg-white border border-[#e2e8f0] shadow-xs hover:border-[#cbd5e1] transition-all">
-      {/* Header row */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 px-4 sm:px-6 py-3.5 sm:py-4 cursor-pointer hover:bg-[#f8fafc] transition-colors"
-        onClick={() => setOpen(v => !v)}>
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              <p className="font-extrabold text-sm text-[#0f172a] truncate">{r.clientName}</p>
-              {r.requestNumber && (
-                <span className="font-mono text-[11px] sm:text-xs font-bold text-[#059669] bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                  {r.requestNumber}
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-[#64748b] font-medium mt-0.5 truncate">
-              {r.clientMobile} · {r.registrationId}
-            </p>
-            {r.payoutStartDate && r.payoutEndDate && (
-              <p className="text-[11px] font-semibold text-[#0b1e3f] mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <span className="text-[#059669]">Start: {fmtDate(r.payoutStartDate)}</span>
-                <span className="text-[#94a3b8]">·</span>
-                <span className={r.status === 'completed' ? 'text-[#64748b]' : 'text-[#b45309]'}>
-                  {r.status === 'completed' ? 'Deactivated' : 'Auto-Deactivate'}: {fmtDate(r.payoutEndDate)}
-                </span>
-              </p>
-            )}
-          </div>
-        </div>
-        <div className="flex items-center gap-2 shrink-0 sm:ml-3 flex-wrap justify-between sm:justify-end pt-2 sm:pt-0 border-t sm:border-t-0 border-[#f1f5f9]">
-          {Array.isArray(r.upgradeTrack) && r.upgradeTrack.length > 1 ? (
-            <div className="flex items-center gap-1 flex-wrap px-2.5 py-1 rounded-full bg-blue-50/80 border border-blue-200 text-[11px]">
+    <div className={`rounded-xl border ${borderTone} p-3.5 sm:p-4 space-y-3`}>
+      {/* Plan entry top header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+          <span className="text-sm font-black text-[#0b1e3f]">{r.planName}</span>
+          {r.requestNumber && (
+            <span className="font-mono text-[11px] font-bold text-[#059669] bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+              {r.requestNumber}
+            </span>
+          )}
+          {hasUpgradeChain ? (
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200">
+              <ArrowUpCircle className="h-3 w-3" /> Upgraded Plan
+            </span>
+          ) : planLabel ? (
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-[#1d4ed8] border border-blue-200">
+              {planLabel}
+            </span>
+          ) : null}
+          {hasUpgradeChain && (
+            <span className="inline-flex items-center gap-1 flex-wrap px-2 py-0.5 rounded-full bg-blue-50/80 border border-blue-200 text-[10px]">
               {r.upgradeTrack.map((stepItem, idx) => {
                 const isLast = idx === r.upgradeTrack.length - 1
                 return (
@@ -334,259 +424,212 @@ function RequestCard({ r, token, onUpdate, isAdmin, employees = [] }) {
                     <span className={isLast ? 'font-black text-[#1d4ed8]' : 'font-semibold text-[#475569]'}>
                       {stepItem.planName}
                     </span>
-                    {!isLast && <ArrowRight className="h-3 w-3 text-[#94a3b8] shrink-0" />}
+                    {!isLast && <ArrowRight className="h-2.5 w-2.5 text-[#94a3b8] shrink-0" />}
                   </React.Fragment>
                 )
               })}
-            </div>
-          ) : r.upgradedFrom ? (
-            <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-[#1d4ed8] border border-blue-200">
-              Upgrade from {r.upgradedFrom.planName}
-            </span>
-          ) : null}
-          {r.transactionId && r.paymentStatus === 'pending' && (
-            <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-[#92400e] border border-amber-200">
-              UTR: {r.transactionId}
             </span>
           )}
-          <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#f8fafc] text-[#0f172a] border border-[#e2e8f0]">
-            {r.planName}
-          </span>
-          <Badge color={STATUS_COLOR[r.status] || 'gray'}>{r.status}</Badge>
+        </div>
+        <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+          <Badge color={STATUS_COLOR[r.status] || 'gray'}>
+            {r.status === 'active' ? 'Active' : r.status}
+          </Badge>
           <Badge color={PAY_COLOR[r.paymentStatus]}>{r.paymentStatus}</Badge>
-          {open ? <ChevronUp size={16} className="text-[#64748b]" /> : <ChevronDown size={16} className="text-[#64748b]" />}
         </div>
       </div>
 
-      {/* Expanded details */}
-      {open && (
-        <div className="px-4 sm:px-6 py-4 sm:py-5 border-t border-[#f1f5f9] space-y-5 bg-[#fafafa]">
-
-          {/* Info grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-xs bg-white p-3.5 sm:p-4 rounded-xl border border-[#e2e8f0]">
-            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
-              <span className="text-[#64748b] font-semibold">Request Identifier</span>
-              <span className="font-mono font-bold text-[#0f172a] break-all">{r.requestNumber || r.id.slice(0, 8)}</span>
-            </div>
-            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
-              <span className="text-[#64748b] font-semibold">Plan Investment Amount</span>
-              <span className="font-extrabold text-[#0f172a]">{fmt(r.dealAmount)}</span>
-            </div>
-            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
-              <span className="text-[#64748b] font-semibold">Estimated Daily Payout</span>
-              <span className="font-extrabold text-[#059669]">{fmt(r.dailyAmount)}</span>
-            </div>
-            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
-              <span className="text-[#64748b] font-semibold">Request Lifecycle</span>
-              <Badge color={STATUS_COLOR[r.status]}>{r.status}</Badge>
-            </div>
-            <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
-              <span className="text-[#64748b] font-semibold">Date Submitted</span>
-              <span className="text-[#0f172a] font-medium">{new Date(r.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
-            </div>
-            {r.payoutStartDate && r.payoutEndDate && (
-              <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
-                <span className="text-[#64748b] font-semibold">Plan Period (Auto-Deactivate)</span>
-                <span className="font-bold text-[#059669]">
-                  {fmtDate(r.payoutStartDate)} → {fmtDate(r.payoutEndDate)}
-                </span>
-              </div>
-            )}
-            {r.nomineeInfo && (
-              <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
-                <span className="text-[#64748b] font-semibold">Nominee</span>
-                <span className="text-[#0f172a] font-medium break-words">{r.nomineeInfo}</span>
-              </div>
-            )}
-            <div className="col-span-1 sm:col-span-2 flex flex-wrap justify-between gap-2 py-1">
-              <span className="text-[#64748b] font-semibold">Assigned Account Manager</span>
-              <span className="font-bold text-[#059669]">
-                {r.isReferredClient
-                  ? 'Referral Client'
-                  : `${r.assignedEmployeeCode || '—'} ${r.assignedEmployeeName ? `(${r.assignedEmployeeName})` : '(Direct)'}`}
-              </span>
-            </div>
-            {r.transactionId && (
-              <div className="col-span-1 sm:col-span-2 flex flex-wrap justify-between gap-2 py-1 border-t border-[#f1f5f9]">
-                <span className="text-[#64748b] font-semibold">Client / Payment Transaction UTR ID</span>
-                <span className="font-mono font-bold text-[#1d4ed8] break-all">{r.transactionId}</span>
-              </div>
-            )}
-            {r.upgradedFrom && (
-              <div className="col-span-1 sm:col-span-2 flex flex-wrap justify-between gap-2 py-1 border-t border-[#f1f5f9]">
-                <span className="text-[#64748b] font-semibold">Upgraded From (Preserved Record)</span>
-                <span className="font-bold text-[#1d4ed8]">
-                  {r.upgradedFrom.planName} ({r.upgradedFrom.requestNumber}) · Diff: {fmt(r.upgradeDifferenceAmount)}
-                </span>
-              </div>
-            )}
-            {r.upgradedTo && (
-              <div className="col-span-1 sm:col-span-2 flex flex-wrap justify-between gap-2 py-1 border-t border-[#f1f5f9]">
-                <span className="text-[#64748b] font-semibold">Upgraded To</span>
-                <span className="font-bold text-purple-700">
-                  {r.upgradedTo.planName} ({r.upgradedTo.requestNumber})
-                  {r.upgradedAt ? ` on ${new Date(r.upgradedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}
-                </span>
-              </div>
-            )}
+      {/* Info grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1.5 text-xs bg-[#f8fafc] p-3 rounded-lg border border-[#e2e8f0]">
+        <div className="flex flex-wrap justify-between gap-2 py-0.5 border-b border-[#e2e8f0]/70">
+          <span className="text-[#64748b] font-semibold">Plan Investment Amount</span>
+          <span className="font-extrabold text-[#0f172a]">{fmt(r.dealAmount)}</span>
+        </div>
+        <div className="flex flex-wrap justify-between gap-2 py-0.5 border-b border-[#e2e8f0]/70">
+          <span className="text-[#64748b] font-semibold">Estimated Daily Payout</span>
+          <span className="font-extrabold text-[#059669]">{fmt(r.dailyAmount)}</span>
+        </div>
+        <div className="flex flex-wrap justify-between gap-2 py-0.5 border-b border-[#e2e8f0]/70">
+          <span className="text-[#64748b] font-semibold">Date Submitted</span>
+          <span className="text-[#0f172a] font-medium">
+            {new Date(r.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+          </span>
+        </div>
+        <div className="flex flex-wrap justify-between gap-2 py-0.5 border-b border-[#e2e8f0]/70">
+          <span className="text-[#64748b] font-semibold">Assigned Manager</span>
+          <span className="font-bold text-[#059669]">
+            {r.isReferredClient
+              ? 'Referral Client'
+              : `${r.assignedEmployeeCode || '—'} ${r.assignedEmployeeName ? `(${r.assignedEmployeeName})` : '(Direct)'}`}
+          </span>
+        </div>
+        {r.payoutStartDate && r.payoutEndDate && (
+          <div className="col-span-1 sm:col-span-2 flex flex-wrap justify-between gap-2 py-0.5 border-b border-[#e2e8f0]/70">
+            <span className="text-[#64748b] font-semibold">
+              Plan Period ({r.status === 'completed' ? 'Deactivated' : 'Auto-Deactivate'})
+            </span>
+            <span className={r.status === 'completed' ? 'font-bold text-[#64748b]' : 'font-bold text-[#059669]'}>
+              {fmtDate(r.payoutStartDate)} → {fmtDate(r.payoutEndDate)}
+            </span>
           </div>
+        )}
+        {r.transactionId && (
+          <div className="col-span-1 sm:col-span-2 flex flex-wrap justify-between gap-2 py-0.5">
+            <span className="text-[#64748b] font-semibold">Client / Payment UTR ID</span>
+            <span className="font-mono font-bold text-[#1d4ed8] break-all">{r.transactionId}</span>
+          </div>
+        )}
+      </div>
 
-          {/* Full Upgrade Track (when upgraded 1 or more times) */}
-          {Array.isArray(r.upgradeTrack) && r.upgradeTrack.length > 1 && (
-            <div className="bg-white p-3.5 sm:p-4 rounded-xl border border-blue-200 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-extrabold uppercase tracking-wider text-[#0b1e3f]">
-                  Plan Upgrade Track
-                </p>
-                <span className="text-[11px] font-bold text-[#1d4ed8]">
-                  {r.upgradeTrack.map(s => s.planName).join(' → ')}
-                </span>
-              </div>
-              <div className="space-y-2">
-                {r.upgradeTrack.map((stepItem, idx) => {
-                  const isCurrent = idx === r.upgradeTrack.length - 1
-                  return (
-                    <div
-                      key={stepItem.id}
-                      className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 px-3 py-2 rounded-lg border text-xs ${
-                        isCurrent
-                          ? 'bg-blue-50/60 border-blue-200'
-                          : 'bg-[#f8fafc] border-[#e2e8f0]'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center gap-2 min-w-0">
-                        <span className={`h-5 w-5 rounded-full text-[10px] font-black flex items-center justify-center shrink-0 ${
-                          isCurrent ? 'bg-[#1d4ed8] text-white' : 'bg-[#e2e8f0] text-[#475569]'
-                        }`}>
-                          {idx + 1}
-                        </span>
-                        <span className="font-extrabold text-[#0b1e3f]">{stepItem.planName}</span>
-                        <span className="font-mono text-[11px] text-[#64748b]">{stepItem.requestNumber}</span>
-                        <Badge color={STATUS_COLOR[stepItem.status] || 'gray'}>
-                          {stepItem.status === 'active' ? 'Active' : stepItem.status}
-                        </Badge>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-[#475569]">
-                        <span>Deal: <strong className="text-[#0b1e3f]">{fmt(stepItem.dealAmount)}</strong></span>
-                        <span>Daily: <strong className="text-[#059669]">{fmt(stepItem.dailyAmount)}</strong></span>
-                        {stepItem.upgradeDifferenceAmount > 0 && (
-                          <span className="text-[#1d4ed8]">Diff Paid: {fmt(stepItem.upgradeDifferenceAmount)}</span>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Admin: manually assign employee (blocked for referral-registered clients) */}
-          {isAdmin && (
-            r.isReferredClient ? (
-              <div className="flex items-center justify-between gap-2 bg-amber-50/70 p-3.5 rounded-xl border border-amber-200 text-xs">
-                <span className="font-bold text-[#92400e]">Assigned : Admin - Referral Client</span>
-                <span className="text-[11px] font-semibold text-[#b45309]">Cannot be assigned to an employee</span>
-              </div>
-            ) : (
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2 bg-white p-3.5 rounded-xl border border-[#e2e8f0]">
-                <span className="text-xs font-bold text-[#475569] shrink-0">Assign Employee:</span>
-                <select value={empId} onChange={e => setEmpId(e.target.value)}
-                  className="w-full sm:flex-1 min-w-0 rounded-lg px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]">
-                  <option value=""> Admin - Referal </option>
-                  {employees.map(e => (
-                    <option key={e.id} value={e.id}>
-                      {e.employeeCode} — {e.fullName}
-                    </option>
-                  ))}
-                </select>
-                <button type="button" onClick={assignEmp} disabled={assigning}
-                  className="w-full sm:w-auto px-4 py-2 rounded-lg text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer shrink-0">
-                  {assigning ? 'Saving…' : 'Assign'}
-                </button>
-              </div>
-            )
-          )}
-
-          {/* Payment status action */}
-          {r.paymentStatus === 'pending' && (
-            <div className="space-y-3 bg-white p-3.5 sm:p-4 rounded-xl border border-[#e2e8f0]">
-              <p className="text-xs font-bold uppercase tracking-wider text-[#0f172a]">
-                Update Payment Status
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#475569] mb-1">Received Amount (₹)</label>
-                  <input type="number" value={payAmount} onChange={e => setPayAmount(e.target.value)}
-                    placeholder="Amount in Rupees"
-                    className="w-full rounded-lg px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]" />
+      {/* Full Upgrade Track (when upgraded 1 or more times) */}
+      {hasUpgradeChain && (
+        <div className="bg-white p-3 rounded-lg border border-blue-200 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#0b1e3f]">
+              Upgrade History
+            </p>
+            <span className="text-[11px] font-bold text-[#1d4ed8]">
+              {r.upgradeTrack.map(s => s.planName).join(' → ')}
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            {r.upgradeTrack.map((stepItem, idx) => {
+              const isCurrent = idx === r.upgradeTrack.length - 1
+              return (
+                <div
+                  key={stepItem.id}
+                  className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 px-2.5 py-2 rounded-lg border text-xs ${
+                    isCurrent
+                      ? 'bg-blue-50/60 border-blue-200'
+                      : 'bg-[#f8fafc] border-[#e2e8f0]'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span className={`h-5 w-5 rounded-full text-[10px] font-black flex items-center justify-center shrink-0 ${
+                      isCurrent ? 'bg-[#1d4ed8] text-white' : 'bg-purple-100 text-purple-700'
+                    }`}>
+                      {idx + 1}
+                    </span>
+                    <span className="font-extrabold text-[#0b1e3f]">{stepItem.planName}</span>
+                    <span className="font-mono text-[10px] text-[#64748b]">{stepItem.requestNumber}</span>
+                    {!isCurrent ? (
+                      <Badge color="violet">Upgraded</Badge>
+                    ) : (
+                      <Badge color={STATUS_COLOR[stepItem.status] || 'gray'}>
+                        {stepItem.status === 'active' ? 'Active' : stepItem.status}
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-[#475569]">
+                    <span>Deal: <strong className="text-[#0b1e3f]">{fmt(stepItem.dealAmount)}</strong></span>
+                    <span>Daily: <strong className="text-[#059669]">{fmt(stepItem.dailyAmount)}</strong></span>
+                    {stepItem.upgradeDifferenceAmount > 0 && (
+                      <span className="text-[#1d4ed8]">Diff: {fmt(stepItem.upgradeDifferenceAmount)}</span>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#475569] mb-1">Transaction / Reference ID</label>
-                  <input value={txId} onChange={e => setTxId(e.target.value)}
-                    placeholder="Razorpay ID or Bank UTR"
-                    className="w-full rounded-lg px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]" />
-                </div>
-              </div>
-              <input value={payNotes} onChange={e => setPayNotes(e.target.value)}
-                placeholder="Payment settlement notes (optional)"
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Admin: manually assign employee (blocked for referral-registered clients) */}
+      {isAdmin && (
+        r.isReferredClient ? (
+          <div className="flex items-center justify-between gap-2 bg-amber-50/70 p-2.5 rounded-lg border border-amber-200 text-xs">
+            <span className="font-bold text-[#92400e]">Assigned : Admin - Referral Client</span>
+            <span className="text-[11px] font-semibold text-[#b45309]">Cannot be assigned to an employee</span>
+          </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 bg-white p-2.5 rounded-lg border border-[#e2e8f0]">
+            <span className="text-xs font-bold text-[#475569] shrink-0">Assign Employee:</span>
+            <select value={empId} onChange={e => setEmpId(e.target.value)}
+              className="w-full sm:flex-1 min-w-0 rounded-lg px-3 py-1.5 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]">
+              <option value=""> Admin - Referal </option>
+              {employees.map(e => (
+                <option key={e.id} value={e.id}>
+                  {e.employeeCode} — {e.fullName}
+                </option>
+              ))}
+            </select>
+            <button type="button" onClick={assignEmp} disabled={assigning}
+              className="w-full sm:w-auto px-4 py-1.5 rounded-lg text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer shrink-0">
+              {assigning ? 'Saving…' : 'Assign'}
+            </button>
+          </div>
+        )
+      )}
+
+      {/* Payment status action */}
+      {r.paymentStatus === 'pending' && (
+        <div className="space-y-2.5 bg-white p-3 rounded-lg border border-amber-200">
+          <p className="text-xs font-bold uppercase tracking-wider text-[#0f172a]">
+            Update Payment Status
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[11px] font-semibold text-[#475569] mb-1">Received Amount (₹)</label>
+              <input type="number" value={payAmount} onChange={e => setPayAmount(e.target.value)}
+                placeholder="Amount in Rupees"
                 className="w-full rounded-lg px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]" />
-              <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 pt-1">
-                <button onClick={() => markPayment('success')} disabled={marking}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer shadow-xs">
-                  <CheckCircle2 size={14} /> Confirm Payment (Success)
-                </button>
-                <button onClick={() => markPayment('failed')} disabled={marking}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-bold transition-all bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 disabled:opacity-50 cursor-pointer">
-                  <XCircle size={14} /> Mark Payment Failed
-                </button>
-              </div>
             </div>
-          )}
+            <div>
+              <label className="block text-[11px] font-semibold text-[#475569] mb-1">Transaction / Reference ID</label>
+              <input value={txId} onChange={e => setTxId(e.target.value)}
+                placeholder="Razorpay ID or Bank UTR"
+                className="w-full rounded-lg px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]" />
+            </div>
+          </div>
+          <input value={payNotes} onChange={e => setPayNotes(e.target.value)}
+            placeholder="Payment settlement notes (optional)"
+            className="w-full rounded-lg px-3 py-2 text-xs bg-white border border-[#cbd5e1] text-[#0f172a] focus:outline-none focus:border-[#059669]" />
+          <div className="flex flex-col sm:flex-row gap-2 pt-0.5">
+            <button onClick={() => markPayment('success')} disabled={marking}
+              className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer shadow-xs">
+              <CheckCircle2 size={14} /> Confirm Payment (Success)
+            </button>
+            <button onClick={() => markPayment('failed')} disabled={marking}
+              className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-bold transition-all bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 disabled:opacity-50 cursor-pointer">
+              <XCircle size={14} /> Mark Payment Failed
+            </button>
+          </div>
+        </div>
+      )}
 
-          {r.paymentStatus === 'success' && (
-            <div className="space-y-3">
-              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 size={16} className="text-[#059669] shrink-0" />
-                  <span className="text-xs font-bold text-[#059669]">
-                    Payment Verified {r.paymentMarkedAt ? `on ${new Date(r.paymentMarkedAt).toLocaleDateString('en-IN')}` : ''}
-                  </span>
-                </div>
-                {r.transactionId && (
-                  <span className="font-mono text-xs text-[#0f172a] sm:ml-auto font-bold break-all">
-                    Ref: {r.transactionId}
-                  </span>
-                )}
-                {r.status === 'active' && !r.upgradedToRequestId && (
-                  <button
-                    type="button"
-                    onClick={() => setShowUpgrade(true)}
-                    className="w-full sm:w-auto sm:ml-auto inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#1d4ed8] hover:bg-[#1e40af] !text-white cursor-pointer shadow-xs"
-                  >
-                    <ArrowUpCircle className="h-3.5 w-3.5" /> Upgrade Plan
-                  </button>
-                )}
-              </div>
-              {r.upgradedTo && (
-                <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-xs font-semibold text-purple-800 flex items-center justify-between gap-2">
-                  <span>
-                    ✓ Upgraded to <strong>{r.upgradedTo.planName}</strong> ({r.upgradedTo.requestNumber}) — Previous plan payouts remain preserved.
-                  </span>
-                </div>
-              )}
-            </div>
+      {r.paymentStatus === 'success' && (
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 p-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 size={15} className="text-[#059669] shrink-0" />
+            <span className="text-xs font-bold text-[#059669]">
+              Payment Verified {r.paymentMarkedAt ? `on ${new Date(r.paymentMarkedAt).toLocaleDateString('en-IN')}` : ''}
+            </span>
+          </div>
+          {r.transactionId && (
+            <span className="font-mono text-xs text-[#0f172a] sm:ml-auto font-bold break-all">
+              Ref: {r.transactionId}
+            </span>
           )}
+          {r.status === 'active' && !r.upgradedToRequestId && (
+            <button
+              type="button"
+              onClick={() => setShowUpgrade(true)}
+              className="w-full sm:w-auto sm:ml-auto inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#1d4ed8] hover:bg-[#1e40af] !text-white cursor-pointer shadow-xs"
+            >
+              <ArrowUpCircle className="h-3.5 w-3.5" /> Upgrade Plan
+            </button>
+          )}
+        </div>
+      )}
 
-          {r.paymentStatus === 'failed' && (
-            <div className="flex items-center gap-3 p-3.5 rounded-xl bg-red-50 border border-red-200">
-              <XCircle size={16} className="text-red-600 shrink-0" />
-              <span className="text-xs font-bold text-red-700">Payment failed or declined</span>
-              <button onClick={() => markPayment('pending')} disabled={marking}
-                className="ml-auto text-xs font-bold underline text-[#64748b] hover:text-[#0f172a] cursor-pointer">
-                Reset to Pending
-              </button>
-            </div>
-          )}
+      {r.paymentStatus === 'failed' && (
+        <div className="flex items-center gap-3 p-2.5 rounded-lg bg-red-50 border border-red-200">
+          <XCircle size={15} className="text-red-600 shrink-0" />
+          <span className="text-xs font-bold text-red-700">Payment failed or declined</span>
+          <button onClick={() => markPayment('pending')} disabled={marking}
+            className="ml-auto text-xs font-bold underline text-[#64748b] hover:text-[#0f172a] cursor-pointer">
+            Reset to Pending
+          </button>
         </div>
       )}
 
@@ -602,33 +645,136 @@ function RequestCard({ r, token, onUpdate, isAdmin, employees = [] }) {
   )
 }
 
+/* ── Grouped client card containing all active, added, pending, and upgraded plans ── */
+function ClientPlanGroupCard({ group, token, onUpdate, isAdmin, employees = [] }) {
+  const [open, setOpen] = useState(false)
+
+  return (
+    <div className="rounded-2xl overflow-hidden bg-white border border-[#e2e8f0] shadow-xs hover:border-[#cbd5e1] transition-all">
+      {/* Client Header row */}
+      <div
+        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 px-4 sm:px-6 py-3.5 sm:py-4 cursor-pointer hover:bg-[#f8fafc] transition-colors"
+        onClick={() => setOpen(v => !v)}
+      >
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <p className="font-extrabold text-sm text-[#0f172a] truncate">{group.clientName}</p>
+            {group.registrationId && (
+              <span className="font-mono text-[11px] font-bold text-[#1d4ed8] bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
+                {group.registrationId}
+              </span>
+            )}
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#f1f5f9] text-[#334155] border border-[#e2e8f0]">
+              {group.plans.length} {group.plans.length === 1 ? 'Plan' : 'Plans'}
+            </span>
+          </div>
+          <p className="text-xs text-[#64748b] font-medium mt-0.5 truncate">
+            {group.clientMobile}
+            {group.activeDealTotal > 0 ? ` · Active Deal: ${fmt(group.activeDealTotal)} (${fmt(group.activeDailyTotal)}/day)` : ''}
+          </p>
+          {/* Compact per-plan overview strip on collapsed card */}
+          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+            {group.plans.map(p => {
+              const upgraded = isUpgradedPlanEntry(p)
+              const label = upgraded && Array.isArray(p.upgradeTrack) && p.upgradeTrack.length > 1
+                ? p.upgradeTrack.map(s => s.planName).join(' → ')
+                : p.planName
+              const tone = p.paymentStatus === 'pending'
+                ? 'bg-amber-50 text-[#92400e] border-amber-200'
+                : (p.status === 'active' && p.paymentStatus === 'success')
+                  ? 'bg-emerald-50 text-[#065f46] border-emerald-200'
+                  : (p.paymentStatus === 'failed' || p.status === 'cancelled')
+                    ? 'bg-red-50 text-red-700 border-red-200'
+                    : 'bg-slate-50 text-[#475569] border-[#e2e8f0]'
+              return (
+                <span
+                  key={p.id}
+                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${tone}`}
+                >
+                  {label}
+                  {upgraded ? ' (Upgraded)' : ''}
+                  {p.paymentStatus === 'pending' ? ' · Pending' : p.status === 'active' ? ' · Active' : ''}
+                </span>
+              )
+            })}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0 sm:ml-3 flex-wrap justify-between sm:justify-end pt-2 sm:pt-0 border-t sm:border-t-0 border-[#f1f5f9]">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {group.activeCount > 0 && <Badge color="emerald">{group.activeCount} Active</Badge>}
+            {group.pendingCount > 0 && <Badge color="amber">{group.pendingCount} Pending</Badge>}
+            {group.upgradedCount > 0 && <Badge color="violet">{group.upgradedCount} Upgraded</Badge>}
+            {group.completedCount > 0 && <Badge color="blue">{group.completedCount} Completed</Badge>}
+            {group.failedCount > 0 && <Badge color="red">{group.failedCount} Failed</Badge>}
+          </div>
+          {open ? <ChevronUp size={16} className="text-[#64748b] ml-1" /> : <ChevronDown size={16} className="text-[#64748b] ml-1" />}
+        </div>
+      </div>
+
+      {/* Expanded client section: all plans together */}
+      {open && (
+        <div className="px-4 sm:px-6 py-4 border-t border-[#f1f5f9] bg-[#fafafa] space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#475569] bg-white px-3.5 py-2.5 rounded-xl border border-[#e2e8f0]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span><strong className="text-[#0f172a]">Email:</strong> {group.clientEmail || '—'}</span>
+              {group.nomineeInfo && (
+                <span><strong className="text-[#0f172a]">Nominee:</strong> {group.nomineeInfo}</span>
+              )}
+            </div>
+            {group.isReferredClient && (
+              <Badge color="amber">Referral Client</Badge>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            {group.plans.map(p => {
+              const planLabel = group.plans.length > 1 && !isUpgradedPlanEntry(p)
+                ? (p.id === group.oldestPlanId ? 'Primary Plan' : 'Added Plan')
+                : null
+              return (
+                <PlanEntryCard
+                  key={p.id}
+                  r={p}
+                  token={token}
+                  onUpdate={onUpdate}
+                  isAdmin={isAdmin}
+                  employees={employees}
+                  planLabel={planLabel}
+                />
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /* ── Main Page ── */
 export default function PlanRequestsPage() {
   const { token, user } = useTrading()
-  const [requests,    setRequests]    = useState([])
-  const [loading,     setLoading]     = useState(true)
-  const [page,        setPage]        = useState(1)
-  const [totalPages,  setTotalPages]  = useState(1)
-  const [total,       setTotal]       = useState(0)
-  const [employees,   setEmployees]   = useState([])
+  const [groups,       setGroups]       = useState([])
+  const [loading,      setLoading]      = useState(true)
+  const [page,         setPage]         = useState(1)
+  const [totalPages,   setTotalPages]   = useState(1)
+  const [total,        setTotal]        = useState(0)
+  const [totalClients, setTotalClients] = useState(0)
+  const [employees,    setEmployees]    = useState([])
 
   const isAdmin = ['admin', 'super_admin'].includes(user?.role)
-
-  const getPlanRequestRank = (r) => {
-    if (r.paymentStatus === 'failed' || r.status === 'cancelled') return 2
-    if (r.paymentStatus === 'pending') return 0
-    return 1
-  }
 
   const fetchRequests = async () => {
     setLoading(true)
     try {
-      const params = new URLSearchParams({ page, pageSize: 20 })
+      const params = new URLSearchParams({ page, pageSize: 20, groupByClient: 'true' })
       const res = await api.admin.planRequests.list(token, params.toString())
-      const rows = (res.data.requests || []).slice().sort((a, b) => getPlanRequestRank(a) - getPlanRequestRank(b))
-      setRequests(rows)
-      setTotalPages(res.data.pagination.pages || 1)
-      setTotal(res.data.pagination.total || 0)
+      const rows = res.data.requests || []
+      const grouped = groupRequestsByClient(rows)
+      setGroups(grouped)
+      setTotalPages(res.data.pagination?.pages || 1)
+      setTotal(res.data.pagination?.total || rows.length)
+      setTotalClients(res.data.pagination?.totalClients ?? grouped.length)
     } catch { /* handled */ }
     finally { setLoading(false) }
   }
@@ -648,7 +794,7 @@ export default function PlanRequestsPage() {
         <div>
           <h1 className="text-lg sm:text-2xl font-extrabold text-[#0f172a] tracking-tight">Plan Requests</h1>
           <p className="text-xs sm:text-sm text-[#64748b] font-medium mt-1">
-            {total} total subscriptions · Payment settlement verification and daily returns management
+            {totalClients} {totalClients === 1 ? 'client' : 'clients'} · {total} total plans · Grouped per client (active, added &amp; upgraded plans together)
           </p>
         </div>
         <Button variant="secondary" size="md" onClick={fetchRequests} className="w-full sm:w-auto justify-center">
@@ -663,7 +809,7 @@ export default function PlanRequestsPage() {
             <div key={i} className="h-16 rounded-2xl bg-white border border-[#e2e8f0] animate-pulse" />
           ))}
         </div>
-      ) : requests.length === 0 ? (
+      ) : groups.length === 0 ? (
         <div className="bg-white rounded-2xl border border-[#e2e8f0] p-16 text-center shadow-xs">
           <TrendingUp size={36} className="mx-auto mb-3 text-[#94a3b8] opacity-50" />
           <p className="text-base font-bold text-[#0f172a]">No plan requests in this category</p>
@@ -671,8 +817,15 @@ export default function PlanRequestsPage() {
         </div>
       ) : (
         <div className="space-y-3">
-          {requests.map(r => (
-            <RequestCard key={r.id} r={r} token={token} onUpdate={fetchRequests} isAdmin={isAdmin} employees={employees} />
+          {groups.map(group => (
+            <ClientPlanGroupCard
+              key={group.key}
+              group={group}
+              token={token}
+              onUpdate={fetchRequests}
+              isAdmin={isAdmin}
+              employees={employees}
+            />
           ))}
         </div>
       )}

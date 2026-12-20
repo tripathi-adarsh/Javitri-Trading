@@ -38,14 +38,18 @@ function CopyPill({ value, label }) {
  * Displays official company bank details + PhonePe/UPI QR code payment options,
  * WhatsApp screenshot instruction note, and quick WhatsApp share link.
  */
-export default function CompanyBankCard({ amountLabel = '', planName = '', clientName = '' }) {
+export default function CompanyBankCard({ amountLabel = '', planName = '', clientName = '', gstBreakdown = null }) {
   const [qrZoomOpen, setQrZoomOpen] = useState(false)
 
   const waText = [
     'Hello Javitri Trading Team,',
     clientName ? `Name: ${clientName}` : null,
     planName ? `Plan: ${planName}` : null,
-    amountLabel ? `Amount: ${amountLabel}` : null,
+    gstBreakdown ? `Plan Amount: ${gstBreakdown.baseFormatted}` : null,
+    gstBreakdown ? `GST (18%): ${gstBreakdown.gstFormatted}` : null,
+    gstBreakdown
+      ? `Total Payable (Incl. GST): ${gstBreakdown.totalPayableFormatted}`
+      : (amountLabel ? `Amount: ${amountLabel}` : null),
     'Please find my payment screenshot attached for verification.',
   ].filter(Boolean).join('\n')
 
@@ -69,6 +73,20 @@ export default function CompanyBankCard({ amountLabel = '', planName = '', clien
           </span>
         )}
       </div>
+
+      {gstBreakdown && (
+        <div className="rounded-xl bg-amber-50/90 border border-amber-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span className="text-[#475569] font-semibold">
+            Plan: <strong className="text-[#0b1e3f]">{gstBreakdown.baseFormatted}</strong>
+          </span>
+          <span className="text-[#92400e] font-bold">
+            + 18% GST: <strong className="text-[#b45309]">{gstBreakdown.gstFormatted}</strong>
+          </span>
+          <span className="text-[#0b1e3f] font-extrabold">
+            Total Payable: <strong className="text-[#059669]">{gstBreakdown.totalPayableFormatted}</strong>
+          </span>
+        </div>
+      )}
 
       {/* Both Payment Options: Bank Transfer & Company QR Code */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-stretch">
@@ -195,9 +213,16 @@ export default function CompanyBankCard({ amountLabel = '', planName = '', clien
               className="w-full max-h-[65vh] object-contain rounded-xl border border-[#e2e8f0]"
             />
             {amountLabel && (
-              <p className="text-center text-xs font-extrabold text-[#0b1e3f]">
-                Payable Amount: <span className="text-[#059669]">{amountLabel}</span>
-              </p>
+              <div className="text-center space-y-0.5">
+                <p className="text-xs font-extrabold text-[#0b1e3f]">
+                  Payable Amount: <span className="text-[#059669]">{amountLabel}</span>
+                </p>
+                {gstBreakdown && (
+                  <p className="text-[11px] text-[#64748b] font-semibold">
+                    ({gstBreakdown.baseFormatted} + 18% GST {gstBreakdown.gstFormatted})
+                  </p>
+                )}
+              </div>
             )}
             <div className="flex justify-end gap-2">
               <a

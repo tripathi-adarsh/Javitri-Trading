@@ -170,10 +170,11 @@ exports.createPlanRequest = async (req, res, next) => {
 // ── List plan requests (admin/employee) ───────────────────────────────────────
 exports.listPlanRequests = async (req, res, next) => {
   try {
-    const page     = Math.max(1, parseInt(req.query.page) || 1)
-    const pageSize = Math.min(50, parseInt(req.query.pageSize) || 20)
-    const offset   = (page - 1) * pageSize
-    const { paymentStatus, status, clientId, includeHistory } = req.query
+    const page          = Math.max(1, parseInt(req.query.page) || 1)
+    const pageSize      = Math.min(50, parseInt(req.query.pageSize) || 20)
+    const offset        = (page - 1) * pageSize
+    const { paymentStatus, status, clientId, includeHistory, groupByClient } = req.query
+    const isGrouped     = groupByClient === 'true'
 
     const where = {}
     if (paymentStatus) where.payment_status = paymentStatus
@@ -206,43 +207,91 @@ exports.listPlanRequests = async (req, res, next) => {
       }
     }
 
-    const { count, rows } = await ClientPlanRequest.findAndCountAll({
-      where,
-      include: [
-        {
-          model: Client, as: 'client',
-          attributes: ['id', 'registration_id', 'full_name', 'mobile', 'email', 'referred_by_client_id'],
-          include: [{
-            model: ClientKYC, as: 'kyc',
-            attributes: ['nominee_name', 'nominee_relation', 'nominee_mobile', 'verification_status', 'verified_at', 'updated_at'],
-          }],
-        },
-        {
-          model: Employee, as: 'assignedEmployee',
-          attributes: ['id', 'employee_code'],
-          include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name'] }],
-        },
-        {
-          model: ClientPlanRequest, as: 'upgradedFrom',
-          attributes: ['id', 'request_number', 'plan_name', 'plan_slug', 'deal_amount', 'daily_amount'],
-        },
-        {
-          model: ClientPlanRequest, as: 'upgradedTo',
-          attributes: ['id', 'request_number', 'plan_name', 'plan_slug', 'deal_amount', 'daily_amount', 'status', 'payment_status', 'upgraded_at'],
-        },
+    const requestIncludes = [
+      {
+        model: Client, as: 'client',
+        attributes: ['id', 'registration_id', 'full_name', 'mobile', 'email', 'referred_by_client_id'],
+        include: [{
+          model: ClientKYC, as: 'kyc',
+          attributes: ['nominee_name', 'nominee_relation', 'nominee_mobile', 'verification_status', 'verified_at', 'updated_at'],
+        }],
+      },
+      {
+        model: Employee, as: 'assignedEmployee',
+        attributes: ['id', 'employee_code'],
+        include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name'] }],
+      },
+      {
+        model: ClientPlanRequest, as: 'upgradedFrom',
+        attributes: ['id', 'request_number', 'plan_name', 'plan_slug', 'deal_amount', 'daily_amount'],
+      },
+      {
+        model: ClientPlanRequest, as: 'upgradedTo',
+        attributes: ['id', 'request_number', 'plan_name', 'plan_slug', 'deal_amount', 'daily_amount', 'status', 'payment_status', 'upgraded_at'],
+      },
+    ]
+
+    const requestOrder = [
+      [
+        sequelize.literal(
+          "CASE WHEN ClientPlanRequest.payment_status = 'failed' OR ClientPlanRequest.status = 'cancelled' THEN 2 WHEN ClientPlanRequest.payment_status = 'pending' THEN 0 ELSE 1 END"
+        ),
+        'ASC',
       ],
-      limit:   pageSize,
-      offset,
-      order:   [
-        [
-          sequelize.literal(
-            "CASE WHEN ClientPlanRequest.payment_status = 'failed' OR ClientPlanRequest.status = 'cancelled' THEN 2 WHEN ClientPlanRequest.payment_status = 'pending' THEN 0 ELSE 1 END"
-          ),
-          'ASC',
-        ],
-        ['created_at', 'DESC'],
-      ],
-    })
+      ['created_at', 'DESC'],
+    ]
+
+    let count = 0
+    let totalClients = null
+    let rows = []
+
+    if (isGrouped) {
+      // Paginate by client so a client's added and upgraded plans are never split across pages
+      const metaRows = await ClientPlanRequest.findAll({
+        where,
+        attributes: ['client_id', 'payment_status', 'status', 'created_at'],
+        raw: true,
+      })
+      count = metaRows.length
+      const clientMap = new Map()
+      for (const m of metaRows) {
+        if (!m.client_id) continue
+        const rank = (m.payment_status === 'failed' || m.status === 'cancelled')
+          ? 2
+          : (m.payment_status === 'pending' ? 0 : 1)
+        const ts = m.created_at ? new Date(m.created_at).getTime() : 0
+        const prev = clientMap.get(m.client_id)
+        if (!prev) {
+          clientMap.set(m.client_id, { clientId: m.client_id, rank, latestTs: ts })
+        } else {
+          if (rank < prev.rank) prev.rank = rank
+          if (ts > prev.latestTs) prev.latestTs = ts
+        }
+      }
+      const orderedClients = [...clientMap.values()].sort((a, b) => {
+        if (a.rank !== b.rank) return a.rank - b.rank
+        return b.latestTs - a.latestTs
+      })
+      totalClients = orderedClients.length
+      const pageClientIds = orderedClients.slice(offset, offset + pageSize).map(c => c.clientId)
+      if (pageClientIds.length > 0) {
+        rows = await ClientPlanRequest.findAll({
+          where: { ...where, client_id: { [Op.in]: pageClientIds } },
+          include: requestIncludes,
+          order: requestOrder,
+        })
+      }
+    } else {
+      const result = await ClientPlanRequest.findAndCountAll({
+        where,
+        include: requestIncludes,
+        limit:   pageSize,
+        offset,
+        order:   requestOrder,
+      })
+      count = result.count
+      rows = result.rows
+    }
 
     const clientIds = [...new Set(rows.map(r => r.client_id).filter(Boolean))]
     const [allClientPlans, allDailyCredits] = clientIds.length
@@ -366,7 +415,13 @@ exports.listPlanRequests = async (req, res, next) => {
             createdAt: r.created_at,
           }
         }),
-        pagination: { page, pageSize, total: count, pages: Math.ceil(count / pageSize) },
+        pagination: {
+          page,
+          pageSize,
+          total: count,
+          totalClients: isGrouped ? totalClients : undefined,
+          pages: Math.ceil((isGrouped ? totalClients : count) / pageSize) || 1,
+        },
       },
     })
   } catch (err) {
@@ -751,6 +806,98 @@ async function findClientByUser(user) {
   if (phone) conds.push({ mobile: phone })
   if (!conds.length) return null
   return Client.findOne({ where: { [Op.or]: conds } })
+}
+
+// ── Client: Add a new plan request under own existing profile (same or different plan) ──
+exports.clientCreatePlanRequest = async (req, res, next) => {
+  const t = await sequelize.transaction()
+  try {
+    const client = await findClientByUser(req.user)
+    if (!client) {
+      await t.rollback()
+      return res.status(404).json({ success: false, message: 'Client profile not found' })
+    }
+
+    const planSlug = String(req.body?.planSlug || '').trim()
+    if (!planSlug) {
+      await t.rollback()
+      return res.status(422).json({ success: false, message: 'planSlug is required' })
+    }
+
+    const plan = await Plan.findOne({
+      where: { slug: planSlug, is_active: true },
+      transaction: t,
+    })
+    if (!plan) {
+      await t.rollback()
+      return res.status(404).json({ success: false, message: 'Selected plan not found or inactive.' })
+    }
+
+    let requestNumber = generateRequestNumber()
+    let existing = await ClientPlanRequest.findOne({ where: { request_number: requestNumber }, transaction: t })
+    while (existing) {
+      requestNumber = generateRequestNumber()
+      existing = await ClientPlanRequest.findOne({ where: { request_number: requestNumber }, transaction: t })
+    }
+
+    const cleanTxId = req.body?.transactionId?.trim() || null
+    const cleanNotes = req.body?.notes?.trim() || null
+    const dealPaise = Number(plan.deal_amount_paise || 0) || null
+    const dailyPaise = Number(plan.associated_value_paise || 0) || null
+
+    const planRequest = await ClientPlanRequest.create({
+      request_number:       requestNumber,
+      client_id:            client.id,
+      assigned_employee_id: null,
+      plan_slug:            plan.slug,
+      plan_name:            plan.name,
+      deal_amount:          dealPaise,
+      daily_amount:         dailyPaise,
+      transaction_id:       cleanTxId,
+      payment_notes:        cleanNotes,
+      payment_status:       'pending',
+      status:               'pending',
+    }, { transaction: t })
+
+    await t.commit()
+
+    await audit({
+      actorUserId: req.userId,
+      action:      'PLAN_REQUEST_CREATED',
+      entityType:  'client_plan_request',
+      entityId:    planRequest.id,
+      metadata:    {
+        clientId:      client.id,
+        planSlug:      plan.slug,
+        planName:      plan.name,
+        requestNumber,
+        transactionId: cleanTxId,
+        source:        'client_dashboard',
+      },
+      req,
+    })
+
+    res.status(201).json({
+      success: true,
+      message: `Plan request ${planRequest.request_number} added for ${plan.name}. It will activate once payment is verified.`,
+      data: {
+        requestId:     planRequest.id,
+        requestNumber: planRequest.request_number,
+        planSlug:      planRequest.plan_slug,
+        planName:      planRequest.plan_name,
+        dealAmount:    dealPaise,
+        dailyAmount:   dailyPaise,
+        transactionId: planRequest.transaction_id,
+        paymentStatus: planRequest.payment_status,
+        status:        planRequest.status,
+      },
+    })
+  } catch (err) {
+    if (t && !t.finished) {
+      try { await t.rollback() } catch { /* ignore */ }
+    }
+    next(err)
+  }
 }
 
 // ── Client: Request upgrade of own active plan ────────────────────────────────

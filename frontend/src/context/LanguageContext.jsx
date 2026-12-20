@@ -74,6 +74,9 @@ export const TRANSLATIONS = {
     plans_daily_label:'Daily:',
     plans_weekly_label:'Weekly:',
     plans_monthly_label:'Monthly:',
+    plans_base_amount_label: 'Plan Amount:',
+    plans_gst_label: 'GST (18%):',
+    plans_total_payable_label: 'Total Payable (Incl. GST):',
     plans_explore_all:'Explore All Investment Plans',
     plans_loading:    'Loading plans from database…',
 
@@ -200,6 +203,9 @@ export const TRANSLATIONS = {
     plans_daily_label:'दैनिक पेआउट:',
     plans_weekly_label:'साप्ताहिक:',
     plans_monthly_label:'मासिक:',
+    plans_base_amount_label: 'प्लान राशि:',
+    plans_gst_label: 'GST (18%):',
+    plans_total_payable_label: 'कुल देय (GST सहित):',
     plans_explore_all:'सभी निवेश प्लान्स देखें',
     plans_loading:    'डेटाबेस से प्लान्स लोड हो रहे हैं…',
 

@@ -1,22 +1,6 @@
 'use strict'
-
-const NSE_HOLIDAYS_2026 = {
-  '2026-01-26': 'Republic Day',
-  '2026-03-03': 'Holi',
-  '2026-03-26': 'Shri Ram Navami',
-  '2026-03-31': 'Shri Mahavir Jayanti',
-  '2026-04-03': 'Good Friday',
-  '2026-04-14': 'Dr. Baba Saheb Ambedkar Jayanti',
-  '2026-05-01': 'Maharashtra Day',
-  '2026-05-28': 'Bakri Id',
-  '2026-06-26': 'Muharram',
-  '2026-09-14': 'Ganesh Chaturthi',
-  '2026-10-02': 'Mahatma Gandhi Jayanti',
-  '2026-10-20': 'Dussehra',
-  '2026-11-10': 'Diwali-Balipratipada',
-  '2026-11-24': 'Prakash Gurpurb Sri Guru Nanak Dev',
-  '2026-12-25': 'Christmas',
-}
+const { MarketHoliday } = require('../models/index')
+const { getHolidaysMap, getHolidayForDate, NSE_HOLIDAYS_2026 } = require('../utils/marketHolidays')
 
 const CACHE_TTL_MS = 2000
 let cachedData = null
@@ -42,9 +26,10 @@ function getISTParts(date = new Date()) {
   return { ist, isoDate, day, hour, minute, timeInMinutes, timeFormatted }
 }
 
-function computeMarketStatus(regularPeriod = null) {
+function computeMarketStatus(regularPeriod = null, holidaysMap = null) {
   const { isoDate, day, timeInMinutes, timeFormatted } = getISTParts()
-  const holidayName = NSE_HOLIDAYS_2026[isoDate]
+  const holidayObj = getHolidayForDate(isoDate, holidaysMap)
+  const holidayName = holidayObj?.nameEn || null
 
   let isOpen = false
   let statusText = 'Market Closed'
@@ -163,12 +148,15 @@ exports.getLiveIndices = async (_req, res) => {
   })
 
   const now = Date.now()
+  let holidaysMap = null
+  try { holidaysMap = await getHolidaysMap() } catch { /* non-fatal */ }
+
   if (cachedData && now - cachedAt < CACHE_TTL_MS) {
     return res.json({
       success: true,
       data: {
         ...cachedData,
-        marketStatus: computeMarketStatus(cachedData._regularPeriod),
+        marketStatus: computeMarketStatus(cachedData._regularPeriod, holidaysMap),
       },
     })
   }
@@ -180,7 +168,7 @@ exports.getLiveIndices = async (_req, res) => {
     ])
 
     const regularPeriod = niftyRaw.regularPeriod || bankNiftyRaw.regularPeriod
-    const marketStatus = computeMarketStatus(regularPeriod)
+    const marketStatus = computeMarketStatus(regularPeriod, holidaysMap)
 
     const { regularPeriod: _rp1, ...nifty } = niftyRaw
     const { regularPeriod: _rp2, ...bankNifty } = bankNiftyRaw
@@ -211,7 +199,7 @@ exports.getLiveIndices = async (_req, res) => {
         data: {
           source: 'cached',
           fetchedAt: cachedData.fetchedAt,
-          marketStatus: computeMarketStatus(cachedData._regularPeriod),
+          marketStatus: computeMarketStatus(cachedData._regularPeriod, holidaysMap),
           nifty: cachedData.nifty,
           bankNifty: cachedData.bankNifty,
         },
@@ -223,9 +211,61 @@ exports.getLiveIndices = async (_req, res) => {
       message: 'Live market feed temporarily unavailable',
       data: {
         source: 'unavailable',
-        marketStatus: computeMarketStatus(null),
+        marketStatus: computeMarketStatus(null, holidaysMap),
       },
     })
+  }
+}
+
+exports.listHolidays = async (_req, res, next) => {
+  try {
+    const map = await getHolidaysMap()
+    const holidays = [...map.values()].sort((a, b) => String(a.date).localeCompare(String(b.date)))
+    res.json({ success: true, data: { holidays } })
+  } catch (err) {
+    next(err)
+  }
+}
+
+exports.createHoliday = async (req, res, next) => {
+  try {
+    const { holidayDate, nameEn, nameHi } = req.body
+    if (!holidayDate || !/^\d{4}-\d{2}-\d{2}$/.test(String(holidayDate))) {
+      return res.status(422).json({ success: false, message: 'holidayDate must be YYYY-MM-DD' })
+    }
+    if (!String(nameEn || '').trim()) {
+      return res.status(422).json({ success: false, message: 'Holiday name (English) is required' })
+    }
+    const existing = await MarketHoliday.findOne({ where: { holiday_date: holidayDate } })
+    if (existing) {
+      await existing.update({
+        name_en: String(nameEn).trim(),
+        name_hi: nameHi ? String(nameHi).trim() : null,
+        is_active: true,
+      })
+      return res.json({ success: true, message: 'Market holiday updated', data: { holiday: existing } })
+    }
+    const row = await MarketHoliday.create({
+      holiday_date: holidayDate,
+      name_en: String(nameEn).trim(),
+      name_hi: nameHi ? String(nameHi).trim() : null,
+      is_active: true,
+      created_by_user_id: req.userId || null,
+    })
+    res.status(201).json({ success: true, message: 'Market holiday added', data: { holiday: row } })
+  } catch (err) {
+    next(err)
+  }
+}
+
+exports.deleteHoliday = async (req, res, next) => {
+  try {
+    const row = await MarketHoliday.findByPk(req.params.id)
+    if (!row) return res.status(404).json({ success: false, message: 'Custom holiday not found' })
+    await row.destroy()
+    res.json({ success: true, message: 'Market holiday removed' })
+  } catch (err) {
+    next(err)
   }
 }
 

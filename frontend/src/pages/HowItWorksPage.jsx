@@ -6,6 +6,7 @@ import {
   Phone, Mail, ChevronDown, CheckCircle2, Calendar, FileText, Landmark
 } from 'lucide-react'
 import Button from '../components/ui/Button.jsx'
+import FaqSection from '../components/FaqSection.jsx'
 
 const WHATSAPP_URL = 'https://wa.me/919022487800'
 const TELEGRAM_URL = 'https://t.me/Javitritradingservice'
@@ -47,52 +48,6 @@ const STEPS = [
     note: null,
   },
 ]
-
-const FAQS = [
-  {
-    q: 'How does the Monday to Friday trading schedule work?',
-    a: 'All our investment plans and educational programs strictly mirror the National Stock Exchange of India (NSE) and Bombay Stock Exchange (BSE) trading calendars. Active trading sessions take place Monday through Friday (5 days per week, averaging ~22 trading days per month). Saturdays, Sundays, and official national exchange holidays are non-trading days where markets remain closed.',
-  },
-  {
-    q: 'Are the proposed daily figures in the plans guaranteed?',
-    a: 'No. All proposed daily figures are illustrative, educational projections. They are not guaranteed returns or fixed income promises. Stock markets involve financial risk, and actual results depend on market conditions, risk management, and formal contractual covenants.',
-  },
-  {
-    q: 'What is the required documentation for client KYC verification?',
-    a: 'Every client must provide a valid government-issued Aadhaar card (both front and back), PAN card, cancelled cheque or bank passbook copy showing IFSC and account number, and verified contact information to fulfill statutory compliance under Indian laws.',
-  },
-  {
-    q: 'How are daily Monday-to-Friday payouts tracked and credited?',
-    a: 'Daily payouts are logged in the secure corporate administration portal. Clients receive verified statement receipts, payout reconciliations, and direct bank transfer references for complete financial auditing.',
-  },
-  {
-    q: 'What legal documentation is provided upon registration?',
-    a: 'Every registered client receives a formal corporate service agreement executed under the authority of JAVITRI TRADING SERVICE PRIVATE LIMITED, complete with CIN, GSTIN, registered office address, and authorized executive seal.',
-  },
-]
-
-function FaqItem({ q, a }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="rounded-2xl border border-[#e2e8f0] bg-white overflow-hidden transition-all shadow-xs">
-      <button
-        onClick={() => setOpen(!open)}
-        className="w-full px-6 py-4 flex items-center justify-between text-left hover:bg-[#f8fafc] transition-colors cursor-pointer"
-      >
-        <span className="text-base font-bold text-[#0f172a]">{q}</span>
-        <ChevronDown
-          className="h-5 w-5 text-[#64748b] transition-transform duration-200 shrink-0 ml-4"
-          style={{ transform: open ? 'rotate(180deg)' : 'none' }}
-        />
-      </button>
-      {open && (
-        <div className="px-6 pb-5 pt-1 text-sm text-[#475569] leading-relaxed border-t border-[#f1f5f9]">
-          {a}
-        </div>
-      )}
-    </div>
-  )
-}
 
 export default function HowItWorksPage() {
   return (
@@ -173,43 +128,8 @@ export default function HowItWorksPage() {
         </div>
       </section>
 
-      {/* Interactive FAQs */}
-      <section className="py-16 bg-[#f8fafc] border-t border-[#e2e8f0]">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-10">
-            <span className="text-xs font-bold uppercase tracking-wider text-[#059669]">Frequently Asked Questions</span>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-[#0f172a] mt-1">Operational &amp; Schedule Details</h2>
-          </div>
-
-          <div className="space-y-4">
-            {FAQS.map(({ q, a }) => (
-              <FaqItem key={q} q={q} a={a} />
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Bottom CTA */}
-      <section className="py-16 bg-white border-t border-[#e2e8f0]">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-6">
-          <h2 className="text-3xl font-extrabold text-[#0f172a]">Have Further Questions?</h2>
-          <p className="text-base text-[#475569] max-w-xl mx-auto leading-relaxed">
-            Our compliance desk is available Monday to Friday from 09:00 to 18:00 IST to assist you with registration queries.
-          </p>
-          <div className="flex flex-col sm:flex-row gap-3 justify-center">
-            <Link to="/contact">
-              <Button size="lg" variant="primary">
-                Contact Advisory Team <ArrowRight className="h-4 w-4" />
-              </Button>
-            </Link>
-            <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer">
-              <Button size="lg" variant="secondary" className="text-[#059669] border-[#bbf7d0]">
-                <MessageSquare className="h-4 w-4 text-[#059669]" /> WhatsApp Support Desk
-              </Button>
-            </a>
-          </div>
-        </div>
-      </section>
+      {/* Interactive Bilingual FAQs */}
+      <FaqSection id="faq" compactHeader />
 
     </div>
   )
