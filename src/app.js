@@ -93,9 +93,11 @@ app.use(hpp())
 app.use(sanitize)
 
 // ── Rate limiters ─────────────────────────────────────────────────────────────
+const isProd = process.env.NODE_ENV === 'production'
+
 const globalLimiter = rateLimit({
   windowMs:         15 * 60 * 1000,
-  max:              process.env.NODE_ENV === 'test' ? 10000 : 200,
+  max:              isProd ? 1500 : 10000,
   standardHeaders:  true,
   legacyHeaders:    false,
   message:          { success: false, message: 'Too many requests, please try again later' },
@@ -103,7 +105,7 @@ const globalLimiter = rateLimit({
 
 const authLimiter = rateLimit({
   windowMs:         15 * 60 * 1000,
-  max:              process.env.NODE_ENV === 'test' ? 10000 : 10,
+  max:              isProd ? 20 : 1000,
   standardHeaders:  true,
   legacyHeaders:    false,
   message:          { success: false, message: 'Too many login attempts. Please try again in 15 minutes.' },
@@ -111,12 +113,18 @@ const authLimiter = rateLimit({
 
 const marketLimiter = rateLimit({
   windowMs:        15 * 60 * 1000,
-  max:             process.env.NODE_ENV === 'test' ? 10000 : 5000,
+  max:             isProd ? 5000 : 10000,
   standardHeaders: true,
   legacyHeaders:   false,
   message:         { success: false, message: 'Too many market feed requests' },
 })
 
+app.use('/api/', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private')
+  res.setHeader('Pragma', 'no-cache')
+  res.setHeader('Expires', '0')
+  next()
+})
 app.use('/api/v1/market',            marketLimiter, marketRoutes)
 app.use('/api/', globalLimiter)
 app.use('/api/v1/auth/login',    authLimiter)

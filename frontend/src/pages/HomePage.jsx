@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { useLang } from '../context/LanguageContext.jsx'
 import { useMarket } from '../context/MarketContext.jsx'
+import { useTrading } from '../context/TradingContext.jsx'
 import PlanEnquiryModal from '../components/PlanEnquiryModal.jsx'
 import FaqSection from '../components/FaqSection.jsx'
 import {
@@ -103,6 +104,7 @@ const REVIEW_THEMES = [
 export default function HomePage() {
   const { t, lang } = useLang()
   const { marketStatus, nifty, bankNifty, dataSource, lastUpdated } = useMarket()
+  const { gstSettings, setGstSettings } = useTrading()
   const [searchParams] = useSearchParams()
   const urlReferralCode = (searchParams.get('ref') || '').trim().toUpperCase()
   const [modalOpen, setModalOpen]         = useState(Boolean(urlReferralCode))
@@ -124,6 +126,7 @@ export default function HomePage() {
     setLoadingPlans(true)
     api.plans.list()
       .then(res => {
+        if (res.data?.gstSettings) setGstSettings(res.data.gstSettings)
         const apiPlans = res.data?.plans || []
         if (Array.isArray(apiPlans) && apiPlans.length > 0) {
           const formatted = apiPlans.map((ap, i) => {
@@ -443,7 +446,7 @@ export default function HomePage() {
                 const daily = Number(plan.proposedDailyINR || plan.associatedValueINR || 0)
                 const monthlyEst = daily * 22
                 const weeklyEst = daily * 5
-                const gst = calculatePlanGst(plan.dealAmountINR)
+                const gst = calculatePlanGst(plan.dealAmountINR, gstSettings)
                 const featuresList = parseFeatures(plan.features)
 
                 return (
@@ -466,18 +469,33 @@ export default function HomePage() {
                         )}
                       </div>
 
-                      {/* 18% GST Calculation Section */}
+                      {/* Dynamic GST Calculation Section */}
                       <div className="my-3 p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/80 space-y-1.5 text-xs">
                         <div className="flex justify-between items-center">
                           <span className="text-[#475569] font-medium">{t('plans_base_amount_label')}</span>
                           <span className="font-bold text-[#0b1e3f]">{gst.baseFormatted}</span>
                         </div>
-                        <div className="flex justify-between items-center">
-                          <span className="text-[#92400e] font-semibold">+ {t('plans_gst_label')}</span>
+                        <div className="flex justify-between items-center gap-1">
+                          <span className="text-[#92400e] font-semibold">
+                            {gst.isGstApplicable
+                              ? `+ GST (${gst.gstRatePercent}%):`
+                              : (lang === 'hi' ? '+ GST (अभी लागू नहीं):' : '+ GST (0%):')}
+                          </span>
                           <span className="font-extrabold text-[#b45309]">{gst.gstFormatted}</span>
                         </div>
+                        {!gst.isGstApplicable && gst.gstEnabled && gst.gstEffectiveDateLabel && (
+                          <p className="text-[10px] font-semibold text-[#64748b]">
+                            {lang === 'hi'
+                              ? `* ${gst.configuredGstRatePercent}% GST ${gst.gstEffectiveDateLabel} से लागू होगा`
+                              : `* ${gst.configuredGstRatePercent}% GST applicable from ${gst.gstEffectiveDateLabel}`}
+                          </p>
+                        )}
                         <div className="flex justify-between items-center pt-1.5 border-t border-amber-200">
-                          <span className="text-[#0b1e3f] font-extrabold">{t('plans_total_payable_label')}</span>
+                          <span className="text-[#0b1e3f] font-extrabold">
+                            {gst.isGstApplicable
+                              ? t('plans_total_payable_label')
+                              : (lang === 'hi' ? 'कुल देय राशि:' : 'Total Payable:')}
+                          </span>
                           <span className="font-black text-[#059669] text-sm">{gst.totalPayableFormatted}</span>
                         </div>
                       </div>

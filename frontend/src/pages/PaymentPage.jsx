@@ -373,7 +373,7 @@ export default function PaymentPage() {
                     <span className="text-[#0f172a] font-medium">₹{((dealData.baseAmount || 0) - (dealData.discount || 0) + (dealData.platformFee || 0)).toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between text-[#64748b]">
-                    <span>GST (18%)</span>
+                    <span>{dealData.isGstApplicable ? `GST (${dealData.gstRatePercent ?? 18}%)` : 'GST (0%)'}</span>
                     <span className="text-[#0f172a] font-medium">₹{(dealData.gst || 0).toFixed(2)}</span>
                   </div>
                 </div>

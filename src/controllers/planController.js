@@ -1,5 +1,7 @@
 'use strict'
 const { Plan, ClientPlanRequest } = require('../models/index')
+const { getGstSettings, updateGstSettings } = require('../utils/gstSettings')
+const { audit } = require('../utils/auditLogger')
 
 // ── Get all active plans (public) ─────────────────────────────────────────────
 
@@ -7,14 +9,17 @@ exports.getPlans = async (req, res, next) => {
   try {
     // Only return plans that are active AND have compliance_status = 'approved'
     // This prevents draft/non-compliant plans from being exposed to clients
-    const plans = await Plan.findAll({
-      where: {
-        is_active: true,
-        compliance_status: 'approved',
-      },
-      order:   [['sort_order', 'ASC']],
-      attributes: { exclude: ['created_at', 'updated_at'] },
-    })
+    const [plans, gstSettings] = await Promise.all([
+      Plan.findAll({
+        where: {
+          is_active: true,
+          compliance_status: 'approved',
+        },
+        order:   [['sort_order', 'ASC']],
+        attributes: { exclude: ['created_at', 'updated_at'] },
+      }),
+      getGstSettings(),
+    ])
 
     const formatted = plans.map(p => ({
       id:                   p.id,
@@ -28,8 +33,8 @@ exports.getPlans = async (req, res, next) => {
       color:                p.color,
       features:             p.features,
       notIncluded:          p.not_included,
-      // Javitri deal fields — only included if associated_value_type is configured
-      dealAmountINR:        p.deal_amount_paise ? p.deal_amount_paise / 100 : null,
+      // Javitri deal fields — fallback to price_paise if deal_amount_paise not explicitly set
+      dealAmountINR:        Number(p.deal_amount_paise || p.price_paise || 0) ? Number(p.deal_amount_paise || p.price_paise) / 100 : null,
       // IMPORTANT: associated_value is only shown if type is configured (not 'not_configured')
       associatedValueINR:   (p.associated_value_type && p.associated_value_type !== 'not_configured')
         ? p.associated_value_paise / 100 : null,
@@ -40,7 +45,49 @@ exports.getPlans = async (req, res, next) => {
       referralBonusPaise:   p.referral_bonus_paise ? Number(p.referral_bonus_paise) : 0,
     }))
 
-    res.json({ success: true, data: { plans: formatted } })
+    res.json({ success: true, data: { plans: formatted, gstSettings } })
+  } catch (err) {
+    next(err)
+  }
+}
+
+exports.getGstSettingsPublic = async (_req, res, next) => {
+  try {
+    const gstSettings = await getGstSettings()
+    res.json({ success: true, data: { gstSettings } })
+  } catch (err) {
+    next(err)
+  }
+}
+
+exports.updateGstSettingsAdmin = async (req, res, next) => {
+  try {
+    const { gstEnabled, gstEffectiveFrom, gstRatePercent } = req.body || {}
+    const gstSettings = await updateGstSettings({
+      gstEnabled,
+      gstEffectiveFrom,
+      gstRatePercent,
+      actorUserId: req.userId,
+    })
+
+    await audit({
+      actorUserId: req.userId,
+      action:      'GST_SETTINGS_UPDATED',
+      entityType:  'app_setting',
+      entityId:    null,
+      metadata:    gstSettings,
+      req,
+    })
+
+    res.json({
+      success: true,
+      message: gstSettings.isGstApplicable
+        ? `GST (${gstSettings.effectiveGstPercent}%) is now active for clients.`
+        : (gstSettings.gstEnabled && gstSettings.gstEffectiveFrom
+            ? `GST (${gstSettings.gstRatePercent}%) scheduled to start from ${gstSettings.gstEffectiveFrom}.`
+            : 'GST collection is currently disabled (0%).'),
+      data: { gstSettings },
+    })
   } catch (err) {
     next(err)
   }
@@ -71,11 +118,13 @@ exports.createPlan = async (req, res, next) => {
       ? Math.round(Number(referralBonusINR) * 100)
       : null
 
+    const dealPaiseVal = Math.round(Number(req.body.dealAmountINR || priceINR) * 100)
     const plan = await Plan.create({
       slug,
       name,
       tagline,
       price_paise:          Math.round(priceINR * 100),
+      deal_amount_paise:    dealPaiseVal,
       platform_fee_paise:   Math.round((platformFeeINR || 0) * 100),
       billing_cycle:        billingCycle || 'monthly',
       badge,

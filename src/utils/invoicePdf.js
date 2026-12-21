@@ -82,14 +82,18 @@ function calculateInvoiceAmounts({
   invoiceType = 'non_gst',
   taxMode = 'exclusive',
   gstSupplyType = 'intra_state',
+  gstRatePercent = 18,
 }) {
   const numericAmt = Number(amountINR)
   if (!Number.isFinite(numericAmt) || numericAmt <= 0) {
     throw new Error('Valid positive amount in INR is required')
   }
   const enteredPaise = Math.round(numericAmt * 100)
+  const cleanRatePct = Number.isFinite(Number(gstRatePercent)) && Number(gstRatePercent) >= 0
+    ? Number(gstRatePercent)
+    : 18
 
-  if (invoiceType !== 'gst') {
+  if (invoiceType !== 'gst' || cleanRatePct <= 0) {
     return {
       baseAmountPaise: enteredPaise,
       cgstPaise: 0,
@@ -103,10 +107,10 @@ function calculateInvoiceAmounts({
   let totalTaxPaise = 0
 
   if (taxMode === 'inclusive') {
-    baseAmountPaise = Math.round((enteredPaise * 100) / 118)
+    baseAmountPaise = Math.round((enteredPaise * 100) / (100 + cleanRatePct))
     totalTaxPaise = enteredPaise - baseAmountPaise
   } else {
-    totalTaxPaise = Math.round(baseAmountPaise * 0.18)
+    totalTaxPaise = Math.round(baseAmountPaise * (cleanRatePct / 100))
   }
 
   let cgstPaise = 0
@@ -187,6 +191,11 @@ function buildInvoicePdfBuffer(invoice) {
       const isGst = invoice.invoice_type === 'gst'
       const isInterState = Number(invoice.igst_paise || 0) > 0 || invoice.gst_supply_type === 'inter_state'
       const totalTaxPaise = Number(invoice.cgst_paise || 0) + Number(invoice.sgst_paise || 0) + Number(invoice.igst_paise || 0)
+      const basePaiseNum = Number(invoice.base_amount_paise || 0)
+      const gstRatePct = isGst && basePaiseNum > 0 && totalTaxPaise > 0
+        ? Math.round((totalTaxPaise * 1000) / basePaiseNum) / 10
+        : 18
+      const halfRatePct = +(gstRatePct / 2).toFixed(2)
       const displayCgstPaise = isInterState
         ? (Number(invoice.cgst_paise || 0) > 0 ? Number(invoice.cgst_paise) : Math.floor(totalTaxPaise / 2))
         : Number(invoice.cgst_paise || 0)
@@ -339,7 +348,7 @@ function buildInvoicePdfBuffer(invoice) {
         [
           'Tax Category',
           isGst
-            ? `18% GST (${invoice.tax_mode === 'inclusive' ? 'Inclusive' : 'Exclusive'})`
+            ? `${gstRatePct}% GST (${invoice.tax_mode === 'inclusive' ? 'Inclusive' : 'Exclusive'})`
             : 'Non-GST Investment Receipt',
         ],
         ['Supplier State', `${COMPANY.state} (Code: ${COMPANY.stateCode})`],
@@ -448,8 +457,8 @@ function buildInvoicePdfBuffer(invoice) {
         doc.fillColor(navy).font('Helvetica-Bold').fontSize(6.9)
         doc.text('SAC', px + 6, leftY + 5.5, { width: 38 })
         doc.text('TAXABLE', px + 44, leftY + 5.5, { width: 64, align: 'right' })
-        doc.text('CGST (9%)', px + 110, leftY + 5.5, { width: 58, align: 'right' })
-        doc.text(isInterState ? 'IGST (9%)' : 'SGST (9%)', px + 170, leftY + 5.5, { width: 58, align: 'right' })
+        doc.text(`CGST (${halfRatePct}%)`, px + 110, leftY + 5.5, { width: 58, align: 'right' })
+        doc.text(isInterState ? `IGST (${halfRatePct}%)` : `SGST (${halfRatePct}%)`, px + 170, leftY + 5.5, { width: 58, align: 'right' })
         doc.text('TOTAL TAX', px + 230, leftY + 5.5, { width: leftColW - 236, align: 'right' })
 
         const rY = leftY + taxHdrH
@@ -510,8 +519,8 @@ function buildInvoicePdfBuffer(invoice) {
         [isGst ? 'Taxable Amount' : 'Subtotal', fmtRs(invoice.base_amount_paise)],
       ]
       if (isGst) {
-        sumRows.push(['CGST @ 9%', fmtRs(displayCgstPaise)])
-        sumRows.push([isInterState ? 'IGST @ 9%' : 'SGST @ 9%', fmtRs(displaySgstOrIgstPaise)])
+        sumRows.push([`CGST @ ${halfRatePct}%`, fmtRs(displayCgstPaise)])
+        sumRows.push([isInterState ? `IGST @ ${halfRatePct}%` : `SGST @ ${halfRatePct}%`, fmtRs(displaySgstOrIgstPaise)])
       }
       sumRows.push(['Round Off', 'Rs. 0.00'])
 

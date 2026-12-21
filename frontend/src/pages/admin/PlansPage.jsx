@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react'
-import { RefreshCw, AlertTriangle, CheckCircle2, Edit2, ShieldCheck, Tag } from 'lucide-react'
+import { RefreshCw, AlertTriangle, CheckCircle2, Edit2, ShieldCheck, Tag, Receipt, Calendar } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import { api } from '../../utils/api.js'
 import { useTrading } from '../../context/TradingContext.jsx'
+import { getISTDateISOClient, formatGstDateLabel } from '../../utils/tradingCalculations.js'
 
 const VALUE_TYPE_LABELS = {
   not_configured:        { label: 'Not Configured', color: 'red' },
@@ -18,22 +19,72 @@ const fmt = (paise) => paise != null
   : '—'
 
 export default function AdminPlansPage() {
-  const { token } = useTrading()
+  const { token, gstSettings, setGstSettings } = useTrading()
   const [plans, setPlans]       = useState([])
   const [loading, setLoading]   = useState(true)
   const [editing, setEditing]   = useState(null)
   const [saving, setSaving]     = useState(false)
 
+  const getInitialMode = (s) => {
+    if (!s || s.gstEnabled === false) return 'disabled'
+    return s.isGstApplicable || !s.gstEffectiveFrom ? 'active' : 'scheduled'
+  }
+
+  // Dynamic GST configuration state
+  const [gstMode, setGstMode] = useState(() => getInitialMode(gstSettings))
+  const [gstEffectiveFrom, setGstEffectiveFrom] = useState(gstSettings?.gstEffectiveFrom || '2027-01-01')
+  const [gstRatePercent, setGstRatePercent] = useState(String(gstSettings?.gstRatePercent ?? 18))
+  const [savingGst, setSavingGst] = useState(false)
+  const [gstMsg, setGstMsg] = useState('')
+
+  const syncLocalGstState = (s) => {
+    if (!s) return
+    setGstSettings(s)
+    setGstMode(getInitialMode(s))
+    setGstEffectiveFrom(s.gstEffectiveFrom || '')
+    setGstRatePercent(String(s.gstRatePercent ?? 18))
+  }
+
   const fetchPlans = async () => {
     setLoading(true)
     try {
-      const res = await api.admin.plans.listAll(token)
+      const [res, gstRes] = await Promise.all([
+        api.admin.plans.listAll(token),
+        api.admin.plans.getGstSettings(token).catch(() => null),
+      ])
       setPlans(res.data.plans || [])
+      if (gstRes?.data?.gstSettings) {
+        syncLocalGstState(gstRes.data.gstSettings)
+      }
     } catch { /* handled */ }
     finally { setLoading(false) }
   }
 
   useEffect(() => { fetchPlans() }, [])
+
+  const saveGstConfig = async (overrides = {}) => {
+    setSavingGst(true)
+    setGstMsg('')
+    try {
+      const nextMode = overrides.mode || gstMode
+      const payload = {
+        gstEnabled: overrides.gstEnabled !== undefined ? overrides.gstEnabled : nextMode !== 'disabled',
+        gstEffectiveFrom: overrides.gstEffectiveFrom !== undefined
+          ? overrides.gstEffectiveFrom
+          : (nextMode === 'scheduled' ? (gstEffectiveFrom || '2027-01-01') : null),
+        gstRatePercent: overrides.gstRatePercent !== undefined ? Number(overrides.gstRatePercent) : Number(gstRatePercent || 0),
+      }
+      const res = await api.admin.plans.updateGstSettings(payload, token)
+      if (res?.data?.gstSettings) {
+        syncLocalGstState(res.data.gstSettings)
+      }
+      setGstMsg(res?.message || 'GST settings saved successfully.')
+    } catch (err) {
+      alert(err?.message || 'Failed to save GST settings')
+    } finally {
+      setSavingGst(false)
+    }
+  }
 
   const handleSave = async () => {
     if (!editing) return
@@ -77,12 +128,134 @@ export default function AdminPlansPage() {
         <div>
           <h1 className="text-2xl font-extrabold text-[#0f172a] tracking-tight">Investment Plans Configuration</h1>
           <p className="text-sm text-[#64748b] font-medium mt-1">
-            Configure investment plans, per-plan referral rewards, fee parameters, and statutory risk disclosures
+            Configure investment plans, per-plan referral rewards, dynamic GST schedule, and statutory risk disclosures
           </p>
         </div>
         <Button variant="secondary" size="md" onClick={fetchPlans}>
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
         </Button>
+      </div>
+
+      {/* Dynamic GST Billing Configuration */}
+      <div className="bg-white border-2 border-amber-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 pb-3 border-b border-[#f1f5f9]">
+          <div className="flex items-start gap-3">
+            <div className="h-10 w-10 rounded-xl bg-[#0b1e3f] text-[#f3d476] flex items-center justify-center shrink-0">
+              <Receipt className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-extrabold text-[#0b1e3f]">Dynamic GST Billing Control</h2>
+                <Badge color={gstSettings?.isGstApplicable ? 'emerald' : gstSettings?.gstEnabled ? 'amber' : 'gray'}>
+                  {gstSettings?.isGstApplicable
+                    ? `Active Now (${gstSettings.effectiveGstPercent}% GST Charged)`
+                    : gstSettings?.gstEnabled && gstSettings?.gstEffectiveFrom
+                      ? `Scheduled (${gstSettings.gstRatePercent}% from ${formatGstDateLabel(gstSettings.gstEffectiveFrom)})`
+                      : 'GST Disabled (0%)'}
+                </Badge>
+              </div>
+              <p className="text-xs text-[#64748b] mt-0.5">
+                Control exactly when GST starts applying to client plan payments &amp; upgrades. Until that date (or while disabled), clients pay Base Amount with 0% GST.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={savingGst}
+              onClick={() => saveGstConfig({ mode: 'active', gstEnabled: true, gstEffectiveFrom: null })}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 !text-white cursor-pointer disabled:opacity-50"
+            >
+              Turn GST ON Now
+            </button>
+            <button
+              type="button"
+              disabled={savingGst}
+              onClick={() => saveGstConfig({ mode: 'scheduled', gstEnabled: true, gstEffectiveFrom: '2027-01-01' })}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-[#92400e] border border-amber-300 cursor-pointer disabled:opacity-50"
+            >
+              Schedule 1 Jan 2027
+            </button>
+            <button
+              type="button"
+              disabled={savingGst}
+              onClick={() => saveGstConfig({ mode: 'disabled', gstEnabled: false, gstEffectiveFrom: null })}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-[#475569] border border-slate-300 cursor-pointer disabled:opacity-50"
+            >
+              Turn GST OFF
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 items-end">
+          <div>
+            <label className="block text-xs font-bold text-[#0f172a] uppercase tracking-wider mb-1.5">
+              GST Mode
+            </label>
+            <select
+              value={gstMode}
+              onChange={e => {
+                const next = e.target.value
+                setGstMode(next)
+                if (next === 'scheduled' && !gstEffectiveFrom) {
+                  setGstEffectiveFrom('2027-01-01')
+                }
+              }}
+              className="w-full px-3.5 py-2.5 bg-white border border-[#cbd5e1] rounded-xl text-xs font-bold text-[#0f172a]"
+            >
+              <option value="active">GST ON Now (Active Immediately)</option>
+              <option value="scheduled">GST Scheduled (From Date)</option>
+              <option value="disabled">GST OFF (0% Non-GST)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-[#0f172a] uppercase tracking-wider mb-1.5">
+              Effective From Date (IST)
+            </label>
+            <div className="relative">
+              <Calendar className="h-3.5 w-3.5 text-[#64748b] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="date"
+                value={gstMode === 'scheduled' ? gstEffectiveFrom : ''}
+                onChange={e => setGstEffectiveFrom(e.target.value)}
+                disabled={gstMode !== 'scheduled'}
+                className="w-full pl-9 pr-3 py-2.5 bg-white border border-[#cbd5e1] rounded-xl text-xs font-bold text-[#0f172a] disabled:bg-slate-100 disabled:text-[#64748b]"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-[#0f172a] uppercase tracking-wider mb-1.5">
+              GST Rate (%)
+            </label>
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="0.5"
+              value={gstRatePercent}
+              onChange={e => setGstRatePercent(e.target.value)}
+              className="w-full px-3.5 py-2.5 bg-white border border-[#cbd5e1] rounded-xl text-xs font-bold text-[#0f172a]"
+            />
+          </div>
+
+          <div>
+            <Button
+              size="md"
+              loading={savingGst}
+              onClick={() => saveGstConfig()}
+              className="w-full justify-center"
+            >
+              <CheckCircle2 className="h-4 w-4" /> Save GST Settings
+            </Button>
+          </div>
+        </div>
+
+        {gstMsg && (
+          <p className="text-xs font-bold text-[#059669]">{gstMsg}</p>
+        )}
       </div>
 
       <div className="space-y-4">

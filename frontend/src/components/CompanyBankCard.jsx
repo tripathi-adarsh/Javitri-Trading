@@ -46,9 +46,9 @@ export default function CompanyBankCard({ amountLabel = '', planName = '', clien
     clientName ? `Name: ${clientName}` : null,
     planName ? `Plan: ${planName}` : null,
     gstBreakdown ? `Plan Amount: ${gstBreakdown.baseFormatted}` : null,
-    gstBreakdown ? `GST (18%): ${gstBreakdown.gstFormatted}` : null,
+    gstBreakdown?.isGstApplicable ? `GST (${gstBreakdown.gstRatePercent}%): ${gstBreakdown.gstFormatted}` : null,
     gstBreakdown
-      ? `Total Payable (Incl. GST): ${gstBreakdown.totalPayableFormatted}`
+      ? `Total Payable${gstBreakdown.isGstApplicable ? ` (Incl. ${gstBreakdown.gstRatePercent}% GST)` : ''}: ${gstBreakdown.totalPayableFormatted}`
       : (amountLabel ? `Amount: ${amountLabel}` : null),
     'Please find my payment screenshot attached for verification.',
   ].filter(Boolean).join('\n')
@@ -80,7 +80,12 @@ export default function CompanyBankCard({ amountLabel = '', planName = '', clien
             Plan: <strong className="text-[#0b1e3f]">{gstBreakdown.baseFormatted}</strong>
           </span>
           <span className="text-[#92400e] font-bold">
-            + 18% GST: <strong className="text-[#b45309]">{gstBreakdown.gstFormatted}</strong>
+            {gstBreakdown.isGstApplicable
+              ? `+ ${gstBreakdown.gstRatePercent}% GST: `
+              : (gstBreakdown.gstEnabled && gstBreakdown.gstEffectiveDateLabel
+                  ? `GST ₹0 (from ${gstBreakdown.gstEffectiveDateLabel}): `
+                  : 'GST (0%): ')}
+            <strong className="text-[#b45309]">{gstBreakdown.gstFormatted}</strong>
           </span>
           <span className="text-[#0b1e3f] font-extrabold">
             Total Payable: <strong className="text-[#059669]">{gstBreakdown.totalPayableFormatted}</strong>
@@ -217,9 +222,9 @@ export default function CompanyBankCard({ amountLabel = '', planName = '', clien
                 <p className="text-xs font-extrabold text-[#0b1e3f]">
                   Payable Amount: <span className="text-[#059669]">{amountLabel}</span>
                 </p>
-                {gstBreakdown && (
+                {gstBreakdown && gstBreakdown.isGstApplicable && (
                   <p className="text-[11px] text-[#64748b] font-semibold">
-                    ({gstBreakdown.baseFormatted} + 18% GST {gstBreakdown.gstFormatted})
+                    ({gstBreakdown.baseFormatted} + {gstBreakdown.gstRatePercent}% GST {gstBreakdown.gstFormatted})
                   </p>
                 )}
               </div>

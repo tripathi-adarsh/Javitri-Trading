@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react'
 import { api } from '../utils/api.js'
+import { resolveEffectiveGstConfig, setGlobalGstConfig } from '../utils/tradingCalculations.js'
 
 const TradingContext = createContext(null)
 
@@ -109,6 +110,28 @@ export function TradingProvider({ children }) {
   const [dealData, setDealData]         = useState(null)   // server-side calculated amounts
   const [orderData, setOrderData]       = useState(null)   // created order + Razorpay order ID
   const [consentGiven, setConsentGiven] = useState(false)  // T&C + Privacy accepted
+  const [gstSettings, setGstSettingsState] = useState(() => resolveEffectiveGstConfig())
+
+  const updateGstSettingsState = useCallback((cfg) => {
+    if (!cfg) return
+    setGlobalGstConfig(cfg)
+    setGstSettingsState(resolveEffectiveGstConfig(cfg))
+  }, [])
+
+  const refreshGstSettings = useCallback(async () => {
+    try {
+      const res = await api.public.gstSettings()
+      if (res?.data?.gstSettings) {
+        updateGstSettingsState(res.data.gstSettings)
+      }
+    } catch {
+      // Keep current/default GST config on transient network error
+    }
+  }, [updateGstSettingsState])
+
+  useEffect(() => {
+    refreshGstSettings()
+  }, [refreshGstSettings])
 
   return (
     <TradingContext.Provider value={{
@@ -123,6 +146,10 @@ export function TradingProvider({ children }) {
       dealData, setDealData,
       orderData, setOrderData,
       consentGiven, setConsentGiven,
+      // dynamic GST config
+      gstSettings,
+      setGstSettings: updateGstSettingsState,
+      refreshGstSettings,
     }}>
       {children}
     </TradingContext.Provider>

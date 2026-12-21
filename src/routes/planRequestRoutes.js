@@ -54,6 +54,7 @@ router.patch('/:id/payment', authenticate, requireEmployee, [
   body('paymentStatus').isIn(['success', 'failed', 'pending']),
   body('paymentAmount').optional().isInt({ min: 0 }),
   body('transactionId').optional().trim().isLength({ max: 200 }),
+  body('taxType').optional({ nullable: true }).isIn(['gst', 'non_gst']),
 ], validate, ctrl.markPayment)
 
 // POST /api/v1/plan-requests/:id/upgrade — employee/admin creates or activates plan upgrade

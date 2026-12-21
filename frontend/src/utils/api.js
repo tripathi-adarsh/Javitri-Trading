@@ -11,6 +11,7 @@ async function request(path, options = {}) {
     const { headers: customHeaders, body, ...restOptions } = options
     res = await fetch(`${BASE}${path}`, {
       credentials: 'include',
+      cache: 'no-store',
       ...restOptions,
       headers: { 'Content-Type': 'application/json', ...customHeaders },
       body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -82,6 +83,7 @@ export const api = {
     // Get active plans
     plans:          ()      => request('/plans'),
     planBySlug:     (slug)  => request(`/plans/${slug}`),
+    gstSettings:    ()      => request('/plans/gst-settings'),
     // Validate optional referral code
     validateReferralCode: (code) => request(`/referrals/validate?code=${encodeURIComponent(code)}`),
     // Bilingual FAQs (public)
@@ -145,8 +147,10 @@ export const api = {
     },
 
     plans: {
-      listAll: (token)            => request('/plans/admin',              { headers: authHeader(token) }),
-      update:  (id, body, token)  => request(`/plans/${id}`,              { method: 'PUT', body, headers: authHeader(token) }),
+      listAll:           (token)            => request('/plans/admin',        { headers: authHeader(token) }),
+      update:            (id, body, token)  => request(`/plans/${id}`,        { method: 'PUT', body, headers: authHeader(token) }),
+      getGstSettings:    (token)            => request('/plans/gst-settings', { headers: authHeader(token) }),
+      updateGstSettings: (body, token)      => request('/plans/gst-settings', { method: 'PUT', body, headers: authHeader(token) }),
     },
 
     orders: {

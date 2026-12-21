@@ -8,6 +8,8 @@ const { syncDailyWalletPayouts, getWalletTotalsByClientIds, resolvePlanForPaymen
 const { resolveFullAccountNumber } = require('../utils/encryption')
 const { buildPayoutLedgerPdfBuffer } = require('../utils/payoutLedgerPdf')
 const { creditReferralBonusIfEligible } = require('../utils/referralService')
+const { createAutoInvoiceForPlanRequest } = require('../utils/autoInvoice')
+const { getGstSettings, computePlanGstSnapshot } = require('../utils/gstSettings')
 
 // ── Generate a unique request number (REQ-YYYYMMDD-XXXXXX) ───────────────────
 function generateRequestNumber() {
@@ -96,6 +98,17 @@ exports.createPlanRequest = async (req, res, next) => {
     }
 
     const cleanTxId = transactionId?.trim() || null
+    let resolvedDealAmount = Number(dealAmount || 0) || null
+    let resolvedDailyAmount = Number(dailyAmount || 0) || null
+    if (!resolvedDealAmount || !resolvedDailyAmount) {
+      const planRow = await Plan.findOne({ where: { slug: planSlug }, transaction: t })
+      if (planRow) {
+        if (!resolvedDealAmount) resolvedDealAmount = Number(planRow.deal_amount_paise || planRow.price_paise || 0) || null
+        if (!resolvedDailyAmount) resolvedDailyAmount = Number(planRow.associated_value_paise || 0) || null
+      }
+    }
+    const gstSettings = await getGstSettings()
+    const gstSnap = computePlanGstSnapshot(resolvedDealAmount || 0, gstSettings)
 
     const planRequest = await ClientPlanRequest.create({
       request_number:       requestNumber,
@@ -103,8 +116,13 @@ exports.createPlanRequest = async (req, res, next) => {
       assigned_employee_id: null,
       plan_slug:            planSlug,
       plan_name:            planName,
-      deal_amount:          dealAmount || null,
-      daily_amount:         dailyAmount || null,
+      deal_amount:          resolvedDealAmount,
+      daily_amount:         resolvedDailyAmount,
+      gst_applied:          gstSnap.gstApplied,
+      gst_rate_percent:     gstSnap.gstRatePercent,
+      gst_amount_paise:     gstSnap.gstAmountPaise,
+      payable_amount_paise: gstSnap.payableAmountPaise,
+      tax_type:             gstSnap.gstApplied ? 'gst' : 'non_gst',
       transaction_id:       cleanTxId,
       payment_status:       'pending',
       status:               'pending',
@@ -152,6 +170,11 @@ exports.createPlanRequest = async (req, res, next) => {
         requestNumber:      planRequest.request_number,
         transactionId:      planRequest.transaction_id,
         assignedEmployeeId: null,
+        gstApplied:         Boolean(planRequest.gst_applied),
+        gstRatePercent:     Number(planRequest.gst_rate_percent || 0),
+        gstAmountPaise:     Number(planRequest.gst_amount_paise || 0),
+        payableAmountPaise: Number(planRequest.payable_amount_paise || 0),
+        taxType:            planRequest.tax_type || (planRequest.gst_applied ? 'gst' : 'non_gst'),
         credentials: {
           email:        credentials.email,
           password:     credentials.password,
@@ -301,6 +324,7 @@ exports.listPlanRequests = async (req, res, next) => {
             attributes: [
               'id', 'client_id', 'request_number', 'plan_slug', 'plan_name',
               'deal_amount', 'daily_amount', 'payment_amount', 'upgrade_difference_amount',
+              'gst_applied', 'gst_rate_percent', 'gst_amount_paise', 'payable_amount_paise', 'tax_type',
               'payment_status', 'status', 'upgraded_from_request_id', 'upgraded_to_request_id',
               'upgraded_at', 'payment_marked_at', 'wallet_start_date', 'wallet_end_date',
               'transaction_id', 'updated_at', 'created_at',
@@ -375,6 +399,11 @@ exports.listPlanRequests = async (req, res, next) => {
             nomineeInfo,
             paymentStatus:     r.payment_status,
             paymentAmount:     r.payment_amount,
+            gstApplied:        r.gst_applied === null || r.gst_applied === undefined ? null : Boolean(r.gst_applied),
+            gstRatePercent:    r.gst_rate_percent !== null && r.gst_rate_percent !== undefined ? Number(r.gst_rate_percent) : null,
+            gstAmountPaise:    r.gst_amount_paise !== null && r.gst_amount_paise !== undefined ? Number(r.gst_amount_paise) : null,
+            payableAmountPaise: r.payable_amount_paise !== null && r.payable_amount_paise !== undefined ? Number(r.payable_amount_paise) : null,
+            taxType:           r.tax_type || (r.gst_applied === true ? 'gst' : (r.gst_applied === false ? 'non_gst' : null)),
             transactionId:     r.transaction_id,
             paymentMarkedAt:   r.payment_marked_at,
             payoutStartDate:   windowInfo?.activationDateISO || null,
@@ -554,7 +583,7 @@ async function performPlanUpgrade({
     }
 
     const oldDeal = Number(oldReq.deal_amount || 0)
-    const newDeal = Number(targetPlan.deal_amount_paise || 0)
+    const newDeal = Number(targetPlan.deal_amount_paise || targetPlan.price_paise || 0)
     if (newDeal <= oldDeal) {
       const err = new Error(`Please select a higher plan than ${oldReq.plan_name} to upgrade.`)
       err.statusCode = 422
@@ -586,9 +615,14 @@ async function performPlanUpgrade({
 
     const diffPaise = Math.max(0, newDeal - oldDeal)
     const cleanTxId = transactionId?.trim() || null
+    const upgradeGst = await getGstSettings({ now })
+    const gstSnap = computePlanGstSnapshot(diffPaise, upgradeGst)
     const resolvedPaymentAmount = paymentAmountPaise !== undefined && paymentAmountPaise !== null
       ? Number(paymentAmountPaise)
-      : (markPaymentSuccess ? diffPaise : null)
+      : (markPaymentSuccess ? gstSnap.payableAmountPaise : null)
+    const upgradeTaxType = (upgradeGst.isGstApplicable || (diffPaise > 0 && resolvedPaymentAmount && resolvedPaymentAmount > diffPaise + 100))
+      ? 'gst'
+      : 'non_gst'
 
     const newReq = await ClientPlanRequest.create({
       request_number:            requestNumber,
@@ -600,6 +634,11 @@ async function performPlanUpgrade({
       daily_amount:              Number(targetPlan.associated_value_paise || 0) || null,
       upgraded_from_request_id:  oldReq.id,
       upgrade_difference_amount: diffPaise,
+      gst_applied:               upgradeTaxType === 'gst',
+      gst_rate_percent:          upgradeTaxType === 'gst' ? (gstSnap.gstRatePercent || upgradeGst.gstRatePercent || 18) : 0,
+      gst_amount_paise:          upgradeTaxType === 'gst' ? gstSnap.gstAmountPaise : 0,
+      payable_amount_paise:      upgradeTaxType === 'gst' ? (gstSnap.payableAmountPaise || resolvedPaymentAmount || diffPaise) : diffPaise,
+      tax_type:                  upgradeTaxType,
       transaction_id:            cleanTxId,
       payment_amount:            resolvedPaymentAmount,
       payment_notes:             notes?.trim() || `Upgraded from ${oldReq.plan_name} (${oldReq.request_number})`,
@@ -615,6 +654,7 @@ async function performPlanUpgrade({
 
     await t.commit()
 
+    let autoInvoice = null
     if (markPaymentSuccess) {
       try {
         await creditReferralBonusIfEligible({
@@ -625,6 +665,25 @@ async function performPlanUpgrade({
         })
       } catch (refErr) {
         console.warn('⚠ Referral bonus trigger on plan upgrade failed:', refErr.message)
+      }
+      try {
+        const invRes = await createAutoInvoiceForPlanRequest({
+          planRequest: newReq,
+          explicitPaidPaise: paymentAmountPaise !== undefined && paymentAmountPaise !== null ? Number(paymentAmountPaise) : null,
+          actorUserId,
+          now,
+          req,
+        })
+        if (invRes?.invoice) {
+          autoInvoice = {
+            id: invRes.invoice.id,
+            invoiceNumber: invRes.invoice.invoice_number,
+            invoiceType: invRes.invoice.invoice_type,
+            created: invRes.created,
+          }
+        }
+      } catch (invErr) {
+        console.warn('⚠ Auto invoice creation on plan upgrade failed:', invErr.message)
       }
     }
 
@@ -657,7 +716,7 @@ async function performPlanUpgrade({
 // ── Mark payment status (employee/admin) ──────────────────────────────────────
 exports.markPayment = async (req, res, next) => {
   try {
-    const { paymentStatus, notes, paymentAmount, transactionId } = req.body
+    const { paymentStatus, notes, paymentAmount, transactionId, taxType } = req.body
     if (!['success', 'failed', 'pending'].includes(paymentStatus)) {
       return res.status(422).json({ success: false, message: 'paymentStatus must be success, failed, or pending' })
     }
@@ -694,8 +753,72 @@ exports.markPayment = async (req, res, next) => {
         status:            paymentStatus === 'success' ? 'active' : paymentStatus === 'failed' ? 'cancelled' : 'pending',
       }
 
-      // Store payment amount and transaction ID if provided
-      if (paymentAmount !== undefined) updateData.payment_amount = paymentAmount
+      // Store payment amount and preserve/save explicit tax_type for THIS payment without mutating from unrelated config toggles
+      if (paymentStatus === 'success') {
+        const liveGst = await getGstSettings({ now })
+        let basePaise = Number(r.upgrade_difference_amount || r.deal_amount || 0)
+        if (!basePaise && r.plan_slug) {
+          const pRow = await Plan.findOne({ where: { slug: r.plan_slug }, transaction: t })
+          if (pRow) {
+            basePaise = Number(pRow.deal_amount_paise || pRow.price_paise || 0)
+            if (!r.deal_amount && basePaise > 0) updateData.deal_amount = basePaise
+          }
+        }
+        const paidInput = (paymentAmount !== undefined && paymentAmount !== null)
+          ? Number(paymentAmount)
+          : (r.payment_amount ? Number(r.payment_amount) : null)
+
+        const requestedTaxType = (taxType === 'gst' || taxType === 'non_gst') ? taxType : null
+        const existingSavedTaxType = (r.tax_type === 'gst' || r.tax_type === 'non_gst')
+          ? r.tax_type
+          : (r.gst_applied === true ? 'gst' : (r.gst_applied === false ? 'non_gst' : null))
+
+        // Priority:
+        // 1) Paid amount strictly > base + ₹1 clearly collected GST
+        // 2) Explicit taxType selected when confirming payment
+        // 3) Plan request's own saved tax_type / gst_applied from submission time
+        // 4) Legacy row with base-only paid -> non_gst, otherwise live GST setting
+        let finalTaxType
+        if (basePaise > 0 && paidInput && paidInput > basePaise + 100) {
+          finalTaxType = 'gst'
+        } else if (requestedTaxType) {
+          finalTaxType = requestedTaxType
+        } else if (existingSavedTaxType) {
+          finalTaxType = existingSavedTaxType
+        } else if (basePaise > 0 && paidInput && paidInput <= basePaise + 100) {
+          finalTaxType = 'non_gst'
+        } else {
+          finalTaxType = liveGst.isGstApplicable ? 'gst' : 'non_gst'
+        }
+
+        const appliedRate = finalTaxType === 'gst'
+          ? (Number(r.gst_rate_percent || 0) > 0
+              ? Number(r.gst_rate_percent)
+              : (Number(liveGst.gstRatePercent || 18) > 0 ? Number(liveGst.gstRatePercent) : 18))
+          : 0
+        const computedGstPaise = finalTaxType === 'gst' && basePaise > 0
+          ? Math.round((basePaise * appliedRate) / 100)
+          : 0
+        const computedPayablePaise = finalTaxType === 'gst' && basePaise > 0
+          ? (basePaise + computedGstPaise)
+          : basePaise
+
+        updateData.tax_type = finalTaxType
+        updateData.gst_applied = finalTaxType === 'gst'
+        updateData.gst_rate_percent = appliedRate
+        updateData.gst_amount_paise = computedGstPaise
+        updateData.payable_amount_paise = computedPayablePaise || paidInput || null
+
+        if (paymentAmount !== undefined && paymentAmount !== null) {
+          updateData.payment_amount = Number(paymentAmount)
+        } else if (!r.payment_amount) {
+          updateData.payment_amount = (finalTaxType === 'gst' && r.payable_amount_paise)
+            ? Number(r.payable_amount_paise)
+            : (computedPayablePaise || basePaise || null)
+        }
+      } else if (paymentAmount !== undefined && paymentAmount !== null) {
+        updateData.payment_amount = paymentAmount
+      }
       if (transactionId !== undefined) updateData.transaction_id = transactionId || null
 
       await r.update(updateData, { transaction: t })
@@ -714,6 +837,7 @@ exports.markPayment = async (req, res, next) => {
       await t.commit()
 
       let referralCredit = null
+      let autoInvoice = null
       if (paymentStatus === 'success') {
         try {
           referralCredit = await creditReferralBonusIfEligible({
@@ -725,6 +849,28 @@ exports.markPayment = async (req, res, next) => {
         } catch (refErr) {
           console.warn('⚠ Referral bonus trigger on markPayment failed:', refErr.message)
         }
+        try {
+          const invRes = await createAutoInvoiceForPlanRequest({
+            planRequest: r,
+            explicitPaidPaise: paymentAmount !== undefined ? paymentAmount : null,
+            actorUserId: req.userId,
+            now,
+            req,
+          })
+          if (invRes?.invoice) {
+            autoInvoice = {
+              id: invRes.invoice.id,
+              invoiceNumber: invRes.invoice.invoice_number,
+              invoiceType: invRes.invoice.invoice_type,
+              created: invRes.created,
+            }
+            if (paymentAmount === undefined && !r.payment_amount && invRes.invoice.total_amount_paise) {
+              await r.update({ payment_amount: invRes.invoice.total_amount_paise })
+            }
+          }
+        } catch (invErr) {
+          console.warn('⚠ Auto invoice creation on markPayment failed:', invErr.message)
+        }
       }
 
       await audit({
@@ -732,14 +878,14 @@ exports.markPayment = async (req, res, next) => {
         action:      `PLAN_PAYMENT_${paymentStatus.toUpperCase()}`,
         entityType:  'client_plan_request',
         entityId:    r.id,
-        metadata:    { planSlug: r.plan_slug, clientId: r.client_id, notes, paymentAmount, transactionId },
+        metadata:    { planSlug: r.plan_slug, clientId: r.client_id, notes, paymentAmount, transactionId, autoInvoice },
         req,
       })
 
       res.json({
         success: true,
         message: `Payment marked as ${paymentStatus}`,
-        data: { paymentStatus, referralCredited: Boolean(referralCredit?.credited) },
+        data: { paymentStatus, referralCredited: Boolean(referralCredit?.credited), autoInvoice },
       })
     } catch (innerErr) {
       if (!t.finished) await t.rollback()
@@ -842,8 +988,10 @@ exports.clientCreatePlanRequest = async (req, res, next) => {
 
     const cleanTxId = req.body?.transactionId?.trim() || null
     const cleanNotes = req.body?.notes?.trim() || null
-    const dealPaise = Number(plan.deal_amount_paise || 0) || null
+    const dealPaise = Number(plan.deal_amount_paise || plan.price_paise || 0) || null
     const dailyPaise = Number(plan.associated_value_paise || 0) || null
+    const gstSettings = await getGstSettings()
+    const gstSnap = computePlanGstSnapshot(dealPaise || 0, gstSettings)
 
     const planRequest = await ClientPlanRequest.create({
       request_number:       requestNumber,
@@ -853,6 +1001,11 @@ exports.clientCreatePlanRequest = async (req, res, next) => {
       plan_name:            plan.name,
       deal_amount:          dealPaise,
       daily_amount:         dailyPaise,
+      gst_applied:          gstSnap.gstApplied,
+      gst_rate_percent:     gstSnap.gstRatePercent,
+      gst_amount_paise:     gstSnap.gstAmountPaise,
+      payable_amount_paise: gstSnap.payableAmountPaise,
+      tax_type:             gstSnap.gstApplied ? 'gst' : 'non_gst',
       transaction_id:       cleanTxId,
       payment_notes:        cleanNotes,
       payment_status:       'pending',
@@ -885,9 +1038,14 @@ exports.clientCreatePlanRequest = async (req, res, next) => {
         requestNumber: planRequest.request_number,
         planSlug:      planRequest.plan_slug,
         planName:      planRequest.plan_name,
-        dealAmount:    dealPaise,
-        dailyAmount:   dailyPaise,
-        transactionId: planRequest.transaction_id,
+        dealAmount:         dealPaise,
+        dailyAmount:        dailyPaise,
+        gstApplied:         Boolean(planRequest.gst_applied),
+        gstRatePercent:     Number(planRequest.gst_rate_percent || 0),
+        gstAmountPaise:     Number(planRequest.gst_amount_paise || 0),
+        payableAmountPaise: Number(planRequest.payable_amount_paise || 0),
+        taxType:            planRequest.tax_type || (planRequest.gst_applied ? 'gst' : 'non_gst'),
+        transactionId:      planRequest.transaction_id,
         paymentStatus: planRequest.payment_status,
         status:        planRequest.status,
       },
@@ -930,9 +1088,15 @@ exports.clientUpgradePlanRequest = async (req, res, next) => {
       data: {
         requestId:     newReq.id,
         requestNumber: newReq.request_number,
-        planSlug:      newReq.plan_slug,
-        planName:      newReq.plan_name,
-        transactionId: newReq.transaction_id,
+        planSlug:               newReq.plan_slug,
+        planName:               newReq.plan_name,
+        upgradeDifferencePaise: Number(newReq.upgrade_difference_amount || 0),
+        gstApplied:             Boolean(newReq.gst_applied),
+        gstRatePercent:         Number(newReq.gst_rate_percent || 0),
+        gstAmountPaise:         Number(newReq.gst_amount_paise || 0),
+        payableAmountPaise:     Number(newReq.payable_amount_paise || 0),
+        taxType:                newReq.tax_type || (newReq.gst_applied ? 'gst' : 'non_gst'),
+        transactionId:          newReq.transaction_id,
       },
     })
   } catch (err) {

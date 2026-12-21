@@ -51,7 +51,7 @@ export function PlanRequestPdf({ data }) {
   if (!data) return null
 
   const dealAmt  = Number(data.plan?.dealAmountINR || 0)
-  const gstInfo  = calculatePlanGst(dealAmt)
+  const gstInfo  = calculatePlanGst(dealAmt, data.gstConfig || null)
   const dailyAmt = Number(data.plan?.proposedDailyINR || 0)
   const weeklyAmt  = dailyAmt * 5
   const monthlyAmt = dailyAmt * 22
@@ -233,11 +233,15 @@ export function PlanRequestPdf({ data }) {
                 <strong style={{ color: dark }}>{gstInfo.baseFormatted}</strong>
               </div>
               <div>
-                <span style={{ color: '#92400e', fontWeight: '700' }}>+ GST (18%): </span>
+                <span style={{ color: '#92400e', fontWeight: '700' }}>
+                  {gstInfo.isGstApplicable ? `+ GST (${gstInfo.gstRatePercent}%): ` : '+ GST (0%): '}
+                </span>
                 <strong style={{ color: '#b45309' }}>{gstInfo.gstFormatted}</strong>
               </div>
               <div>
-                <span style={{ color: navy, fontWeight: '800' }}>Total Payable (Incl. 18% GST): </span>
+                <span style={{ color: navy, fontWeight: '800' }}>
+                  {gstInfo.isGstApplicable ? `Total Payable (Incl. ${gstInfo.gstRatePercent}% GST): ` : 'Total Payable: '}
+                </span>
                 <strong style={{ color: '#059669', fontSize: '12px', fontWeight: '900' }}>{gstInfo.totalPayableFormatted}</strong>
               </div>
             </div>

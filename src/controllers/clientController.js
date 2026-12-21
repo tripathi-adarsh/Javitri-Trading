@@ -10,6 +10,7 @@ const { ensureClientUserAccount, generateClientPassword } = require('../utils/cl
 const { syncDailyWalletPayouts, getReservedAmountsByClientIds, getWalletTotalsByClientIds, getNextWalletScheduleInfo, getPlanWindow, buildPlanWindowContext } = require('../utils/walletService')
 const { generateUniqueReferralCode, ensureClientReferralCode, findReferrerByCode, creditReferralBonusIfEligible } = require('../utils/referralService')
 const { isEmailConfigured, getEmailConfig, sendClientWelcomeEmail } = require('../utils/emailService')
+const { getGstSettings, computePlanGstSnapshot } = require('../utils/gstSettings')
 
 /**
  * Generate a human-readable registration ID.
@@ -241,14 +242,23 @@ exports.registerClient = async (req, res, next) => {
       }
 
       // Round-robin assignment is already done above — re-use same employee
+      const dealPaise = req.body.intendedDealAmount ? Math.round(Number(req.body.intendedDealAmount) * 100) : null
+      const dailyPaise = req.body.intendedDailyAmount ? Math.round(Number(req.body.intendedDailyAmount) * 100) : null
+      const gstSnap = computePlanGstSnapshot(dealPaise || 0, await getGstSettings())
+
       createdPlanRequest = await ClientPlanRequest.create({
         request_number:       genReqNum(),
         client_id:            client.id,
         assigned_employee_id: employeeId,
         plan_slug:            req.body.selectedPlanSlug,
         plan_name:            req.body.selectedPlanName || req.body.selectedPlanSlug,
-        deal_amount:          req.body.intendedDealAmount ? Math.round(Number(req.body.intendedDealAmount) * 100) : null,
-        daily_amount:         req.body.intendedDailyAmount ? Math.round(Number(req.body.intendedDailyAmount) * 100) : null,
+        deal_amount:          dealPaise,
+        daily_amount:         dailyPaise,
+        gst_applied:          gstSnap.gstApplied,
+        gst_rate_percent:     gstSnap.gstRatePercent,
+        gst_amount_paise:     gstSnap.gstAmountPaise,
+        payable_amount_paise: gstSnap.payableAmountPaise,
+        tax_type:             gstSnap.gstApplied ? 'gst' : 'non_gst',
         transaction_id:       req.body.transactionId?.trim() || null,
         payment_status:       'pending',
         status:               'pending',
@@ -282,9 +292,14 @@ exports.registerClient = async (req, res, next) => {
         referralCode:    client.referral_code,
         clientId:        client.id,
         status:          client.status,
-        requestId:       createdPlanRequest?.id || null,
-        requestNumber:   createdPlanRequest?.request_number || null,
-        transactionId:   createdPlanRequest?.transaction_id || null,
+        requestId:          createdPlanRequest?.id || null,
+        requestNumber:      createdPlanRequest?.request_number || null,
+        transactionId:      createdPlanRequest?.transaction_id || null,
+        gstApplied:         createdPlanRequest ? Boolean(createdPlanRequest.gst_applied) : null,
+        gstRatePercent:     createdPlanRequest ? Number(createdPlanRequest.gst_rate_percent || 0) : null,
+        gstAmountPaise:     createdPlanRequest ? Number(createdPlanRequest.gst_amount_paise || 0) : null,
+        payableAmountPaise: createdPlanRequest ? Number(createdPlanRequest.payable_amount_paise || 0) : null,
+        taxType:            createdPlanRequest ? (createdPlanRequest.tax_type || (createdPlanRequest.gst_applied ? 'gst' : 'non_gst')) : null,
         credentials: {
           email:        credentials.email,
           password:     credentials.password,
@@ -735,6 +750,11 @@ exports.getClient = async (req, res, next) => {
         dailyAmountPaise:        Number(pr.daily_amount || 0),
         paymentStatus:           pr.payment_status,
         paymentAmountPaise:      Number(pr.payment_amount || 0),
+        gstApplied:              pr.gst_applied === null || pr.gst_applied === undefined ? null : Boolean(pr.gst_applied),
+        gstRatePercent:          pr.gst_rate_percent !== null && pr.gst_rate_percent !== undefined ? Number(pr.gst_rate_percent) : null,
+        gstAmountPaise:          pr.gst_amount_paise !== null && pr.gst_amount_paise !== undefined ? Number(pr.gst_amount_paise) : null,
+        payableAmountPaise:      pr.payable_amount_paise !== null && pr.payable_amount_paise !== undefined ? Number(pr.payable_amount_paise) : null,
+        taxType:                 pr.tax_type || (pr.gst_applied === true ? 'gst' : (pr.gst_applied === false ? 'non_gst' : null)),
         transactionId:           pr.transaction_id,
         paymentMarkedAt:         pr.payment_marked_at,
         payoutStartDate:         windowInfo?.activationDateISO || null,

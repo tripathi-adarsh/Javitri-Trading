@@ -5,6 +5,7 @@ import Badge from '../../components/ui/Badge.jsx'
 import CompanyBankCard from '../../components/CompanyBankCard.jsx'
 import { api } from '../../utils/api.js'
 import { useTrading } from '../../context/TradingContext.jsx'
+import { calculatePlanGst } from '../../utils/tradingCalculations.js'
 
 const PAY_COLOR = { pending: 'amber', success: 'emerald', failed: 'red' }
 const STATUS_COLOR = { pending: 'amber', active: 'emerald', completed: 'blue', cancelled: 'red' }
@@ -29,6 +30,7 @@ function fmtDate(iso) {
 
 /* ── Upgrade Plan Modal (Employee / Admin) ── */
 function UpgradePlanModal({ request, token, onClose, onUpgraded }) {
+  const { gstSettings, setGstSettings } = useTrading()
   const [plans, setPlans]               = useState([])
   const [loadingPlans, setLoadingPlans] = useState(true)
   const [targetSlug, setTargetSlug]     = useState('')
@@ -48,6 +50,8 @@ function UpgradePlanModal({ request, token, onClose, onUpgraded }) {
     api.plans.list()
       .then(res => {
         if (!active) return
+        const latestGst = res?.data?.gstSettings || gstSettings
+        if (res?.data?.gstSettings) setGstSettings(res.data.gstSettings)
         const raw = res?.data?.plans || []
         const higher = raw
           .map(p => ({
@@ -62,7 +66,7 @@ function UpgradePlanModal({ request, token, onClose, onUpgraded }) {
         if (higher.length > 0) {
           setTargetSlug(higher[0].slug)
           const diffINR = Math.round((higher[0].dealPaise - currentDealPaise) / 100)
-          setPayAmountINR(String(diffINR))
+          setPayAmountINR(String(calculatePlanGst(diffINR, latestGst).totalPayable))
         }
       })
       .catch(() => setErr('Failed to load plans'))
@@ -72,12 +76,14 @@ function UpgradePlanModal({ request, token, onClose, onUpgraded }) {
 
   const selectedTarget = plans.find(p => p.slug === targetSlug) || null
   const diffPaise = selectedTarget ? Math.max(0, selectedTarget.dealPaise - currentDealPaise) : 0
+  const upgradeGst = calculatePlanGst(diffPaise / 100, gstSettings)
 
   const handlePlanChange = (slug) => {
     setTargetSlug(slug)
     const found = plans.find(p => p.slug === slug)
     if (found) {
-      setPayAmountINR(String(Math.round((found.dealPaise - currentDealPaise) / 100)))
+      const diffINR = Math.round((found.dealPaise - currentDealPaise) / 100)
+      setPayAmountINR(String(calculatePlanGst(diffINR, gstSettings).totalPayable))
     }
   }
 
@@ -163,8 +169,20 @@ function UpgradePlanModal({ request, token, onClose, onUpgraded }) {
                     <span className="font-extrabold text-[#0b1e3f]">{fmt(selectedTarget.dealPaise)} ({fmt(selectedTarget.dailyPaise)}/day)</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[#1d4ed8] font-bold">Upgrade Difference</span>
-                    <span className="font-black text-[#1d4ed8]">{fmt(diffPaise)}</span>
+                    <span className="text-[#475569] font-semibold">Upgrade Difference (Base)</span>
+                    <span className="font-bold text-[#0b1e3f]">{upgradeGst.baseFormatted}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#92400e] font-semibold">
+                      {upgradeGst.isGstApplicable ? `GST (${upgradeGst.gstRatePercent}%)` : 'Tax Status'}
+                    </span>
+                    <span className="font-bold text-[#92400e]">
+                      {upgradeGst.isGstApplicable ? upgradeGst.gstFormatted : 'Non-GST (₹0)'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between pt-1 border-t border-blue-200">
+                    <span className="text-[#1d4ed8] font-bold">Total Upgrade Payable</span>
+                    <span className="font-black text-[#1d4ed8]">{upgradeGst.totalPayableFormatted}</span>
                   </div>
                 </div>
               )}
@@ -180,9 +198,10 @@ function UpgradePlanModal({ request, token, onClose, onUpgraded }) {
                 {showBank && (
                   <div className="mt-2">
                     <CompanyBankCard
-                      amountLabel={fmt(diffPaise)}
+                      amountLabel={upgradeGst.totalPayableFormatted}
                       planName={`${selectedTarget?.name || ''} (Upgrade)`}
                       clientName={request.clientName}
+                      gstBreakdown={upgradeGst}
                     />
                   </div>
                 )}
@@ -343,17 +362,64 @@ function groupRequestsByClient(rows = []) {
 
 /* ── Single plan entry inside a client's grouped section ── */
 function PlanEntryCard({ r, token, onUpdate, isAdmin, employees = [], planLabel = null }) {
-  const [marking,     setMarking]     = useState(false)
-  const [empId,       setEmpId]       = useState(r.assignedEmployeeId || '')
-  const [assigning,   setAssigning]   = useState(false)
-  const [payNotes,    setPayNotes]    = useState('')
-  const [payAmount,   setPayAmount]   = useState(
-    r.upgradeDifferenceAmount
-      ? Math.round(Number(r.upgradeDifferenceAmount) / 100)
-      : (r.dealAmount ? Math.round(Number(r.dealAmount) / 100) : '')
-  )
-  const [txId,        setTxId]        = useState(r.transactionId || '')
-  const [showUpgrade, setShowUpgrade] = useState(false)
+  const { gstSettings } = useTrading()
+  const baseInr = r.upgradeDifferenceAmount
+    ? Number(r.upgradeDifferenceAmount) / 100
+    : (r.dealAmount ? Number(r.dealAmount) / 100 : 0)
+  const isPaid = r.paymentStatus === 'success'
+  const savedIsGst = r.taxType ? r.taxType === 'gst' : r.gstApplied
+  const configuredRate = Number(r.gstRatePercent || 0) > 0
+    ? Number(r.gstRatePercent)
+    : (Number(gstSettings?.gstRatePercent || 18) > 0 ? Number(gstSettings.gstRatePercent) : 18)
+  const initialTaxType = isPaid
+    ? ((savedIsGst !== null && savedIsGst !== undefined) ? (savedIsGst ? 'gst' : 'non_gst') : 'non_gst')
+    : (gstSettings?.isGstApplicable
+        ? 'gst'
+        : ((savedIsGst !== null && savedIsGst !== undefined) ? (savedIsGst ? 'gst' : 'non_gst') : 'non_gst'))
+  const effectiveIsGst = initialTaxType === 'gst'
+  const effectiveGstConfig = {
+    gstEnabled: effectiveIsGst,
+    gstEffectiveFrom: null,
+    gstRatePercent: effectiveIsGst ? configuredRate : 0,
+    isGstApplicable: effectiveIsGst && configuredRate > 0,
+  }
+  const gstBreakdown = baseInr > 0 ? calculatePlanGst(baseInr, effectiveGstConfig) : null
+  const expectedPayable = isPaid && r.paymentAmount && Number(r.paymentAmount) > 0
+    ? Math.round(Number(r.paymentAmount) / 100)
+    : (gstBreakdown ? gstBreakdown.totalPayable : '')
+  const [marking,         setMarking]         = useState(false)
+  const [empId,           setEmpId]           = useState(r.assignedEmployeeId || '')
+  const [assigning,       setAssigning]       = useState(false)
+  const [payNotes,        setPayNotes]        = useState('')
+  const [selectedTaxType, setSelectedTaxType] = useState(initialTaxType)
+  const [payAmount,       setPayAmount]       = useState(expectedPayable)
+  const [txId,            setTxId]            = useState(r.transactionId || '')
+  const [showUpgrade,     setShowUpgrade]     = useState(false)
+
+  useEffect(() => {
+    setSelectedTaxType(initialTaxType)
+  }, [r.id, initialTaxType])
+
+  useEffect(() => {
+    setPayAmount(expectedPayable)
+  }, [r.id, expectedPayable])
+
+  const handleSelectTaxType = (nextType) => {
+    setSelectedTaxType(nextType)
+    if (baseInr > 0) {
+      if (nextType === 'gst') {
+        const calc = calculatePlanGst(baseInr, {
+          gstEnabled: true,
+          gstEffectiveFrom: null,
+          gstRatePercent: configuredRate,
+          isGstApplicable: true,
+        })
+        setPayAmount(calc.totalPayable)
+      } else {
+        setPayAmount(Math.round(baseInr))
+      }
+    }
+  }
 
   useEffect(() => {
     setEmpId(r.assignedEmployeeId || '')
@@ -380,6 +446,7 @@ function PlanEntryCard({ r, token, onUpdate, isAdmin, employees = [], planLabel 
         notes: payNotes,
         paymentAmount: payAmount ? Math.round(Number(payAmount) * 100) : undefined,
         transactionId: txId || undefined,
+        taxType: selectedTaxType,
       }, token)
       onUpdate()
     } catch (e) { alert(e.message) }
@@ -432,6 +499,11 @@ function PlanEntryCard({ r, token, onUpdate, isAdmin, employees = [], planLabel 
           )}
         </div>
         <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+          {gstBreakdown && (
+            <Badge color={gstBreakdown.isGstApplicable ? 'emerald' : 'gray'}>
+              {gstBreakdown.isGstApplicable ? `GST ${gstBreakdown.gstRatePercent}%` : 'Non-GST'}
+            </Badge>
+          )}
           <Badge color={STATUS_COLOR[r.status] || 'gray'}>
             {r.status === 'active' ? 'Active' : r.status}
           </Badge>
@@ -449,6 +521,17 @@ function PlanEntryCard({ r, token, onUpdate, isAdmin, employees = [], planLabel 
           <span className="text-[#64748b] font-semibold">Estimated Daily Payout</span>
           <span className="font-extrabold text-[#059669]">{fmt(r.dailyAmount)}</span>
         </div>
+        {gstBreakdown && (
+          <div className="col-span-1 sm:col-span-2 flex flex-wrap justify-between gap-2 py-0.5 border-b border-[#e2e8f0]/70">
+            <span className="text-[#64748b] font-semibold">
+              Payable ({r.upgradeDifferenceAmount ? 'Upgrade Diff' : 'Base'} {gstBreakdown.isGstApplicable ? `+ ${gstBreakdown.gstRatePercent}% GST` : '· Non-GST'})
+            </span>
+            <span className="font-extrabold text-[#1d4ed8]">
+              {fmt(expectedPayable ? Number(expectedPayable) * 100 : r.dealAmount)}
+              {gstBreakdown.isGstApplicable ? ` (Base ${gstBreakdown.baseFormatted} + GST ${gstBreakdown.gstFormatted})` : ''}
+            </span>
+          </div>
+        )}
         <div className="flex flex-wrap justify-between gap-2 py-0.5 border-b border-[#e2e8f0]/70">
           <span className="text-[#64748b] font-semibold">Date Submitted</span>
           <span className="text-[#0f172a] font-medium">
@@ -564,9 +647,35 @@ function PlanEntryCard({ r, token, onUpdate, isAdmin, employees = [], planLabel 
       {/* Payment status action */}
       {r.paymentStatus === 'pending' && (
         <div className="space-y-2.5 bg-white p-3 rounded-lg border border-amber-200">
-          <p className="text-xs font-bold uppercase tracking-wider text-[#0f172a]">
-            Update Payment Status
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-bold uppercase tracking-wider text-[#0f172a]">
+              Update Payment Status
+            </p>
+            <div className="inline-flex items-center rounded-lg border border-[#cbd5e1] bg-[#f8fafc] p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => handleSelectTaxType('gst')}
+                className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                  selectedTaxType === 'gst'
+                    ? 'bg-[#059669] !text-white shadow-2xs'
+                    : 'text-[#475569] hover:text-[#0f172a]'
+                }`}
+              >
+                GST ({configuredRate}%)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectTaxType('non_gst')}
+                className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                  selectedTaxType === 'non_gst'
+                    ? 'bg-[#0b1e3f] !text-white shadow-2xs'
+                    : 'text-[#475569] hover:text-[#0f172a]'
+                }`}
+              >
+                Non-GST
+              </button>
+            </div>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div>
               <label className="block text-[11px] font-semibold text-[#475569] mb-1">Received Amount (₹)</label>
@@ -753,9 +862,10 @@ function ClientPlanGroupCard({ group, token, onUpdate, isAdmin, employees = [] }
 
 /* ── Main Page ── */
 export default function PlanRequestsPage() {
-  const { token, user } = useTrading()
+  const { token, user, setGstSettings } = useTrading()
   const [groups,       setGroups]       = useState([])
   const [loading,      setLoading]      = useState(true)
+  const [error,        setError]        = useState('')
   const [page,         setPage]         = useState(1)
   const [totalPages,   setTotalPages]   = useState(1)
   const [total,        setTotal]        = useState(0)
@@ -766,16 +876,23 @@ export default function PlanRequestsPage() {
 
   const fetchRequests = async () => {
     setLoading(true)
+    setError('')
     try {
       const params = new URLSearchParams({ page, pageSize: 20, groupByClient: 'true' })
-      const res = await api.admin.planRequests.list(token, params.toString())
-      const rows = res.data.requests || []
+      const [res, gstRes] = await Promise.all([
+        api.admin.planRequests.list(token, params.toString()),
+        api.public.gstSettings().catch(() => null),
+      ])
+      if (gstRes?.data?.gstSettings) setGstSettings(gstRes.data.gstSettings)
+      const rows = res.data?.requests || []
       const grouped = groupRequestsByClient(rows)
       setGroups(grouped)
-      setTotalPages(res.data.pagination?.pages || 1)
-      setTotal(res.data.pagination?.total || rows.length)
-      setTotalClients(res.data.pagination?.totalClients ?? grouped.length)
-    } catch { /* handled */ }
+      setTotalPages(res.data?.pagination?.pages || 1)
+      setTotal(res.data?.pagination?.total || rows.length)
+      setTotalClients(res.data?.pagination?.totalClients ?? grouped.length)
+    } catch (err) {
+      setError(err?.message || 'Could not load plan requests. Please try refreshing.')
+    }
     finally { setLoading(false) }
   }
 
@@ -803,6 +920,12 @@ export default function PlanRequestsPage() {
       </div>
 
       {/* Content */}
+      {error && (
+        <div className="bg-red-50 border border-red-200 rounded-2xl p-4 text-xs font-bold text-red-700 flex items-center justify-between gap-3">
+          <span>{error}</span>
+          <Button variant="secondary" size="sm" onClick={fetchRequests}>Retry</Button>
+        </div>
+      )}
       {loading ? (
         <div className="space-y-3">
           {Array.from({ length: 4 }).map((_, i) => (

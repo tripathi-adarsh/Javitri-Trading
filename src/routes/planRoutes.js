@@ -8,6 +8,12 @@ const { authenticate, requireAdmin } = require('../middleware/auth')
 // GET /api/v1/plans  — public (active + approved only)
 router.get('/', ctrl.getPlans)
 
+// GET /api/v1/plans/gst-settings — public live GST configuration
+router.get('/gst-settings', ctrl.getGstSettingsPublic)
+
+// PUT /api/v1/plans/gst-settings — admin dynamic GST configuration
+router.put('/gst-settings', authenticate, requireAdmin, ctrl.updateGstSettingsAdmin)
+
 // GET /api/v1/plans/admin  — admin (all plans incl. inactive)
 router.get('/admin', authenticate, requireAdmin, ctrl.adminGetPlans)
 

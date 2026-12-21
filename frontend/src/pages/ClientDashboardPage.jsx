@@ -8,7 +8,7 @@ import {
 } from 'lucide-react'
 import Badge from '../components/ui/Badge.jsx'
 import CompanyBankCard from '../components/CompanyBankCard.jsx'
-import { calculatePlanGst } from '../utils/tradingCalculations.js'
+import { calculatePlanGst, resolveEffectiveGstConfig } from '../utils/tradingCalculations.js'
 import { api } from '../utils/api.js'
 import { useTrading } from '../context/TradingContext.jsx'
 import { getMarketStatus } from '../context/MarketContext.jsx'
@@ -56,13 +56,33 @@ function getClientPayoutWindowIST() {
   return { open: !beforeOpen && !afterCutoff, beforeOpen, afterCutoff }
 }
 
+function getPlanTaxDisplay(plan, liveGstSettings) {
+  const basePaise = Number(plan.upgradeDifferencePaise || plan.dealAmountPaise || 0)
+  const isGst = plan.taxType
+    ? plan.taxType === 'gst'
+    : (plan.gstApplied !== null && plan.gstApplied !== undefined
+        ? Boolean(plan.gstApplied)
+        : (plan.paymentStatus === 'success'
+            ? (basePaise > 0 && Number(plan.paymentAmountPaise || 0) > basePaise + 100)
+            : Boolean(liveGstSettings?.isGstApplicable)))
+
+  const rate = isGst
+    ? (Number(plan.gstRatePercent || 0) > 0 ? Number(plan.gstRatePercent) : Number(liveGstSettings?.gstRatePercent || 18))
+    : 0
+  const payablePaise = plan.payableAmountPaise > 0
+    ? Number(plan.payableAmountPaise)
+    : (isGst ? Math.round(basePaise * (1 + rate / 100)) : basePaise)
+  const paidPaise = plan.paymentAmountPaise > 0 ? Number(plan.paymentAmountPaise) : payablePaise
+  return { isGst, rate, payablePaise, paidPaise }
+}
+
 const REQ_BADGE = { pending: 'amber', approved: 'blue', paid: 'emerald', rejected: 'red' }
 const PAY_BADGE = { pending: 'amber', success: 'emerald', failed: 'red' }
 const KYC_BADGE = { not_started: 'gray', submitted: 'amber', in_review: 'blue', verified: 'emerald', rejected: 'red' }
 
 export default function ClientDashboardPage() {
   const navigate = useNavigate()
-  const { token, user, logout } = useTrading()
+  const { token, user, logout, gstSettings, setGstSettings } = useTrading()
 
   const [data, setData]       = useState(null)
   const [loading, setLoading] = useState(true)
@@ -109,6 +129,7 @@ export default function ClientDashboardPage() {
     setError('')
     try {
       const res = await api.clientPortal.profile(token)
+      if (res?.data?.gstSettings) setGstSettings(res.data.gstSettings)
       setData(res.data)
     } catch (err) {
       setError(err.message || 'Unable to load your dashboard. Please try again.')
@@ -577,7 +598,7 @@ export default function ClientDashboardPage() {
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-white text-[#0b1e3f] border border-amber-200"
                       >
                         <span>{pr.name}:</span>
-                        <span className="text-[#b45309]">₹{Number(pr.referralBonusINR).toLocaleString('en-IN')}</span>
+                        <span className="text-[#b45309]">₹{Number(pr.referralBonusINR).toLocaleString('en-IN')} per client</span>
                       </span>
                     ))}
                   </div>
@@ -1124,6 +1145,32 @@ export default function ClientDashboardPage() {
                                   Upgrade Difference: {fmtINR(plan.upgradeDifferencePaise)}
                                 </p>
                               )}
+                              {(() => {
+                                const tax = getPlanTaxDisplay(plan, gstSettings)
+                                if (!plan.dealAmountPaise && !plan.taxType && plan.gstApplied === null) return null
+                                return (
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
+                                    <span className={`px-2 py-0.5 rounded-full font-bold border ${
+                                      tax.isGst
+                                        ? 'bg-emerald-50 text-[#065f46] border-emerald-200'
+                                        : 'bg-slate-50 text-[#475569] border-[#cbd5e1]'
+                                    }`}>
+                                      {tax.isGst ? `GST (${tax.rate}%)` : 'Non-GST'}
+                                    </span>
+                                    {plan.paymentStatus === 'pending' && (
+                                      <span className="text-[#0b1e3f] font-bold">
+                                        Payable: {fmtINR(tax.payablePaise)}
+                                      </span>
+                                    )}
+                                    {plan.paymentStatus === 'success' && tax.paidPaise > 0 && (
+                                      <span className="text-[#475569] font-semibold">
+                                        Paid: <strong className="text-[#0b1e3f]">{fmtINR(tax.paidPaise)}</strong>
+                                        {tax.isGst ? ` (Incl. ${tax.rate}% GST)` : ' (No GST)'}
+                                      </span>
+                                    )}
+                                  </div>
+                                )
+                              })()}
                               {plan.payoutStartDate && plan.payoutEndDate && (
                                 <p className="text-[11px] text-[#64748b] mt-0.5">
                                   Start: <strong className="text-[#0b1e3f]">{fmtDate(plan.payoutStartDate)}</strong>
@@ -1171,7 +1218,23 @@ export default function ClientDashboardPage() {
                               </button>
 
                               {utrEditPlanId === plan.id && (() => {
-                                const pendingGst = calculatePlanGst(Number(plan.upgradeDifferencePaise || plan.dealAmountPaise || 0) / 100)
+                                const pendingIsGst = plan.taxType === 'gst'
+                                  ? true
+                                  : (plan.taxType === 'non_gst'
+                                      ? false
+                                      : (plan.gstApplied !== null && plan.gstApplied !== undefined ? Boolean(plan.gstApplied) : null))
+                                const pendingRate = pendingIsGst
+                                  ? (Number(plan.gstRatePercent || 0) > 0 ? Number(plan.gstRatePercent) : Number(gstSettings?.gstRatePercent || 18))
+                                  : 0
+                                const planEffectiveGst = pendingIsGst !== null
+                                  ? {
+                                      gstEnabled: pendingIsGst,
+                                      gstEffectiveFrom: null,
+                                      gstRatePercent: pendingRate,
+                                      isGstApplicable: pendingIsGst && pendingRate > 0,
+                                    }
+                                  : gstSettings
+                                const pendingGst = calculatePlanGst(Number(plan.upgradeDifferencePaise || plan.dealAmountPaise || 0) / 100, planEffectiveGst)
                                 return (
                                 <div className="space-y-3 pt-1">
                                   <CompanyBankCard
@@ -1413,6 +1476,8 @@ function ClientMarketClosureModal({ notice, onClose }) {
 }
 
 function ClientAddPlanModal({ client, existingPlans = [], token, onClose, onAdded }) {
+  const { gstSettings, setGstSettings } = useTrading()
+  const [modalGst, setModalGst]     = useState(() => resolveEffectiveGstConfig(gstSettings))
   const [plans, setPlans]           = useState([])
   const [loading, setLoading]       = useState(true)
   const [selectedSlug, setSelectedSlug] = useState('')
@@ -1435,6 +1500,10 @@ function ClientAddPlanModal({ client, existingPlans = [], token, onClose, onAdde
     api.plans.list()
       .then(res => {
         if (!active) return
+        if (res?.data?.gstSettings) {
+          setGstSettings(res.data.gstSettings)
+          setModalGst(resolveEffectiveGstConfig(res.data.gstSettings))
+        }
         const raw = res?.data?.plans || []
         const formatted = raw
           .map(p => ({
@@ -1460,7 +1529,7 @@ function ClientAddPlanModal({ client, existingPlans = [], token, onClose, onAdde
   }, {})
 
   const selectedPlan = plans.find(p => p.slug === selectedSlug) || null
-  const planGst = calculatePlanGst((selectedPlan?.dealPaise || 0) / 100)
+  const planGst = calculatePlanGst((selectedPlan?.dealPaise || 0) / 100, modalGst)
   const primaryBank = (client?.bankAccounts || []).find(b => b.isPrimary) || client?.bankAccounts?.[0] || null
   const addressLabel = [client?.city, client?.state, client?.postalCode].filter(Boolean).join(', ')
 
@@ -1497,9 +1566,18 @@ function ClientAddPlanModal({ client, existingPlans = [], token, onClose, onAdde
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#e2e8f0] bg-white shrink-0">
           <div>
-            <h3 id="client-add-plan-title" className="text-base font-black text-[#0b1e3f] flex items-center gap-2">
-              <Plus className="h-4 w-4 text-[#1d4ed8]" /> Add New Plan
-            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 id="client-add-plan-title" className="text-base font-black text-[#0b1e3f] flex items-center gap-2">
+                <Plus className="h-4 w-4 text-[#1d4ed8]" /> Add New Plan
+              </h3>
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                modalGst.isGstApplicable
+                  ? 'bg-emerald-50 text-[#065f46] border-emerald-200'
+                  : 'bg-slate-50 text-[#475569] border-[#cbd5e1]'
+              }`}>
+                {modalGst.isGstApplicable ? `GST ${modalGst.gstRatePercent}% Active` : 'Non-GST (0%)'}
+              </span>
+            </div>
             <p className="text-xs text-[#64748b]">
               {client?.fullName || 'Client'}
               {client?.registrationId ? ` · ${client.registrationId}` : ''}
@@ -1595,11 +1673,19 @@ function ClientAddPlanModal({ client, existingPlans = [], token, onClose, onAdde
                     <span className="font-bold text-[#0b1e3f]">{planGst.baseFormatted}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[#92400e] font-semibold">+ GST (18%)</span>
+                    <span className="text-[#92400e] font-semibold">
+                      {planGst.isGstApplicable
+                        ? `+ GST (${planGst.gstRatePercent}%)`
+                        : (planGst.gstEnabled && planGst.gstEffectiveDateLabel
+                            ? `+ GST (0% · from ${planGst.gstEffectiveDateLabel})`
+                            : '+ GST (0%)')}
+                    </span>
                     <span className="font-extrabold text-[#b45309]">{planGst.gstFormatted}</span>
                   </div>
                   <div className="flex justify-between pt-1 border-t border-blue-200">
-                    <span className="text-[#1d4ed8] font-bold">Total Payable (Incl. 18% GST)</span>
+                    <span className="text-[#1d4ed8] font-bold">
+                      {planGst.isGstApplicable ? `Total Payable (Incl. ${planGst.gstRatePercent}% GST)` : 'Total Payable'}
+                    </span>
                     <span className="font-black text-[#059669]">{planGst.totalPayableFormatted}</span>
                   </div>
                 </div>
@@ -1665,6 +1751,8 @@ function ClientAddPlanModal({ client, existingPlans = [], token, onClose, onAdde
 }
 
 function ClientUpgradeModal({ currentPlan, clientName, token, onClose, onUpgraded }) {
+  const { gstSettings, setGstSettings } = useTrading()
+  const [modalGst, setModalGst]     = useState(() => resolveEffectiveGstConfig(gstSettings))
   const [plans, setPlans]           = useState([])
   const [loading, setLoading]       = useState(true)
   const [targetSlug, setTargetSlug] = useState('')
@@ -1681,6 +1769,10 @@ function ClientUpgradeModal({ currentPlan, clientName, token, onClose, onUpgrade
     api.plans.list()
       .then(res => {
         if (!active) return
+        if (res?.data?.gstSettings) {
+          setGstSettings(res.data.gstSettings)
+          setModalGst(resolveEffectiveGstConfig(res.data.gstSettings))
+        }
         const raw = res?.data?.plans || []
         const higher = raw
           .map(p => ({
@@ -1701,7 +1793,7 @@ function ClientUpgradeModal({ currentPlan, clientName, token, onClose, onUpgrade
 
   const selectedTarget = plans.find(p => p.slug === targetSlug) || null
   const diffPaise = selectedTarget ? Math.max(0, selectedTarget.dealPaise - currentDealPaise) : 0
-  const upgradeGst = calculatePlanGst(diffPaise / 100)
+  const upgradeGst = calculatePlanGst(diffPaise / 100, modalGst)
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -1786,11 +1878,19 @@ function ClientUpgradeModal({ currentPlan, clientName, token, onClose, onUpgrade
                     <span className="font-bold text-[#0b1e3f]">{upgradeGst.baseFormatted}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[#92400e] font-semibold">+ GST (18%)</span>
+                    <span className="text-[#92400e] font-semibold">
+                      {upgradeGst.isGstApplicable
+                        ? `+ GST (${upgradeGst.gstRatePercent}%)`
+                        : (upgradeGst.gstEnabled && upgradeGst.gstEffectiveDateLabel
+                            ? `+ GST (0% · from ${upgradeGst.gstEffectiveDateLabel})`
+                            : '+ GST (0%)')}
+                    </span>
                     <span className="font-extrabold text-[#b45309]">{upgradeGst.gstFormatted}</span>
                   </div>
                   <div className="flex justify-between pt-1 border-t border-blue-200">
-                    <span className="text-[#1d4ed8] font-bold">Total Payable (Incl. 18% GST)</span>
+                    <span className="text-[#1d4ed8] font-bold">
+                      {upgradeGst.isGstApplicable ? `Total Payable (Incl. ${upgradeGst.gstRatePercent}% GST)` : 'Total Payable'}
+                    </span>
                     <span className="font-black text-[#059669]">{upgradeGst.totalPayableFormatted}</span>
                   </div>
                 </div>

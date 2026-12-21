@@ -181,7 +181,10 @@ export default function DealSummaryPage() {
                 {breakdown.discount > 0 && (
                   <SummaryRow label={`Discount Applied (${promoApplied})`} value={`-₹${breakdown.discount}`} />
                 )}
-                <SummaryRow label="GST (18% Statutory)" value={`₹${breakdown.gst?.toFixed(2)}`} />
+                <SummaryRow
+                  label={breakdown.isGstApplicable ? `GST (${breakdown.gstRatePercent ?? 18}% Statutory)` : 'GST (0% · Not Applicable)'}
+                  value={`₹${(breakdown.gst || 0).toFixed(2)}`}
+                />
                 <div className="pt-4 flex items-baseline justify-between">
                   <span className="text-base font-bold text-[#0f172a]">Total Payable Amount</span>
                   <span className="text-2xl font-extrabold text-[#2563eb]">₹{breakdown.totalAmount?.toFixed(2)}</span>

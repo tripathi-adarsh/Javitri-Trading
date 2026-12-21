@@ -10,8 +10,74 @@
 
 export const TRADING_DAYS_PER_WEEK = 5
 export const TRADING_DAYS_PER_MONTH = 22
-export const GST_RATE = 0.18
-export const GST_PERCENT = 18
+export const DEFAULT_GST_CONFIG = {
+  gstEnabled: true,
+  gstEffectiveFrom: '2027-01-01',
+  gstRatePercent: 18,
+}
+
+let liveGstConfig = { ...DEFAULT_GST_CONFIG }
+
+export function getISTDateISOClient(date = new Date()) {
+  try {
+    return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+  } catch {
+    return new Date(date.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10)
+  }
+}
+
+export function resolveEffectiveGstConfig(cfg = null) {
+  const src = cfg || liveGstConfig || DEFAULT_GST_CONFIG
+  const gstEnabled = src.gstEnabled !== undefined ? Boolean(src.gstEnabled) : DEFAULT_GST_CONFIG.gstEnabled
+  const gstEffectiveFrom = src.gstEffectiveFrom === '' || src.gstEffectiveFrom === null
+    ? null
+    : (src.gstEffectiveFrom || DEFAULT_GST_CONFIG.gstEffectiveFrom)
+  const rawRate = src.gstRatePercent !== undefined && src.gstRatePercent !== null
+    ? Number(src.gstRatePercent)
+    : DEFAULT_GST_CONFIG.gstRatePercent
+  const gstRatePercent = Number.isFinite(rawRate) && rawRate >= 0 ? rawRate : DEFAULT_GST_CONFIG.gstRatePercent
+  const todayIST = src.todayIST || getISTDateISOClient()
+  const isGstApplicable = typeof src.isGstApplicable === 'boolean' && src.gstEnabled !== undefined && cfg === src
+    ? (gstEnabled && gstRatePercent > 0 && (!gstEffectiveFrom || todayIST >= gstEffectiveFrom))
+    : (gstEnabled && gstRatePercent > 0 && (!gstEffectiveFrom || todayIST >= gstEffectiveFrom))
+  const effectiveGstPercent = isGstApplicable ? gstRatePercent : 0
+  return {
+    gstEnabled,
+    gstEffectiveFrom,
+    gstRatePercent,
+    todayIST,
+    isGstApplicable,
+    effectiveGstPercent,
+    effectiveGstRate: effectiveGstPercent / 100,
+  }
+}
+
+export function setGlobalGstConfig(cfg) {
+  if (!cfg) return
+  liveGstConfig = {
+    gstEnabled: cfg.gstEnabled !== undefined ? Boolean(cfg.gstEnabled) : liveGstConfig.gstEnabled,
+    gstEffectiveFrom: cfg.gstEffectiveFrom !== undefined ? cfg.gstEffectiveFrom : liveGstConfig.gstEffectiveFrom,
+    gstRatePercent: cfg.gstRatePercent !== undefined ? Number(cfg.gstRatePercent) : liveGstConfig.gstRatePercent,
+  }
+}
+
+export function getGlobalGstConfig() {
+  return resolveEffectiveGstConfig(liveGstConfig)
+}
+
+export function formatGstDateLabel(iso) {
+  if (!iso) return ''
+  try {
+    return new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', {
+      timeZone: 'UTC',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    })
+  } catch {
+    return iso
+  }
+}
 
 export const TRADING_PLANS = [
   {
@@ -221,17 +287,24 @@ export function formatINR(val) {
 }
 
 /**
- * Calculate 18% GST (exclusive) and total payable amount for a given plan base amount in INR.
+ * Calculate dynamic GST (exclusive) and total payable amount for a given plan base amount in INR.
+ * Respects Admin-configured GST toggle, rate (default 18%), and effective date (default 2027-01-01).
  */
-export function calculatePlanGst(dealAmountINR) {
+export function calculatePlanGst(dealAmountINR, gstConfig = null) {
+  const cfg = resolveEffectiveGstConfig(gstConfig)
   const baseAmount = Math.max(0, Number(dealAmountINR) || 0)
-  const gstAmount = Math.round(baseAmount * GST_RATE)
+  const gstAmount = cfg.isGstApplicable ? Math.round(baseAmount * cfg.effectiveGstRate) : 0
   const totalPayable = baseAmount + gstAmount
   return {
     baseAmount,
     gstAmount,
     totalPayable,
-    gstRatePercent: GST_PERCENT,
+    gstRatePercent: cfg.effectiveGstPercent,
+    configuredGstRatePercent: cfg.gstRatePercent,
+    isGstApplicable: cfg.isGstApplicable,
+    gstEnabled: cfg.gstEnabled,
+    gstEffectiveFrom: cfg.gstEffectiveFrom,
+    gstEffectiveDateLabel: formatGstDateLabel(cfg.gstEffectiveFrom),
     baseFormatted: formatINR(baseAmount),
     gstFormatted: formatINR(gstAmount),
     totalPayableFormatted: formatINR(totalPayable),

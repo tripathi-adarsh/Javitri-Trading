@@ -11,6 +11,7 @@ const {
   DailyPayout,
   PaymentRequest,
   WalletTransaction,
+  Invoice,
   Employee,
   User,
 } = require('../models/index')
@@ -18,6 +19,7 @@ const { audit } = require('../utils/auditLogger')
 const { resolveFullPan, resolveFullAccountNumber } = require('../utils/encryption')
 const { ensureClientReferralCode, getPlanReferralRewards } = require('../utils/referralService')
 const { getHolidaysMap, getClientMarketClosureNotice } = require('../utils/marketHolidays')
+const { getGstSettings } = require('../utils/gstSettings')
 const {
   toISTDateISO,
   getPlanWindow,
@@ -105,7 +107,7 @@ exports.getMyProfile = async (req, res, next) => {
     client = await findClientForUser(req.user)
     const referralCode = await ensureClientReferralCode(client)
 
-    const [planRequests, paymentRequests, walletTransactions, allDailyCredits, referralsMade, allPlanRewards, holidaysMap] = await Promise.all([
+    const [planRequests, paymentRequests, walletTransactions, allDailyCredits, referralsMade, allPlanRewards, holidaysMap, clientInvoices] = await Promise.all([
       ClientPlanRequest.findAll({
         where: { client_id: client.id },
         include: [
@@ -168,7 +170,19 @@ exports.getMyProfile = async (req, res, next) => {
       }),
       getPlanReferralRewards({ activeOnly: true }),
       getHolidaysMap(),
+      Invoice.findAll({
+        where: { client_id: client.id },
+        attributes: ['plan_request_id', 'invoice_type', 'invoice_number'],
+        order: [['created_at', 'DESC']],
+      }),
     ])
+
+    const invoiceTypeByPlanId = new Map()
+    for (const inv of clientInvoices) {
+      if (inv.plan_request_id && !invoiceTypeByPlanId.has(inv.plan_request_id)) {
+        invoiceTypeByPlanId.set(inv.plan_request_id, inv.invoice_type)
+      }
+    }
 
     const windowCtx = {
       ...buildPlanWindowContext(planRequests, allDailyCredits),
@@ -199,6 +213,24 @@ exports.getMyProfile = async (req, res, next) => {
       }
 
       const windowInfo = pr.payment_status === 'success' ? getPlanWindow(pr, windowCtx) : null
+      const baseForTax = Number(pr.upgrade_difference_amount || pr.deal_amount || 0)
+      const paidForTax = Number(pr.payment_amount || 0)
+      const invType = invoiceTypeByPlanId.get(pr.id) || null
+      let resolvedTaxType = (pr.tax_type === 'gst' || pr.tax_type === 'non_gst') ? pr.tax_type : null
+      if (!resolvedTaxType) {
+        if (baseForTax > 0 && paidForTax > baseForTax + 100) {
+          resolvedTaxType = 'gst'
+        } else if (invType === 'gst' || invType === 'non_gst') {
+          resolvedTaxType = invType
+        } else if (pr.gst_applied === true) {
+          resolvedTaxType = 'gst'
+        } else if (pr.gst_applied === false) {
+          resolvedTaxType = 'non_gst'
+        } else if (pr.payment_status === 'success') {
+          resolvedTaxType = 'non_gst'
+        }
+      }
+      const resolvedGstApplied = resolvedTaxType ? resolvedTaxType === 'gst' : null
 
       return {
         id: pr.id,
@@ -208,7 +240,14 @@ exports.getMyProfile = async (req, res, next) => {
         dealAmountPaise: deal,
         dailyAmountPaise: daily,
         paymentStatus: pr.payment_status,
-        paymentAmountPaise: Number(pr.payment_amount || 0),
+        paymentAmountPaise: paidForTax,
+        gstApplied: resolvedGstApplied,
+        gstRatePercent: pr.gst_rate_percent !== null && pr.gst_rate_percent !== undefined
+          ? Number(pr.gst_rate_percent)
+          : (resolvedTaxType === 'gst' ? 18 : (resolvedTaxType === 'non_gst' ? 0 : null)),
+        gstAmountPaise: pr.gst_amount_paise !== null && pr.gst_amount_paise !== undefined ? Number(pr.gst_amount_paise) : null,
+        payableAmountPaise: pr.payable_amount_paise !== null && pr.payable_amount_paise !== undefined ? Number(pr.payable_amount_paise) : null,
+        taxType: resolvedTaxType,
         transactionId: pr.transaction_id,
         paymentMarkedAt: pr.payment_marked_at,
         payoutStartDate: windowInfo?.activationDateISO || null,
@@ -367,6 +406,7 @@ exports.getMyProfile = async (req, res, next) => {
     const now = new Date()
     const schedule = getNextWalletScheduleInfo(kycStatus, planRequests, now, windowCtx)
     const marketNotice = schedule.marketNotice || getClientMarketClosureNotice(now, holidaysMap)
+    const gstSettings = await getGstSettings({ now })
 
     const windowStatus = getPayoutRequestWindowStatusIST(now)
 
@@ -375,6 +415,7 @@ exports.getMyProfile = async (req, res, next) => {
       data: {
         todayDate: today,
         marketNotice,
+        gstSettings,
         client: {
           id: client.id,
           registrationId: client.registration_id,

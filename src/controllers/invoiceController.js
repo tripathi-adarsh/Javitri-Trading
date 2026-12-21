@@ -1,11 +1,13 @@
 'use strict'
 const crypto = require('crypto')
 const { Op } = require('sequelize')
-const { Client, ClientPlanRequest, Invoice } = require('../models/index')
+const { Client, ClientPlanRequest, Invoice, Plan } = require('../models/index')
 const { audit } = require('../utils/auditLogger')
 const { toISTDateISO } = require('../utils/walletService')
 const { calculateInvoiceAmounts, buildInvoicePdfBuffer } = require('../utils/invoicePdf')
 const { isEmailConfigured, getEmailConfig, sendInvoiceEmail } = require('../utils/emailService')
+const { generateInvoiceNumber, resolveInvoiceTaxClassification } = require('../utils/autoInvoice')
+const { getGstSettings } = require('../utils/gstSettings')
 
 function formatInvoice(inv) {
   return {
@@ -43,22 +45,10 @@ function formatInvoice(inv) {
   }
 }
 
-async function generateInvoiceNumber(invoiceType) {
-  const ymd = toISTDateISO().replace(/-/g, '')
-  const prefix = invoiceType === 'gst' ? 'JVT-TAX' : 'JVT-INV'
-  for (let i = 0; i < 10; i++) {
-    const rand = crypto.randomBytes(2).toString('hex').toUpperCase()
-    const candidate = `${prefix}-${ymd}-${rand}`
-    const exists = await Invoice.findOne({ where: { invoice_number: candidate } })
-    if (!exists) return candidate
-  }
-  return `${prefix}-${ymd}-${Date.now().toString(36).toUpperCase().slice(-4)}`
-}
-
 // ── Admin: Get client investment payments & email config status (success only) ─
 exports.getInvoiceSources = async (req, res, next) => {
   try {
-    const [planRequests, existingInvoices] = await Promise.all([
+    const [planRequests, existingInvoices, plansList, gstSettings] = await Promise.all([
       ClientPlanRequest.findAll({
         where: { payment_status: 'success' },
         include: [
@@ -68,18 +58,30 @@ exports.getInvoiceSources = async (req, res, next) => {
             attributes: ['id', 'registration_id', 'full_name', 'mobile', 'email', 'address_line', 'city', 'state', 'postal_code'],
           },
         ],
-        order: [['created_at', 'DESC']],
-        limit: 100,
+        order: [['payment_marked_at', 'DESC'], ['created_at', 'DESC']],
+        limit: 300,
       }),
       Invoice.findAll({
-        where: { email_count: { [Op.gt]: 0 } },
-        attributes: ['plan_request_id', 'email_count'],
+        attributes: [
+          'plan_request_id', 'invoice_number', 'invoice_type', 'tax_mode',
+          'base_amount_paise', 'cgst_paise', 'sgst_paise', 'igst_paise', 'total_amount_paise', 'email_count',
+        ],
+        order: [['created_at', 'DESC']],
       }),
+      Plan.findAll({
+        attributes: ['slug', 'deal_amount_paise', 'price_paise'],
+      }),
+      getGstSettings(),
     ])
 
-    const emailedPlanReqIds = new Set(
-      existingInvoices.map(inv => inv.plan_request_id).filter(Boolean)
-    )
+    const planBySlug = new Map(plansList.map(p => [p.slug, p]))
+
+    const invoiceByPlanReqId = new Map()
+    for (const inv of existingInvoices) {
+      if (inv.plan_request_id && !invoiceByPlanReqId.has(inv.plan_request_id)) {
+        invoiceByPlanReqId.set(inv.plan_request_id, inv)
+      }
+    }
 
     const sorted = [...planRequests].sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
 
@@ -90,17 +92,54 @@ exports.getInvoiceSources = async (req, res, next) => {
       data: {
         emailConfigured: isEmailConfigured(),
         senderEmail: cfg.fromEmail,
+        gstSettings,
         payments: sorted.map(pr => {
           const c = pr.client
           const addrParts = [c?.address_line, c?.city, c?.state, c?.postal_code].filter(Boolean)
-          const paidPaise = Number(pr.payment_amount || pr.deal_amount || 0)
+          const planFallback = pr.plan_slug ? planBySlug.get(pr.plan_slug) : null
+          const fallbackBasePaise = planFallback ? Number(planFallback.deal_amount_paise || planFallback.price_paise || 0) : 0
+          const basePaise = Number(pr.upgrade_difference_amount || pr.deal_amount || fallbackBasePaise || 0)
+          const paidPaise = Number(pr.payment_amount || pr.payable_amount_paise || basePaise || 0)
+          const existingInv = invoiceByPlanReqId.get(pr.id) || null
+          const classification = resolveInvoiceTaxClassification({
+            basePaise,
+            explicitPaidPaise: pr.payment_amount ? Number(pr.payment_amount) : null,
+            storedPaidPaise: pr.payment_amount,
+            taxType: pr.tax_type,
+            gstApplied: pr.gst_applied,
+            gstRatePercent: pr.gst_rate_percent,
+            payablePaise: pr.payable_amount_paise,
+            existingInvoiceType: existingInv?.invoice_type || null,
+            gstSettings,
+          })
+          const effectiveSuggestedType = classification.invoiceType
+          const useExistingInv = Boolean(existingInv && existingInv.invoice_type === effectiveSuggestedType)
+          const existingTaxPaise = useExistingInv
+            ? Number(existingInv.cgst_paise || 0) + Number(existingInv.sgst_paise || 0) + Number(existingInv.igst_paise || 0)
+            : 0
+          const existingBasePaise = useExistingInv ? Number(existingInv.base_amount_paise || 0) : 0
+          const existingRatePct = useExistingInv && existingInv.invoice_type === 'gst' && existingBasePaise > 0 && existingTaxPaise > 0
+            ? Math.round((existingTaxPaise * 1000) / existingBasePaise) / 10
+            : classification.gstRatePercent
+          const existingSuggestedAmtINR = useExistingInv
+            ? ((existingInv.tax_mode === 'inclusive' ? Number(existingInv.total_amount_paise || 0) : existingBasePaise) / 100)
+            : classification.amountINR
           return {
             planRequestId: pr.id,
             requestNumber: pr.request_number,
             planName: pr.plan_name,
             planSlug: pr.plan_slug,
             paymentStatus: pr.payment_status,
-            alreadyEmailed: emailedPlanReqIds.has(pr.id),
+            alreadyEmailed: Number(existingInv?.email_count || 0) > 0,
+            hasInvoice: Boolean(existingInv),
+            existingInvoiceNumber: existingInv?.invoice_number || null,
+            existingInvoiceType: existingInv?.invoice_type || null,
+            taxType: effectiveSuggestedType,
+            suggestedInvoiceType: effectiveSuggestedType,
+            suggestedTaxMode: useExistingInv ? existingInv.tax_mode : classification.taxMode,
+            suggestedAmountINR: existingSuggestedAmtINR,
+            suggestedGstRatePercent: existingRatePct || 0,
+            baseAmountINR: basePaise / 100,
             amountPaise: paidPaise,
             amountINR: paidPaise / 100,
             transactionId: pr.transaction_id || '',
@@ -189,24 +228,57 @@ exports.createInvoice = async (req, res, next) => {
     } = req.body
 
     let amounts
+    let resolvedInvoiceType = invoiceType
     try {
+      const gstSettings = await getGstSettings()
+      let linkedClassification = null
+      if (planRequestId) {
+        const linkedReq = await ClientPlanRequest.findByPk(planRequestId)
+        if (linkedReq) {
+          let basePaise = Number(linkedReq.upgrade_difference_amount || linkedReq.deal_amount || 0)
+          if (!basePaise && linkedReq.plan_slug) {
+            const pRow = await Plan.findOne({ where: { slug: linkedReq.plan_slug }, attributes: ['deal_amount_paise', 'price_paise'] })
+            if (pRow) basePaise = Number(pRow.deal_amount_paise || pRow.price_paise || 0)
+          }
+          linkedClassification = resolveInvoiceTaxClassification({
+            basePaise,
+            explicitPaidPaise: linkedReq.payment_amount ? Number(linkedReq.payment_amount) : null,
+            storedPaidPaise: linkedReq.payment_amount,
+            taxType: linkedReq.tax_type,
+            gstApplied: linkedReq.gst_applied,
+            gstRatePercent: linkedReq.gst_rate_percent,
+            payablePaise: linkedReq.payable_amount_paise,
+            gstSettings,
+          })
+          resolvedInvoiceType = linkedClassification.invoiceType
+        }
+      }
+      const requestedRate = req.body.gstRatePercent !== undefined && req.body.gstRatePercent !== null
+        ? Number(req.body.gstRatePercent)
+        : null
+      const resolvedRate = (linkedClassification?.gstRatePercent > 0)
+        ? linkedClassification.gstRatePercent
+        : ((requestedRate && Number.isFinite(requestedRate) && requestedRate > 0)
+            ? requestedRate
+            : (gstSettings.gstRatePercent || 18))
       amounts = calculateInvoiceAmounts({
         amountINR,
-        invoiceType,
+        invoiceType: resolvedInvoiceType,
         taxMode,
         gstSupplyType,
+        gstRatePercent: resolvedRate,
       })
     } catch (calcErr) {
       return res.status(422).json({ success: false, message: calcErr.message })
     }
 
-    const invoiceNumber = await generateInvoiceNumber(invoiceType)
+    const invoiceNumber = await generateInvoiceNumber(resolvedInvoiceType)
 
     const created = await Invoice.create({
       invoice_number:         invoiceNumber,
       client_id:              clientId || null,
       plan_request_id:        planRequestId || null,
-      invoice_type:           invoiceType,
+      invoice_type:           resolvedInvoiceType,
       tax_mode:               taxMode,
       gst_supply_type:        gstSupplyType,
       invoice_date:           invoiceDate || toISTDateISO(),
@@ -239,7 +311,7 @@ exports.createInvoice = async (req, res, next) => {
       entityId:    created.id,
       metadata:    {
         invoiceNumber,
-        invoiceType,
+        invoiceType: resolvedInvoiceType,
         totalAmountPaise: amounts.totalAmountPaise,
         clientId,
         planRequestId,
@@ -249,7 +321,7 @@ exports.createInvoice = async (req, res, next) => {
 
     res.status(201).json({
       success: true,
-      message: `${invoiceType === 'gst' ? 'GST Tax Invoice' : 'Invoice'} ${invoiceNumber} created successfully.`,
+      message: `${resolvedInvoiceType === 'gst' ? 'GST Tax Invoice' : 'Invoice'} ${invoiceNumber} created successfully.`,
       data: { invoice: formatInvoice(created) },
     })
   } catch (err) {

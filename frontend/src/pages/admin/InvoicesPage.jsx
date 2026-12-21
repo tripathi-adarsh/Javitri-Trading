@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useMemo } from 'react'
 import {
   FileText, Download, Mail, RefreshCw, Search, CheckCircle2,
-  AlertCircle, Loader2, Sparkles, Send
+  AlertCircle, Loader2, Sparkles, Send, Lock
 } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
@@ -93,22 +93,25 @@ function todayISO() {
   return new Date().toISOString().slice(0, 10)
 }
 
-function calcPreviewAmounts({ amountINR, invoiceType, taxMode, gstSupplyType }) {
+function calcPreviewAmounts({ amountINR, invoiceType, taxMode, gstSupplyType, gstRatePercent = 18 }) {
   const n = Number(amountINR)
   if (!Number.isFinite(n) || n <= 0) {
     return { basePaise: 0, cgstPaise: 0, sgstPaise: 0, igstPaise: 0, totalPaise: 0 }
   }
   const enteredPaise = Math.round(n * 100)
-  if (invoiceType !== 'gst') {
+  const cleanRate = Number.isFinite(Number(gstRatePercent)) && Number(gstRatePercent) > 0
+    ? Number(gstRatePercent)
+    : 18
+  if (invoiceType !== 'gst' || cleanRate <= 0) {
     return { basePaise: enteredPaise, cgstPaise: 0, sgstPaise: 0, igstPaise: 0, totalPaise: enteredPaise }
   }
   let basePaise = enteredPaise
   let taxPaise = 0
   if (taxMode === 'inclusive') {
-    basePaise = Math.round((enteredPaise * 100) / 118)
+    basePaise = Math.round((enteredPaise * 100) / (100 + cleanRate))
     taxPaise = enteredPaise - basePaise
   } else {
-    taxPaise = Math.round(basePaise * 0.18)
+    taxPaise = Math.round((basePaise * cleanRate) / 100)
   }
   let cgstPaise = 0
   let sgstPaise = 0
@@ -127,6 +130,33 @@ function calcPreviewAmounts({ amountINR, invoiceType, taxMode, gstSupplyType }) 
     igstPaise,
     totalPaise: basePaise + cgstPaise + sgstPaise + igstPaise,
   }
+}
+
+function resolveSourceTaxInfo(s, fallbackRatePct = 18) {
+  if (!s) return { isGst: false, type: 'non_gst', baseINR: 0, paidINR: 0, amountINR: 0, taxMode: 'exclusive' }
+  const baseINR = Number(s.baseAmountINR || 0)
+  const paidINR = Number(s.amountINR || baseINR || 0)
+  const paidExceedsBase = baseINR > 0 && paidINR > baseINR + 1
+  const savedType = s.taxType === 'gst' || s.taxType === 'non_gst' ? s.taxType : null
+  // Strictly classify from THAT payment's own saved taxType / paid amount / existing invoice (never from current global GST toggle)
+  const isGst = paidExceedsBase
+    ? true
+    : (savedType ? savedType === 'gst' : s.suggestedInvoiceType === 'gst')
+  const type = isGst ? 'gst' : 'non_gst'
+  const ratePct = Number(s.suggestedGstRatePercent || fallbackRatePct || 18) || 18
+  const expectedExcl = baseINR > 0 ? Math.round(baseINR * (1 + ratePct / 100)) : 0
+  const matchesExcl = paidExceedsBase && Math.abs(paidINR - expectedExcl) <= 2
+  const amountINR = isGst
+    ? (paidExceedsBase
+        ? (matchesExcl ? baseINR : (s.suggestedAmountINR && s.suggestedAmountINR !== paidINR ? s.suggestedAmountINR : paidINR))
+        : (s.suggestedAmountINR || baseINR || paidINR))
+    : (s.suggestedAmountINR || paidINR)
+  const taxMode = isGst
+    ? (paidExceedsBase
+        ? (matchesExcl ? 'exclusive' : (s.suggestedTaxMode || 'inclusive'))
+        : (s.suggestedTaxMode || 'exclusive'))
+    : 'exclusive'
+  return { isGst, type, baseINR, paidINR, amountINR, taxMode }
 }
 
 const EMPTY_FORM = {
@@ -154,7 +184,7 @@ const EMPTY_FORM = {
 }
 
 export default function InvoicesPage() {
-  const { token } = useTrading()
+  const { token, gstSettings, setGstSettings } = useTrading()
 
   const [sources, setSources]               = useState([])
   const [emailConfigured, setEmailConfigured] = useState(false)
@@ -164,9 +194,20 @@ export default function InvoicesPage() {
   const [search, setSearch]                 = useState('')
 
   const [selectedSourceId, setSelectedSourceId] = useState('')
-  const [form, setForm]                         = useState(EMPTY_FORM)
+  const [manualTypeSelected, setManualTypeSelected] = useState(false)
+  const [form, setForm]                         = useState(() => ({
+    ...EMPTY_FORM,
+    invoiceType: gstSettings?.isGstApplicable ? 'gst' : 'non_gst',
+  }))
   const [busyAction, setBusyAction]             = useState('') // 'download' | 'email' | invoiceId
   const [feedback, setFeedback]                 = useState({ type: '', msg: '' })
+
+  useEffect(() => {
+    if (!selectedSourceId && !manualTypeSelected) {
+      const targetType = gstSettings?.isGstApplicable ? 'gst' : 'non_gst'
+      setForm(prev => (prev.invoiceType === targetType ? prev : { ...prev, invoiceType: targetType }))
+    }
+  }, [gstSettings?.isGstApplicable, selectedSourceId, manualTypeSelected])
 
   const loadData = async () => {
     setLoading(true)
@@ -175,6 +216,9 @@ export default function InvoicesPage() {
         api.admin.invoices.sources(token),
         api.admin.invoices.list(token, 'pageSize=50'),
       ])
+      if (srcRes.data?.gstSettings) {
+        setGstSettings(srcRes.data.gstSettings)
+      }
       setSources(srcRes.data?.payments || [])
       setEmailConfigured(Boolean(srcRes.data?.emailConfigured))
       setSenderEmail(srcRes.data?.senderEmail || CO.email)
@@ -191,6 +235,8 @@ export default function InvoicesPage() {
   }, [])
 
   const setField = (key, val) => {
+    if (key === 'invoiceType' && selectedSourceId) return
+    if (key === 'invoiceType') setManualTypeSelected(true)
     setForm(prev => {
       const next = { ...prev, [key]: val }
       if (key === 'clientState') {
@@ -207,17 +253,25 @@ export default function InvoicesPage() {
 
   const handleSelectPaymentSource = (planReqId) => {
     setSelectedSourceId(planReqId)
+    setManualTypeSelected(false)
     setFeedback({ type: '', msg: '' })
     if (!planReqId) {
-      setForm(EMPTY_FORM)
+      setForm({
+        ...EMPTY_FORM,
+        invoiceType: gstSettings?.isGstApplicable ? 'gst' : 'non_gst',
+      })
       return
     }
     const p = sources.find(s => s.planRequestId === planReqId)
     if (!p) return
 
     const isOutOfUP = p.clientState && !/uttar\s*pradesh|^up$/i.test(p.clientState.trim())
+    const info = resolveSourceTaxInfo(p, gstSettings?.gstRatePercent || 18)
+    const resolvedAmt = info.amountINR || p.amountINR
     setForm(prev => ({
       ...prev,
+      invoiceType: info.type,
+      taxMode: info.taxMode,
       clientId: p.clientId || '',
       planRequestId: p.planRequestId,
       invoiceDate: p.paymentDate || todayISO(),
@@ -231,11 +285,30 @@ export default function InvoicesPage() {
       planName: p.planName || '',
       planRequestNumber: p.requestNumber || '',
       transactionId: p.transactionId || '',
-      amountINR: p.amountINR ? String(p.amountINR) : '',
+      amountINR: resolvedAmt ? String(resolvedAmt) : '',
     }))
   }
 
-  const preview = useMemo(() => calcPreviewAmounts(form), [form])
+  const selectedSourceObj = sources.find(s => s.planRequestId === selectedSourceId) || null
+  const activeGstRatePct = selectedSourceObj?.suggestedGstRatePercent > 0
+    ? Number(selectedSourceObj.suggestedGstRatePercent)
+    : (Number(gstSettings?.gstRatePercent || 18) > 0 ? Number(gstSettings.gstRatePercent) : 18)
+  const halfGstRatePct = +(activeGstRatePct / 2).toFixed(2)
+
+  useEffect(() => {
+    if (!selectedSourceObj) return
+    const info = resolveSourceTaxInfo(selectedSourceObj, activeGstRatePct)
+    setForm(prev => (
+      prev.invoiceType === info.type && prev.taxMode === info.taxMode
+        ? prev
+        : { ...prev, invoiceType: info.type, taxMode: info.taxMode, amountINR: info.amountINR ? String(info.amountINR) : prev.amountINR }
+    ))
+  }, [selectedSourceObj, activeGstRatePct])
+
+  const preview = useMemo(
+    () => calcPreviewAmounts({ ...form, gstRatePercent: activeGstRatePct }),
+    [form, activeGstRatePct]
+  )
 
   const triggerPdfDownload = async (invoiceId, invoiceNumber) => {
     const res = await fetch(`${api.admin.invoices.pdfUrl(invoiceId, token)}&_=${Date.now()}`, {
@@ -275,7 +348,7 @@ export default function InvoicesPage() {
     setBusyAction('download')
     setFeedback({ type: '', msg: '' })
     try {
-      const createdRes = await api.admin.invoices.create(form, token)
+      const createdRes = await api.admin.invoices.create({ ...form, gstRatePercent: activeGstRatePct }, token)
       const inv = createdRes.data?.invoice
       if (!inv?.id) throw new Error('Invoice creation failed.')
       await triggerPdfDownload(inv.id, inv.invoiceNumber)
@@ -295,7 +368,7 @@ export default function InvoicesPage() {
     setBusyAction('email')
     setFeedback({ type: '', msg: '' })
     try {
-      const createdRes = await api.admin.invoices.create(form, token)
+      const createdRes = await api.admin.invoices.create({ ...form, gstRatePercent: activeGstRatePct }, token)
       const inv = createdRes.data?.invoice
       if (!inv?.id) throw new Error('Invoice creation failed.')
       const emailRes = await api.admin.invoices.sendEmail(inv.id, { recipientEmail: form.clientEmail.trim() }, token)
@@ -353,7 +426,7 @@ export default function InvoicesPage() {
   })
 
   const isGst = form.invoiceType === 'gst'
-  const selectedSourceObj = sources.find(s => s.planRequestId === selectedSourceId) || null
+  const isTypeLocked = Boolean(selectedSourceObj)
   const isSourceAlreadyEmailed = Boolean(
     selectedSourceObj?.alreadyEmailed ||
     (form.planRequestId && invoices.some(inv => inv.planRequestId === form.planRequestId && Number(inv.emailCount || 0) > 0))
@@ -418,11 +491,19 @@ export default function InvoicesPage() {
           className="w-full rounded-xl px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold bg-white border border-[#cbd5e1]"
         >
           <option value="">— Select a Paid (Success) Client Plan Request ({sources.length}) —</option>
-          {sources.map(s => (
-            <option key={s.planRequestId} value={s.planRequestId}>
-              [SUCCESS] {s.clientName} ({s.registrationId}) — {s.planName} · ₹{Number(s.amountINR || 0).toLocaleString('en-IN')} {s.transactionId ? `· Ref: ${s.transactionId}` : ''} {s.alreadyEmailed ? '· [Email Sent]' : ''}
-            </option>
-          ))}
+          {sources.map(s => {
+            const info = resolveSourceTaxInfo(s, gstSettings?.gstRatePercent || 18)
+            const gstDetail = info.isGst
+              ? (info.baseINR > 0 && info.paidINR > info.baseINR + 1
+                  ? ` (Base ₹${Number(info.baseINR).toLocaleString('en-IN')} + GST)`
+                  : ' (GST Applied)')
+              : ' (No GST)'
+            return (
+              <option key={s.planRequestId} value={s.planRequestId}>
+                [SUCCESS] {s.clientName} ({s.registrationId}) — {s.planName} · Paid ₹{Number(info.paidINR || 0).toLocaleString('en-IN')}{gstDetail} · [{info.isGst ? 'GST' : 'Non-GST'}] {s.existingInvoiceNumber ? `· Auto: ${s.existingInvoiceNumber}` : ''} {s.transactionId ? `· Ref: ${s.transactionId}` : ''} {s.alreadyEmailed ? '· [Email Sent]' : ''}
+              </option>
+            )
+          })}
         </select>
       </div>
 
@@ -431,32 +512,71 @@ export default function InvoicesPage() {
 
         {/* Left: Form */}
         <div className="xl:col-span-5 bg-white rounded-2xl border border-[#e2e8f0] p-4 sm:p-6 shadow-xs space-y-4">
-          <h2 className="text-sm font-extrabold uppercase tracking-wider text-[#0f172a] pb-2 border-b border-[#f1f5f9]">
-            Invoice Configuration
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#f1f5f9]">
+            <h2 className="text-sm font-extrabold uppercase tracking-wider text-[#0f172a]">
+              Invoice Configuration
+            </h2>
+            <Badge color={gstSettings?.isGstApplicable ? 'emerald' : 'gray'}>
+              {gstSettings?.isGstApplicable
+                ? `GST Active Today (${gstSettings.effectiveGstPercent}%)`
+                : 'Non-GST Active'}
+            </Badge>
+          </div>
 
           {/* Invoice Type Toggle */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {[
-              { val: 'gst', label: 'GST Tax Invoice', sub: 'CGST+SGST / IGST (18%)' },
-              { val: 'non_gst', label: 'Non-GST Invoice', sub: 'Direct Payment Receipt' },
-            ].map(opt => (
-              <button
-                key={opt.val}
-                type="button"
-                onClick={() => setField('invoiceType', opt.val)}
-                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                  form.invoiceType === opt.val
-                    ? 'border-[#1d4ed8] bg-blue-50/60'
-                    : 'border-[#e2e8f0] bg-white hover:bg-[#f8fafc]'
-                }`}
-              >
-                <p className={`text-xs font-extrabold ${form.invoiceType === opt.val ? 'text-[#1d4ed8]' : 'text-[#0f172a]'}`}>
-                  {opt.label}
-                </p>
-                <p className="text-[11px] text-[#64748b] mt-0.5">{opt.sub}</p>
-              </button>
-            ))}
+          <div className="space-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {[
+                { val: 'gst', label: 'GST Tax Invoice', sub: `CGST+SGST / IGST (${activeGstRatePct}%)` },
+                { val: 'non_gst', label: 'Non-GST Invoice', sub: 'Direct Payment Receipt' },
+              ].map(opt => {
+                const isSelected = form.invoiceType === opt.val
+                return (
+                  <button
+                    key={opt.val}
+                    type="button"
+                    disabled={isTypeLocked}
+                    onClick={() => setField('invoiceType', opt.val)}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      isTypeLocked ? 'cursor-not-allowed' : 'cursor-pointer'
+                    } ${
+                      isSelected
+                        ? 'border-[#1d4ed8] bg-blue-50/70'
+                        : isTypeLocked
+                          ? 'border-[#e2e8f0] bg-slate-50 opacity-50'
+                          : 'border-[#e2e8f0] bg-white hover:bg-[#f8fafc]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <p className={`text-xs font-extrabold ${isSelected ? 'text-[#1d4ed8]' : 'text-[#0f172a]'}`}>
+                        {opt.label}
+                      </p>
+                      {isTypeLocked && isSelected && (
+                        <Lock className="h-3.5 w-3.5 text-[#1d4ed8] shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#64748b] mt-0.5">{opt.sub}</p>
+                  </button>
+                )
+              })}
+            </div>
+            {isTypeLocked && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-semibold text-[#92400e]">
+                <span className="inline-flex items-center gap-1.5">
+                  <Lock className="h-3.5 w-3.5 shrink-0" />
+                  {isGst
+                    ? 'Locked to GST Tax Invoice (payment received with GST).'
+                    : 'Locked to Non-GST Invoice (payment received without GST).'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleSelectPaymentSource('')}
+                  className="text-[#1d4ed8] font-bold hover:underline cursor-pointer"
+                >
+                  Unlock Manual
+                </button>
+              </div>
+            )}
           </div>
 
           {isGst && (
@@ -468,7 +588,7 @@ export default function InvoicesPage() {
                   onChange={e => setField('taxMode', e.target.value)}
                   className="w-full rounded-lg px-2.5 py-2 text-xs font-semibold"
                 >
-                  <option value="exclusive">Add 18% GST Extra</option>
+                  <option value="exclusive">Add {activeGstRatePct}% GST Extra</option>
                   <option value="inclusive">GST Included in Amount</option>
                 </select>
               </div>
@@ -479,8 +599,8 @@ export default function InvoicesPage() {
                   onChange={e => setField('gstSupplyType', e.target.value)}
                   className="w-full rounded-lg px-2.5 py-2 text-xs font-semibold"
                 >
-                  <option value="intra_state">Intra-State (CGST 9% + SGST 9%)</option>
-                  <option value="inter_state">Inter-State (CGST 9% + IGST 9%)</option>
+                  <option value="intra_state">Intra-State (CGST {halfGstRatePct}% + SGST {halfGstRatePct}%)</option>
+                  <option value="inter_state">Inter-State (CGST {halfGstRatePct}% + IGST {halfGstRatePct}%)</option>
                 </select>
               </div>
             </div>
@@ -754,7 +874,7 @@ export default function InvoicesPage() {
                   <div className="flex justify-between pt-1">
                     <span className="text-[#64748b]">Tax Category</span>
                     <span className="font-bold text-[#0f172a]">
-                      {isGst ? `18% GST (${form.taxMode === 'inclusive' ? 'Inclusive' : 'Exclusive'})` : 'Non-GST Receipt'}
+                      {isGst ? `${activeGstRatePct}% GST (${form.taxMode === 'inclusive' ? 'Inclusive' : 'Exclusive'})` : 'Non-GST Receipt'}
                     </span>
                   </div>
                   <div className="flex justify-between pt-1">
@@ -810,9 +930,9 @@ export default function InvoicesPage() {
                         <tr>
                           <th className="py-1.5 px-2 text-left">SAC</th>
                           <th className="py-1.5 px-2 text-right">Taxable</th>
-                          <th className="py-1.5 px-2 text-right">CGST (9%)</th>
+                          <th className="py-1.5 px-2 text-right">CGST ({halfGstRatePct}%)</th>
                           <th className="py-1.5 px-2 text-right">
-                            {form.gstSupplyType === 'inter_state' ? 'IGST (9%)' : 'SGST (9%)'}
+                            {form.gstSupplyType === 'inter_state' ? `IGST (${halfGstRatePct}%)` : `SGST (${halfGstRatePct}%)`}
                           </th>
                           <th className="py-1.5 px-2 text-right">Total Tax</th>
                         </tr>
@@ -869,11 +989,11 @@ export default function InvoicesPage() {
                   {isGst && (
                     <>
                       <div className="flex justify-between text-[#64748b]">
-                        <span>CGST @ 9%</span>
+                        <span>CGST @ {halfGstRatePct}%</span>
                         <span className="font-bold text-[#0f172a]">{fmtINR(preview.cgstPaise)}</span>
                       </div>
                       <div className="flex justify-between text-[#64748b]">
-                        <span>{form.gstSupplyType === 'inter_state' ? 'IGST @ 9%' : 'SGST @ 9%'}</span>
+                        <span>{form.gstSupplyType === 'inter_state' ? `IGST @ ${halfGstRatePct}%` : `SGST @ ${halfGstRatePct}%`}</span>
                         <span className="font-bold text-[#0f172a]">
                           {fmtINR(form.gstSupplyType === 'inter_state' ? preview.igstPaise : preview.sgstPaise)}
                         </span>
@@ -1057,7 +1177,13 @@ export default function InvoicesPage() {
                     </td>
                     <td className="py-3.5 px-5">
                       <Badge color={inv.invoiceType === 'gst' ? 'blue' : 'emerald'}>
-                        {inv.invoiceType === 'gst' ? 'GST (18%)' : 'Non-GST'}
+                        {(() => {
+                          if (inv.invoiceType !== 'gst') return 'Non-GST'
+                          const tPaise = Number(inv.cgstPaise || 0) + Number(inv.sgstPaise || 0) + Number(inv.igstPaise || 0)
+                          const bPaise = Number(inv.baseAmountPaise || 0)
+                          const pct = bPaise > 0 && tPaise > 0 ? Math.round((tPaise * 1000) / bPaise) / 10 : 18
+                          return `GST (${pct}%)`
+                        })()}
                       </Badge>
                     </td>
                     <td className="py-3.5 px-5">

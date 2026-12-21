@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { api } from '../utils/api.js'
+import { useTrading } from '../context/TradingContext.jsx'
 import { calculatePlanGst } from '../utils/tradingCalculations.js'
 import { PlanRequestPdf, generatePlanRequestPdfBlob } from './PlanRequestPdf.jsx'
 import CompanyBankCard from './CompanyBankCard.jsx'
@@ -91,6 +92,7 @@ export default function PlanEnquiryModal({
   initialReferralCode = '',
   lockReferralCode = false,
 }) {
+  const { gstSettings, setGstSettings } = useTrading()
   const [step, setStep]               = useState(0)
   const [plansList, setPlansList]     = useState(FALLBACK_PLANS)
   const [selectedPlan, setSelectedPlan] = useState(initialPlan)
@@ -127,6 +129,7 @@ export default function PlanEnquiryModal({
     api.plans.list()
       .then(res => {
         if (!active) return
+        if (res?.data?.gstSettings) setGstSettings(res.data.gstSettings)
         const raw = res?.data?.plans || res?.plans || res?.data || []
         if (Array.isArray(raw) && raw.length > 0) {
           const formatted = raw.map(p => ({
@@ -190,7 +193,7 @@ export default function PlanEnquiryModal({
 
   if (!isOpen) return null
 
-  const selectedGst = selectedPlan ? calculatePlanGst(selectedPlan.dealAmountINR) : null
+  const selectedGst = selectedPlan ? calculatePlanGst(selectedPlan.dealAmountINR, gstSettings) : null
 
   const stepFields = {
     1: ['fullName', 'mobile', 'email', 'aadhaar', 'pan', 'city', 'state', 'postalCode'],
@@ -346,11 +349,20 @@ export default function PlanEnquiryModal({
         dailyAmount:   selectedPlan.proposedDailyINR ? selectedPlan.proposedDailyINR * 100 : null,
         transactionId: cleanTxId,
       })
+      const gstSnapshot = reqRes?.data?.gstApplied !== undefined && reqRes?.data?.gstApplied !== null
+        ? {
+            gstEnabled: Boolean(reqRes.data.gstApplied),
+            gstEffectiveFrom: null,
+            gstRatePercent: Number(reqRes.data.gstRatePercent || 0),
+            isGstApplicable: Boolean(reqRes.data.gstApplied && Number(reqRes.data.gstRatePercent || 0) > 0),
+          }
+        : gstSettings
       setSubmittedSummary({
         regId,
         requestNumber: reqRes?.data?.requestNumber || '',
         transactionId: reqRes?.data?.transactionId || cleanTxId || '',
         plan: selectedPlan,
+        gstConfig: gstSnapshot,
         clientName: currentName,
         mobile: currentMobile,
         email: currentEmail,
@@ -434,6 +446,14 @@ export default function PlanEnquiryModal({
       let requestNumber = res.data?.requestNumber || ''
       let savedTransactionId = res.data?.transactionId || cleanTxId || ''
       let credentials = res.data?.credentials || { email: data.email, password: null, isNewAccount: false }
+      let gstConfigSnapshot = res.data?.gstApplied !== undefined && res.data?.gstApplied !== null
+        ? {
+            gstEnabled: Boolean(res.data.gstApplied),
+            gstEffectiveFrom: null,
+            gstRatePercent: Number(res.data.gstRatePercent || 0),
+            isGstApplicable: Boolean(res.data.gstApplied && Number(res.data.gstRatePercent || 0) > 0),
+          }
+        : gstSettings
       setRegId(finalRegId)
 
       const hasFiles = docs.aadhaarFront || docs.aadhaarBack || docs.pan || docs.bankProof
@@ -463,6 +483,14 @@ export default function PlanEnquiryModal({
         requestNumber = reqRes?.data?.requestNumber || requestNumber
         savedTransactionId = reqRes?.data?.transactionId || savedTransactionId
         if (reqRes?.data?.credentials) credentials = reqRes.data.credentials
+        if (reqRes?.data?.gstApplied !== undefined && reqRes?.data?.gstApplied !== null) {
+          gstConfigSnapshot = {
+            gstEnabled: Boolean(reqRes.data.gstApplied),
+            gstEffectiveFrom: null,
+            gstRatePercent: Number(reqRes.data.gstRatePercent || 0),
+            isGstApplicable: Boolean(reqRes.data.gstApplied && Number(reqRes.data.gstRatePercent || 0) > 0),
+          }
+        }
       }
 
       setSubmittedSummary({
@@ -470,6 +498,7 @@ export default function PlanEnquiryModal({
         requestNumber,
         transactionId: savedTransactionId,
         plan: selectedPlan,
+        gstConfig: gstConfigSnapshot,
         clientName: data.fullName,
         mobile: data.mobile,
         email: data.email,
@@ -520,7 +549,9 @@ export default function PlanEnquiryModal({
 
       const loginUrl = `${window.location.origin}/admin/login`
       const creds = submittedSummary.credentials
-      const submittedGst = submittedSummary.plan ? calculatePlanGst(submittedSummary.plan.dealAmountINR) : null
+      const submittedGst = submittedSummary.plan
+        ? calculatePlanGst(submittedSummary.plan.dealAmountINR, submittedSummary.gstConfig || gstSettings)
+        : null
       const summaryLines = [
         `*Javitri Trading Service Pvt. Ltd.*`,
         `Plan Registration Confirmation`,
@@ -529,8 +560,8 @@ export default function PlanEnquiryModal({
         `*Registration ID:* ${submittedSummary.regId || '—'}`,
         submittedSummary.requestNumber ? `*Request No:* ${submittedSummary.requestNumber}` : null,
         `*Selected Plan:* ${submittedSummary.plan?.name} (${submittedSummary.plan?.deal})`,
-        submittedGst ? `*GST (18%):* ${submittedGst.gstFormatted}` : null,
-        submittedGst ? `*Total Payable (Incl. 18% GST):* ${submittedGst.totalPayableFormatted}` : null,
+        submittedGst?.isGstApplicable ? `*GST (${submittedGst.gstRatePercent}%):* ${submittedGst.gstFormatted}` : null,
+        submittedGst ? `*Total Payable${submittedGst.isGstApplicable ? ` (Incl. ${submittedGst.gstRatePercent}% GST)` : ''}:* ${submittedGst.totalPayableFormatted}` : null,
         `*Daily Estimate:* ${submittedSummary.plan?.daily} / day (Mon-Fri)`,
         submittedSummary.transactionId ? `*Transaction / UTR ID:* ${submittedSummary.transactionId}` : null,
         ``,
@@ -584,7 +615,9 @@ export default function PlanEnquiryModal({
   /* ── Success Screen ── */
   if (submitted) {
     const creds = submittedSummary?.credentials
-    const submittedGst = submittedSummary?.plan ? calculatePlanGst(submittedSummary.plan.dealAmountINR) : null
+    const submittedGst = submittedSummary?.plan
+      ? calculatePlanGst(submittedSummary.plan.dealAmountINR, submittedSummary.gstConfig || gstSettings)
+      : null
     return (
       <>
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" onClick={onClose}>
@@ -626,7 +659,10 @@ export default function PlanEnquiryModal({
                   </p>
                   {submittedGst && (
                     <p className="text-[11px] font-bold text-[#92400e] mt-0.5">
-                      + 18% GST ({submittedGst.gstFormatted}) = <span className="text-[#059669] font-black">{submittedGst.totalPayableFormatted}</span>
+                      {submittedGst.isGstApplicable
+                        ? `+ ${submittedGst.gstRatePercent}% GST (${submittedGst.gstFormatted}) = `
+                        : 'Total Payable: '}
+                      <span className="text-[#059669] font-black">{submittedGst.totalPayableFormatted}</span>
                     </p>
                   )}
                 </div>
@@ -799,7 +835,7 @@ export default function PlanEnquiryModal({
               <div className="grid grid-cols-2 gap-3 max-h-[42vh] overflow-y-auto pr-1">
                 {plansList.map(plan => {
                   const isSel = selectedPlan?.slug === plan.slug
-                  const gst = calculatePlanGst(plan.dealAmountINR)
+                  const gst = calculatePlanGst(plan.dealAmountINR, gstSettings)
                   return (
                     <button
                       key={plan.slug}
@@ -814,8 +850,16 @@ export default function PlanEnquiryModal({
                       {isSel && <div className="absolute top-0 left-0 right-0 h-1 royal-gold-line" />}
                       <p className="text-xs font-bold text-[#64748b]">{plan.name}</p>
                       <p className="text-base font-black text-[#0b1e3f] mt-0.5">{plan.deal}</p>
-                      <p className="text-[11px] font-bold text-[#b45309] mt-0.5">+ 18% GST: {gst.gstFormatted}</p>
-                      <p className="text-[11px] font-black text-[#059669]">Total: {gst.totalPayableFormatted}</p>
+                      {gst.isGstApplicable ? (
+                        <>
+                          <p className="text-[11px] font-bold text-[#b45309] mt-0.5">+ {gst.gstRatePercent}% GST: {gst.gstFormatted}</p>
+                          <p className="text-[11px] font-black text-[#059669]">Total: {gst.totalPayableFormatted}</p>
+                        </>
+                      ) : (
+                        <p className="text-[10px] font-bold text-[#64748b] mt-0.5">
+                          {gst.gstEnabled && gst.gstEffectiveDateLabel ? `GST ₹0 till ${gst.gstEffectiveDateLabel}` : 'No GST'}
+                        </p>
+                      )}
                       <p className="text-xs font-black text-[#1d4ed8] mt-1">{plan.daily} / day* (Mon–Fri)</p>
                     </button>
                   )
@@ -824,18 +868,28 @@ export default function PlanEnquiryModal({
               {selectedPlan && selectedGst && (
                 <div className="mt-3 rounded-2xl p-3.5 bg-amber-50/80 border border-amber-200 space-y-1 text-xs">
                   <p className="text-[10px] font-black uppercase tracking-wider text-[#92400e] mb-1">
-                    18% GST Breakdown — {selectedPlan.name}
+                    {selectedGst.isGstApplicable
+                      ? `${selectedGst.gstRatePercent}% GST Breakdown — ${selectedPlan.name}`
+                      : `Payment Summary — ${selectedPlan.name}`}
                   </p>
                   <div className="flex justify-between items-center">
                     <span className="text-[#475569] font-medium">Plan Amount (Base)</span>
                     <span className="font-bold text-[#0b1e3f]">{selectedGst.baseFormatted}</span>
                   </div>
                   <div className="flex justify-between items-center">
-                    <span className="text-[#92400e] font-semibold">+ GST (18%)</span>
+                    <span className="text-[#92400e] font-semibold">
+                      {selectedGst.isGstApplicable
+                        ? `+ GST (${selectedGst.gstRatePercent}%)`
+                        : (selectedGst.gstEnabled && selectedGst.gstEffectiveDateLabel
+                            ? `+ GST (0% · from ${selectedGst.gstEffectiveDateLabel})`
+                            : '+ GST (0%)')}
+                    </span>
                     <span className="font-extrabold text-[#b45309]">{selectedGst.gstFormatted}</span>
                   </div>
                   <div className="flex justify-between items-center pt-1 border-t border-amber-200">
-                    <span className="font-extrabold text-[#0b1e3f]">Total Payable (Incl. 18% GST)</span>
+                    <span className="font-extrabold text-[#0b1e3f]">
+                      {selectedGst.isGstApplicable ? `Total Payable (Incl. ${selectedGst.gstRatePercent}% GST)` : 'Total Payable'}
+                    </span>
                     <span className="font-black text-[#059669] text-sm">{selectedGst.totalPayableFormatted}</span>
                   </div>
                 </div>
@@ -1123,11 +1177,19 @@ export default function PlanEnquiryModal({
                       <span className="font-bold text-[#0f172a]">{selectedGst.baseFormatted}</span>
                     </div>
                     <div className="flex justify-between items-center">
-                      <span className="text-[#92400e] font-semibold">+ GST (18%)</span>
+                      <span className="text-[#92400e] font-semibold">
+                        {selectedGst.isGstApplicable
+                          ? `+ GST (${selectedGst.gstRatePercent}%)`
+                          : (selectedGst.gstEnabled && selectedGst.gstEffectiveDateLabel
+                              ? `+ GST (0% · from ${selectedGst.gstEffectiveDateLabel})`
+                              : '+ GST (0%)')}
+                      </span>
                       <span className="font-extrabold text-[#b45309]">{selectedGst.gstFormatted}</span>
                     </div>
                     <div className="flex justify-between items-center pt-1 border-t border-amber-200">
-                      <span className="text-[#0b1e3f] font-extrabold">Total Payable (Incl. 18% GST)</span>
+                      <span className="text-[#0b1e3f] font-extrabold">
+                        {selectedGst.isGstApplicable ? `Total Payable (Incl. ${selectedGst.gstRatePercent}% GST)` : 'Total Payable'}
+                      </span>
                       <span className="font-black text-[#059669] text-sm">{selectedGst.totalPayableFormatted}</span>
                     </div>
                   </div>

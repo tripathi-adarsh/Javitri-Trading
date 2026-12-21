@@ -6,8 +6,7 @@ const {
   sequelize, Plan, PromoCode, Order,
   LegalDocument, LegalConsent,
 } = require('../models/index')
-
-const GST_RATE = 0.18
+const { getGstSettings } = require('../utils/gstSettings')
 
 function getRazorpay () {
   return new Razorpay({
@@ -39,13 +38,24 @@ async function calculateAmount (plan, promoCode) {
     discountPaise = promoCode.discount_paise
   }
 
+  const gstSettings   = await getGstSettings()
   const basePaise     = plan.price_paise
   const feePaise      = plan.platform_fee_paise
   const taxablePaise  = basePaise + feePaise - discountPaise
-  const gstPaise      = Math.round(taxablePaise * GST_RATE)
+  const gstPaise      = Math.round(taxablePaise * gstSettings.effectiveGstRate)
   const totalPaise    = taxablePaise + gstPaise
 
-  return { basePaise, feePaise, discountPaise, gstPaise, totalPaise, error: null }
+  return {
+    basePaise,
+    feePaise,
+    discountPaise,
+    gstPaise,
+    totalPaise,
+    gstRatePercent: gstSettings.effectiveGstPercent,
+    isGstApplicable: gstSettings.isGstApplicable,
+    gstEffectiveFrom: gstSettings.gstEffectiveFrom,
+    error: null,
+  }
 }
 
 // ── Preview order (no DB write) ───────────────────────────────────────────────
@@ -78,8 +88,11 @@ exports.previewOrder = async (req, res, next) => {
         baseAmount:   amounts.basePaise / 100,
         platformFee:  amounts.feePaise / 100,
         discount:     amounts.discountPaise / 100,
-        gst:          amounts.gstPaise / 100,
-        totalAmount:  amounts.totalPaise / 100,
+        gst:              amounts.gstPaise / 100,
+        gstRatePercent:   amounts.gstRatePercent,
+        isGstApplicable:  amounts.isGstApplicable,
+        gstEffectiveFrom: amounts.gstEffectiveFrom,
+        totalAmount:      amounts.totalPaise / 100,
         promoApplied: promoCode?.code || null,
       },
     })
@@ -262,8 +275,11 @@ exports.createOrder = async (req, res, next) => {
           base:       amounts.basePaise / 100,
           platformFee:amounts.feePaise / 100,
           discount:   amounts.discountPaise / 100,
-          gst:        amounts.gstPaise / 100,
-          total:      amounts.totalPaise / 100,
+          gst:              amounts.gstPaise / 100,
+          gstRatePercent:   amounts.gstRatePercent,
+          isGstApplicable:  amounts.isGstApplicable,
+          gstEffectiveFrom: amounts.gstEffectiveFrom,
+          total:            amounts.totalPaise / 100,
         },
       },
     })

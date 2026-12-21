@@ -7,6 +7,7 @@ import {
 import PlanEnquiryModal from '../components/PlanEnquiryModal.jsx'
 import { api } from '../utils/api.js'
 import { useLang } from '../context/LanguageContext.jsx'
+import { useTrading } from '../context/TradingContext.jsx'
 import {
   TRADING_PLANS,
   TENURE_OPTIONS,
@@ -30,6 +31,7 @@ function enrichPlan(plan) {
 
 export default function PlansPage() {
   const { t, lang } = useLang()
+  const { gstSettings, setGstSettings } = useTrading()
   const [searchParams] = useSearchParams()
   const urlReferralCode = (searchParams.get('ref') || '').trim().toUpperCase()
   const [plans, setPlans] = useState([])
@@ -48,6 +50,7 @@ export default function PlansPage() {
     setLoading(true)
     api.plans.list()
       .then(res => {
+        if (res.data?.gstSettings) setGstSettings(res.data.gstSettings)
         const apiPlans = res.data?.plans || []
         if (Array.isArray(apiPlans) && apiPlans.length > 0) {
           // Format plans directly from database
@@ -149,7 +152,7 @@ export default function PlansPage() {
                 const daily = Number(plan.proposedDailyINR || plan.associatedValueINR || 0)
                 const weekly = daily * TRADING_DAYS_PER_WEEK
                 const monthly = daily * TRADING_DAYS_PER_MONTH
-                const gst = calculatePlanGst(plan.dealAmountINR)
+                const gst = calculatePlanGst(plan.dealAmountINR, gstSettings)
                 const featuresList = parseFeatures(plan.features)
 
                 return (
@@ -178,18 +181,33 @@ export default function PlansPage() {
                         )}
                       </div>
 
-                      {/* 18% GST Calculation Section */}
+                      {/* Dynamic GST Calculation Section */}
                       <div className="rounded-2xl p-3.5 bg-amber-50/70 border border-amber-200/80 space-y-1.5 text-xs my-3">
                         <div className="flex justify-between items-center">
                           <span className="text-[#475569] font-medium">{t('plans_base_amount_label')}</span>
                           <span className="font-bold text-[#0b1e3f]">{gst.baseFormatted}</span>
                         </div>
-                        <div className="flex justify-between items-center">
-                          <span className="text-[#92400e] font-semibold">+ {t('plans_gst_label')}</span>
+                        <div className="flex justify-between items-center gap-1">
+                          <span className="text-[#92400e] font-semibold">
+                            {gst.isGstApplicable
+                              ? `+ GST (${gst.gstRatePercent}%):`
+                              : (lang === 'hi' ? '+ GST (0%):' : '+ GST (0%):')}
+                          </span>
                           <span className="font-extrabold text-[#b45309]">{gst.gstFormatted}</span>
                         </div>
+                        {!gst.isGstApplicable && gst.gstEnabled && gst.gstEffectiveDateLabel && (
+                          <p className="text-[10px] font-semibold text-[#64748b]">
+                            {lang === 'hi'
+                              ? `* ${gst.configuredGstRatePercent}% GST ${gst.gstEffectiveDateLabel} से लागू होगा`
+                              : `* ${gst.configuredGstRatePercent}% GST applicable from ${gst.gstEffectiveDateLabel}`}
+                          </p>
+                        )}
                         <div className="flex justify-between items-center pt-1.5 border-t border-amber-200">
-                          <span className="text-[#0b1e3f] font-extrabold">{t('plans_total_payable_label')}</span>
+                          <span className="text-[#0b1e3f] font-extrabold">
+                            {gst.isGstApplicable
+                              ? t('plans_total_payable_label')
+                              : (lang === 'hi' ? 'कुल देय राशि:' : 'Total Payable:')}
+                          </span>
                           <span className="font-black text-[#059669] text-sm">{gst.totalPayableFormatted}</span>
                         </div>
                       </div>
@@ -239,14 +257,18 @@ export default function PlansPage() {
                 const d = Number(p.proposedDailyINR || p.associatedValueINR || 0)
                 const w = d * TRADING_DAYS_PER_WEEK
                 const m = d * TRADING_DAYS_PER_MONTH
-                const gst = calculatePlanGst(p.dealAmountINR)
+                const gst = calculatePlanGst(p.dealAmountINR, gstSettings)
                 return (
                   <div key={p.slug || p.name} className="p-4 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-xs font-black text-[#1d4ed8]">{p.name}</p>
                       <p className="text-base font-black text-[#0b1e3f]">{gst.baseFormatted}</p>
                       <p className="text-[11px] font-bold text-[#b45309]">
-                        + 18% GST: {gst.gstFormatted} · <span className="text-[#059669] font-black">Total: {gst.totalPayableFormatted}</span>
+                        {gst.isGstApplicable
+                          ? `+ ${gst.gstRatePercent}% GST: ${gst.gstFormatted}`
+                          : (gst.gstEnabled && gst.gstEffectiveDateLabel ? `GST ₹0 (from ${gst.gstEffectiveDateLabel})` : 'GST: ₹0')}
+                        {' · '}
+                        <span className="text-[#059669] font-black">Total: {gst.totalPayableFormatted}</span>
                       </p>
                       <p className="text-[11px] text-[#475569] font-semibold mt-0.5">
                         Daily: <strong className="text-[#1d4ed8]">{formatINR(d)}</strong> · Monthly: <strong className="text-[#b45309]">{formatINR(m)}</strong>
@@ -272,8 +294,12 @@ export default function PlansPage() {
                   <tr className="border-b border-[#e2e8f0] bg-white text-[#0b1e3f] uppercase font-black text-[10px] tracking-wider">
                     <th className="py-4 px-5">Plan Name</th>
                     <th className="py-4 px-5">Principal Amount</th>
-                    <th className="py-4 px-5 text-[#92400e]">18% GST</th>
-                    <th className="py-4 px-5 text-[#059669]">Total (Incl. GST)</th>
+                    <th className="py-4 px-5 text-[#92400e]">
+                      {gstSettings?.isGstApplicable ? `${gstSettings.effectiveGstPercent}% GST` : 'GST (0%)'}
+                    </th>
+                    <th className="py-4 px-5 text-[#059669]">
+                      {gstSettings?.isGstApplicable ? 'Total (Incl. GST)' : 'Total Payable'}
+                    </th>
                     <th className="py-4 px-5">Daily</th>
                     <th className="py-4 px-5">Weekly</th>
                     <th className="py-4 px-5">Monthly</th>
@@ -286,7 +312,7 @@ export default function PlansPage() {
                     const d = Number(p.proposedDailyINR || p.associatedValueINR || 0)
                     const w = d * TRADING_DAYS_PER_WEEK
                     const m = d * TRADING_DAYS_PER_MONTH
-                    const gst = calculatePlanGst(p.dealAmountINR)
+                    const gst = calculatePlanGst(p.dealAmountINR, gstSettings)
 
                     return (
                       <tr key={p.slug || p.name} className="hover:bg-blue-50/40 transition-colors">

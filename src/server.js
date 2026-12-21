@@ -169,6 +169,59 @@ async function start() {
       type: DataTypes.BIGINT.UNSIGNED,
       allowNull: true,
     });
+    await ensureColumn('client_plan_requests', 'gst_applied', {
+      type: DataTypes.BOOLEAN,
+      allowNull: true,
+    });
+    await ensureColumn('client_plan_requests', 'gst_rate_percent', {
+      type: DataTypes.DECIMAL(5, 2),
+      allowNull: true,
+    });
+    await ensureColumn('client_plan_requests', 'gst_amount_paise', {
+      type: DataTypes.BIGINT.UNSIGNED,
+      allowNull: true,
+    });
+    await ensureColumn('client_plan_requests', 'payable_amount_paise', {
+      type: DataTypes.BIGINT.UNSIGNED,
+      allowNull: true,
+    });
+    const addedTaxType = await ensureColumn('client_plan_requests', 'tax_type', {
+      type: DataTypes.STRING(15),
+      allowNull: true,
+    });
+    if (addedTaxType) {
+      try {
+        await sequelize.query(`
+          UPDATE client_plan_requests cpr
+          SET tax_type = CASE
+            WHEN EXISTS (
+              SELECT 1 FROM invoices inv
+              WHERE inv.plan_request_id = cpr.id AND inv.invoice_type = 'gst'
+            ) THEN 'gst'
+            WHEN cpr.gst_applied = 1 THEN 'gst'
+            WHEN COALESCE(
+              cpr.upgrade_difference_amount,
+              cpr.deal_amount,
+              (SELECT COALESCE(p.deal_amount_paise, p.price_paise, 0) FROM plans p WHERE p.slug = cpr.plan_slug LIMIT 1),
+              0
+            ) > 0
+              AND COALESCE(cpr.payment_amount, 0) > COALESCE(
+                cpr.upgrade_difference_amount,
+                cpr.deal_amount,
+                (SELECT COALESCE(p.deal_amount_paise, p.price_paise, 0) FROM plans p WHERE p.slug = cpr.plan_slug LIMIT 1),
+                0
+              ) + 100
+              THEN 'gst'
+            WHEN cpr.payment_status = 'success' THEN 'non_gst'
+            WHEN cpr.gst_applied = 0 THEN 'non_gst'
+            ELSE NULL
+          END
+          WHERE cpr.tax_type IS NULL
+        `);
+      } catch (taxBackfillErr) {
+        console.warn('⚠ client_plan_requests.tax_type backfill skipped:', taxBackfillErr.message);
+      }
+    }
 
     await ensureColumn('plans', 'referral_bonus_paise', {
       type: DataTypes.BIGINT.UNSIGNED,

@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react'
 import jsPDF from 'jspdf'
 import html2canvas from 'html2canvas'
 import { FileText, Download, Loader2, ChevronDown } from 'lucide-react'
+import { useTrading } from '../context/TradingContext.jsx'
+import { api } from '../utils/api.js'
 
 /* ─── Company ─────────────────────────────────────────────── */
 const CO = {
@@ -27,7 +29,7 @@ const CO = {
   branch:        'KHAGA',
   accountType:   'Current Account',
 }
-const CGST_R = 9, SGST_R = 9, IGST_R = 9
+const DEFAULT_GST_RATE = 18
 
 /* ─── Plans ────────────────────────────────────────────────── */
 const PLANS = [
@@ -98,7 +100,7 @@ function amountInWords(amt) {
 }
 
 /* ─── INVOICE PRINT DOM ────────────────────────────────────── */
-function InvoicePrint({ d }) {
+function InvoicePrint({ d, gstRatePercent = DEFAULT_GST_RATE }) {
   const plan    = PLANS.find(p=>p.value===d.plan)
   const dur     = DURATIONS.find(x=>x.value===d.duration)
   const planAmt = plan ? plan.amount : 0
@@ -106,9 +108,12 @@ function InvoicePrint({ d }) {
   /* GST calc */
   const taxable = planAmt
   const isInter = d.gstSupplyType === 'inter_state'
-  const cgst    = d.gstMode ? +(taxable*CGST_R/100).toFixed(2) : 0
-  const sgst    = d.gstMode && !isInter ? +(taxable*SGST_R/100).toFixed(2) : 0
-  const igst    = d.gstMode && isInter ? +(taxable*IGST_R/100).toFixed(2) : 0
+  const cleanRate = Number.isFinite(Number(gstRatePercent)) && Number(gstRatePercent) > 0 ? Number(gstRatePercent) : DEFAULT_GST_RATE
+  const halfRate = +(cleanRate / 2).toFixed(2)
+  const totalTax = d.gstMode ? +(taxable * cleanRate / 100).toFixed(2) : 0
+  const cgst    = d.gstMode ? +(totalTax / 2).toFixed(2) : 0
+  const sgst    = d.gstMode && !isInter ? +(totalTax - cgst).toFixed(2) : 0
+  const igst    = d.gstMode && isInter ? +(totalTax - cgst).toFixed(2) : 0
   const total   = +(taxable+cgst+sgst+igst).toFixed(2)
 
   /* Due date — next installment month */
@@ -242,11 +247,11 @@ function InvoicePrint({ d }) {
                   <td style={{ padding:'4px 8px', textAlign:'right' }}>₹ 0</td>
                 </tr>
                 <tr style={{ borderBottom:'1px solid #e2e8f0' }}>
-                  <td style={{ padding:'4px 8px', color:muted }}>CGST @ {CGST_R}%</td>
+                  <td style={{ padding:'4px 8px', color:muted }}>CGST @ {halfRate}%</td>
                   <td style={{ padding:'4px 8px', textAlign:'right', color:green }}>₹ {inr(cgst)}</td>
                 </tr>
                 <tr style={{ borderBottom:'1px solid #e2e8f0' }}>
-                  <td style={{ padding:'4px 8px', color:muted }}>{isInter ? `IGST @ ${IGST_R}%` : `SGST @ ${SGST_R}%`}</td>
+                  <td style={{ padding:'4px 8px', color:muted }}>{isInter ? `IGST @ ${halfRate}%` : `SGST @ ${halfRate}%`}</td>
                   <td style={{ padding:'4px 8px', textAlign:'right', color:green }}>₹ {inr(isInter ? igst : sgst)}</td>
                 </tr>
               </>}
@@ -329,19 +334,38 @@ function InvoicePrint({ d }) {
 
 /* ─── MAIN FORM ────────────────────────────────────────────── */
 export default function GenerateInvoicePage() {
+  const { gstSettings, setGstSettings } = useTrading()
   const [gen,  setGen]  = useState(false)
-  const [form, setForm] = useState({
+  const [manualGstMode, setManualGstMode] = useState(false)
+  const [form, setForm] = useState(() => ({
     invoiceNo:'', date:todayISO(),
     txnId:'', paymentMode:'UPI',
     plan:'', duration:'', installment:'',
     clientName:'', clientPhone:'', clientEmail:'',
-    gstMode: false,   // false = Normal, true = GST
+    gstMode: Boolean(gstSettings?.isGstApplicable),
     gstSupplyType: 'intra_state',
-  })
+  }))
 
-  useEffect(()=>{ setForm(f=>({...f,invoiceNo:newNo()})) },[])
+  useEffect(() => {
+    setForm(f => ({ ...f, invoiceNo: newNo() }))
+    api.public.gstSettings()
+      .then(res => {
+        if (res?.data?.gstSettings) setGstSettings(res.data.gstSettings)
+      })
+      .catch(() => {})
+  }, [])
 
-  const set    = (k,v) => setForm(f=>({...f,[k]:v}))
+  useEffect(() => {
+    if (!manualGstMode) {
+      const nextMode = Boolean(gstSettings?.isGstApplicable)
+      setForm(f => (f.gstMode === nextMode ? f : { ...f, gstMode: nextMode }))
+    }
+  }, [gstSettings?.isGstApplicable, manualGstMode])
+
+  const set = (k, v) => {
+    if (k === 'gstMode') setManualGstMode(true)
+    setForm(f => ({ ...f, [k]: v }))
+  }
   const setDur = v     => setForm(f=>({...f,duration:v,installment:''}))
   const setPlan= v     => setForm(f=>({...f,plan:v}))
 
@@ -351,10 +375,15 @@ export default function GenerateInvoicePage() {
 
   const planAmt = selPlan ? selPlan.amount : 0
   const isInter = form.gstSupplyType === 'inter_state'
-  const cgst    = form.gstMode ? +(planAmt*CGST_R/100).toFixed(2) : 0
-  const sgst    = form.gstMode && !isInter ? +(planAmt*SGST_R/100).toFixed(2) : 0
-  const igst    = form.gstMode && isInter ? +(planAmt*IGST_R/100).toFixed(2) : 0
-  const total   = planAmt + cgst + sgst + igst
+  const gstRatePct = Number(gstSettings?.gstRatePercent || DEFAULT_GST_RATE) > 0
+    ? Number(gstSettings.gstRatePercent)
+    : DEFAULT_GST_RATE
+  const halfRate = +(gstRatePct / 2).toFixed(2)
+  const totalTax = form.gstMode ? +(planAmt * gstRatePct / 100).toFixed(2) : 0
+  const cgst    = form.gstMode ? +(totalTax / 2).toFixed(2) : 0
+  const sgst    = form.gstMode && !isInter ? +(totalTax - cgst).toFixed(2) : 0
+  const igst    = form.gstMode && isInter ? +(totalTax - cgst).toFixed(2) : 0
+  const total   = +(planAmt + cgst + sgst + igst).toFixed(2)
 
   /* Due date for multi-month */
   const showDue  = selDur && selDur.months > 1 && form.installment
@@ -457,7 +486,7 @@ export default function GenerateInvoicePage() {
           <div style={{ display:'flex', gap:'12px' }}>
             {[
               { val:false, label:'Standard Invoice', sub:'Without GST (Direct Service)' },
-              { val:true,  label:'GST Tax Invoice', sub:'CGST 9% + SGST/IGST 9%' },
+              { val:true,  label:'GST Tax Invoice', sub:`CGST ${halfRate}% + SGST/IGST ${halfRate}% (${gstRatePct}%)` },
             ].map(opt => (
               <button key={String(opt.val)}
                 onClick={() => set('gstMode', opt.val)}
@@ -478,8 +507,8 @@ export default function GenerateInvoicePage() {
           {form.gstMode && (
             <div style={{ display:'flex', gap:'10px', marginTop:'12px' }}>
               {[
-                { val:'intra_state', label:'Intra-State (CGST 9% + SGST 9%)' },
-                { val:'inter_state', label:'Inter-State (CGST 9% + IGST 9%)' },
+                { val:'intra_state', label:`Intra-State (CGST ${halfRate}% + SGST ${halfRate}%)` },
+                { val:'inter_state', label:`Inter-State (CGST ${halfRate}% + IGST ${halfRate}%)` },
               ].map(sOpt => (
                 <button key={sOpt.val}
                   onClick={() => set('gstSupplyType', sOpt.val)}
@@ -584,8 +613,8 @@ export default function GenerateInvoicePage() {
               {form.gstMode && planAmt > 0 && (
                 <div style={{ borderTop:'1px solid #e2e8f0', paddingTop:'12px', display:'flex', gap:'20px', flexWrap:'wrap' }}>
                   <div><div style={{ fontSize:'10px', color:'#64748b', fontWeight:'700', marginBottom:'3px' }}>TAXABLE BASE</div><div style={{ fontSize:'14px', fontWeight:'700', color:'#334155' }}>₹ {inr(planAmt)}</div></div>
-                  <div><div style={{ fontSize:'10px', color:'#64748b', fontWeight:'700', marginBottom:'3px' }}>CGST 9%</div><div style={{ fontSize:'14px', fontWeight:'700', color:'#059669' }}>₹ {inr(cgst)}</div></div>
-                  <div><div style={{ fontSize:'10px', color:'#64748b', fontWeight:'700', marginBottom:'3px' }}>{isInter ? 'IGST 9%' : 'SGST 9%'}</div><div style={{ fontSize:'14px', fontWeight:'700', color:'#059669' }}>₹ {inr(isInter ? igst : sgst)}</div></div>
+                  <div><div style={{ fontSize:'10px', color:'#64748b', fontWeight:'700', marginBottom:'3px' }}>CGST {halfRate}%</div><div style={{ fontSize:'14px', fontWeight:'700', color:'#059669' }}>₹ {inr(cgst)}</div></div>
+                  <div><div style={{ fontSize:'10px', color:'#64748b', fontWeight:'700', marginBottom:'3px' }}>{isInter ? `IGST ${halfRate}%` : `SGST ${halfRate}%`}</div><div style={{ fontSize:'14px', fontWeight:'700', color:'#059669' }}>₹ {inr(isInter ? igst : sgst)}</div></div>
                   <div><div style={{ fontSize:'10px', color:'#64748b', fontWeight:'700', marginBottom:'3px' }}>TOTAL INCL. GST</div><div style={{ fontSize:'18px', fontWeight:'800', color:'#059669' }}>₹ {inr(total)}</div></div>
                 </div>
               )}
@@ -641,7 +670,7 @@ export default function GenerateInvoicePage() {
 
       {/* Off-screen invoice */}
       <div style={{ position:'fixed', top:0, left:'-9999px', zIndex:-1, background:'#fff' }}>
-        <InvoicePrint d={form} />
+        <InvoicePrint d={form} gstRatePercent={gstRatePct} />
       </div>
 
       <style>{`@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}`}</style>

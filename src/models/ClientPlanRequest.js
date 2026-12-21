@@ -109,6 +109,31 @@ const ClientPlanRequest = sequelize.define('ClientPlanRequest', {
     allowNull: true,
     comment:   'Upgrade difference amount in paise (new deal amount minus old deal amount)',
   },
+  gst_applied: {
+    type:      DataTypes.BOOLEAN,
+    allowNull: true,
+    comment:   'Whether GST applied under dynamic GST settings at plan creation/upgrade time (null = legacy row)',
+  },
+  gst_rate_percent: {
+    type:      DataTypes.DECIMAL(5, 2),
+    allowNull: true,
+    comment:   'GST rate percent snapshotted at creation/upgrade time (e.g. 18 or 0)',
+  },
+  gst_amount_paise: {
+    type:      DataTypes.BIGINT.UNSIGNED,
+    allowNull: true,
+    comment:   'GST amount in paise snapshotted at creation/upgrade time',
+  },
+  payable_amount_paise: {
+    type:      DataTypes.BIGINT.UNSIGNED,
+    allowNull: true,
+    comment:   'Total payable amount in paise (base + GST) snapshotted at creation/upgrade time',
+  },
+  tax_type: {
+    type:      DataTypes.STRING(15),
+    allowNull: true,
+    comment:   'Explicit saved payment tax category: gst or non_gst',
+  },
 }, {
   tableName: 'client_plan_requests',
   indexes: [
