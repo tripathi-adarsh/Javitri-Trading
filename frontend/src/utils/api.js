@@ -224,8 +224,9 @@ export const api = {
     },
 
     marketHolidays: {
-      create: (body, token) => request('/market/holidays',       { method: 'POST', body, headers: authHeader(token) }),
-      remove: (id, token)   => request(`/market/holidays/${id}`, { method: 'DELETE', headers: authHeader(token) }),
+      create: (body, token)     => request('/market/holidays',       { method: 'POST', body, headers: authHeader(token) }),
+      update: (id, body, token) => request(`/market/holidays/${id}`, { method: 'PUT', body, headers: authHeader(token) }),
+      remove: (id, token)       => request(`/market/holidays/${id}`, { method: 'DELETE', headers: authHeader(token) }),
     },
   },
 
@@ -252,6 +253,6 @@ export const api = {
   // ── Live NSE Market Indices & Holidays ────────────────────────────────────
   market: {
     indices:  () => request(`/market/indices?_=${Date.now()}`, { cache: 'no-store' }),
-    holidays: () => request('/market/holidays'),
+    holidays: (includeInactive = false) => request(`/market/holidays${includeInactive ? '?includeInactive=true' : ''}`),
   },
 }

@@ -473,7 +473,7 @@ export default function InvoicesPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-[#1d4ed8]" />
-            <h2 className="text-xs sm:text-sm font-extrabold text-[#0f172a]">Auto-Fill From Confirmed Success Payment</h2>
+            <h2 className="text-xs sm:text-sm">Select Client</h2>
           </div>
           {selectedSourceId && (
             <button
@@ -490,17 +490,17 @@ export default function InvoicesPage() {
           onChange={e => handleSelectPaymentSource(e.target.value)}
           className="w-full rounded-xl px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold bg-white border border-[#cbd5e1]"
         >
-          <option value="">— Select a Paid (Success) Client Plan Request ({sources.length}) —</option>
+          <option value="">Select a Client Plan Request ({sources.length})</option>
           {sources.map(s => {
             const info = resolveSourceTaxInfo(s, gstSettings?.gstRatePercent || 18)
             const gstDetail = info.isGst
               ? (info.baseINR > 0 && info.paidINR > info.baseINR + 1
                   ? ` (Base ₹${Number(info.baseINR).toLocaleString('en-IN')} + GST)`
-                  : ' (GST Applied)')
-              : ' (No GST)'
+                  : ' (GST)')
+              : ' (Non-GST)'
             return (
               <option key={s.planRequestId} value={s.planRequestId}>
-                [SUCCESS] {s.clientName} ({s.registrationId}) — {s.planName} · Paid ₹{Number(info.paidINR || 0).toLocaleString('en-IN')}{gstDetail} · [{info.isGst ? 'GST' : 'Non-GST'}] {s.existingInvoiceNumber ? `· Auto: ${s.existingInvoiceNumber}` : ''} {s.transactionId ? `· Ref: ${s.transactionId}` : ''} {s.alreadyEmailed ? '· [Email Sent]' : ''}
+                {s.clientName} ({s.registrationId}) — {s.planName} · Paid ₹{Number(info.paidINR || 0).toLocaleString('en-IN')}{gstDetail}
               </option>
             )
           })}
@@ -565,16 +565,10 @@ export default function InvoicesPage() {
                 <span className="inline-flex items-center gap-1.5">
                   <Lock className="h-3.5 w-3.5 shrink-0" />
                   {isGst
-                    ? 'Locked to GST Tax Invoice (payment received with GST).'
-                    : 'Locked to Non-GST Invoice (payment received without GST).'}
+                    ? 'Auto-locked to GST Tax Invoice (saved from client plan GST setting).'
+                    : 'Auto-locked to Non-GST Invoice (saved from client plan Non-GST setting).'}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => handleSelectPaymentSource('')}
-                  className="text-[#1d4ed8] font-bold hover:underline cursor-pointer"
-                >
-                  Unlock Manual
-                </button>
+        
               </div>
             )}
           </div>

@@ -371,11 +371,9 @@ function PlanEntryCard({ r, token, onUpdate, isAdmin, employees = [], planLabel 
   const configuredRate = Number(r.gstRatePercent || 0) > 0
     ? Number(r.gstRatePercent)
     : (Number(gstSettings?.gstRatePercent || 18) > 0 ? Number(gstSettings.gstRatePercent) : 18)
-  const initialTaxType = isPaid
-    ? ((savedIsGst !== null && savedIsGst !== undefined) ? (savedIsGst ? 'gst' : 'non_gst') : 'non_gst')
-    : (gstSettings?.isGstApplicable
-        ? 'gst'
-        : ((savedIsGst !== null && savedIsGst !== undefined) ? (savedIsGst ? 'gst' : 'non_gst') : 'non_gst'))
+  const initialTaxType = (savedIsGst !== null && savedIsGst !== undefined)
+    ? (savedIsGst ? 'gst' : 'non_gst')
+    : (isPaid ? 'non_gst' : (gstSettings?.isGstApplicable ? 'gst' : 'non_gst'))
   const effectiveIsGst = initialTaxType === 'gst'
   const effectiveGstConfig = {
     gstEnabled: effectiveIsGst,

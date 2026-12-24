@@ -1,6 +1,6 @@
 'use strict'
 const { MarketHoliday } = require('../models/index')
-const { getHolidaysMap, getHolidayForDate, NSE_HOLIDAYS_2026 } = require('../utils/marketHolidays')
+const { getHolidaysMap, getHolidaysList, getHolidayForDate, NSE_HOLIDAYS_2026 } = require('../utils/marketHolidays')
 
 const CACHE_TTL_MS = 2000
 let cachedData = null
@@ -217,10 +217,10 @@ exports.getLiveIndices = async (_req, res) => {
   }
 }
 
-exports.listHolidays = async (_req, res, next) => {
+exports.listHolidays = async (req, res, next) => {
   try {
-    const map = await getHolidaysMap()
-    const holidays = [...map.values()].sort((a, b) => String(a.date).localeCompare(String(b.date)))
+    const includeInactive = String(req.query?.includeInactive || '').toLowerCase() === 'true'
+    const holidays = await getHolidaysList({ includeInactive })
     res.json({ success: true, data: { holidays } })
   } catch (err) {
     next(err)
@@ -229,30 +229,80 @@ exports.listHolidays = async (_req, res, next) => {
 
 exports.createHoliday = async (req, res, next) => {
   try {
-    const { holidayDate, nameEn, nameHi } = req.body
-    if (!holidayDate || !/^\d{4}-\d{2}-\d{2}$/.test(String(holidayDate))) {
+    const { holidayDate, nameEn, nameHi, isActive } = req.body
+    const cleanDate = String(holidayDate || '').trim()
+    if (!cleanDate || !/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
       return res.status(422).json({ success: false, message: 'holidayDate must be YYYY-MM-DD' })
     }
     if (!String(nameEn || '').trim()) {
       return res.status(422).json({ success: false, message: 'Holiday name (English) is required' })
     }
-    const existing = await MarketHoliday.findOne({ where: { holiday_date: holidayDate } })
+    const activeVal = isActive === undefined ? true : Boolean(isActive)
+    const existing = await MarketHoliday.findOne({ where: { holiday_date: cleanDate } })
     if (existing) {
       await existing.update({
         name_en: String(nameEn).trim(),
         name_hi: nameHi ? String(nameHi).trim() : null,
-        is_active: true,
+        is_active: activeVal,
       })
+      cachedAt = 0
       return res.json({ success: true, message: 'Market holiday updated', data: { holiday: existing } })
     }
     const row = await MarketHoliday.create({
-      holiday_date: holidayDate,
+      holiday_date: cleanDate,
       name_en: String(nameEn).trim(),
       name_hi: nameHi ? String(nameHi).trim() : null,
-      is_active: true,
+      is_active: activeVal,
       created_by_user_id: req.userId || null,
     })
+    cachedAt = 0
     res.status(201).json({ success: true, message: 'Market holiday added', data: { holiday: row } })
+  } catch (err) {
+    next(err)
+  }
+}
+
+exports.updateHoliday = async (req, res, next) => {
+  try {
+    const row = await MarketHoliday.findByPk(req.params.id)
+    if (!row) return res.status(404).json({ success: false, message: 'Custom holiday not found' })
+
+    const { holidayDate, nameEn, nameHi, isActive } = req.body || {}
+    const updates = {}
+
+    if (holidayDate !== undefined) {
+      const cleanDate = String(holidayDate || '').trim()
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+        return res.status(422).json({ success: false, message: 'holidayDate must be YYYY-MM-DD' })
+      }
+      if (cleanDate !== String(row.holiday_date).slice(0, 10)) {
+        const conflict = await MarketHoliday.findOne({ where: { holiday_date: cleanDate } })
+        if (conflict && conflict.id !== row.id) {
+          return res.status(409).json({ success: false, message: `A holiday override already exists for ${cleanDate}` })
+        }
+      }
+      updates.holiday_date = cleanDate
+    }
+
+    if (nameEn !== undefined) {
+      const cleanNameEn = String(nameEn || '').trim()
+      if (!cleanNameEn) {
+        return res.status(422).json({ success: false, message: 'Holiday name (English) is required' })
+      }
+      updates.name_en = cleanNameEn
+    }
+
+    if (nameHi !== undefined) {
+      updates.name_hi = nameHi && String(nameHi).trim() ? String(nameHi).trim() : null
+    }
+
+    if (isActive !== undefined) {
+      updates.is_active = Boolean(isActive)
+    }
+
+    await row.update(updates)
+    cachedAt = 0
+    res.json({ success: true, message: 'Market holiday updated', data: { holiday: row } })
   } catch (err) {
     next(err)
   }
@@ -263,6 +313,7 @@ exports.deleteHoliday = async (req, res, next) => {
     const row = await MarketHoliday.findByPk(req.params.id)
     if (!row) return res.status(404).json({ success: false, message: 'Custom holiday not found' })
     await row.destroy()
+    cachedAt = 0
     res.json({ success: true, message: 'Market holiday removed' })
   } catch (err) {
     next(err)

@@ -232,7 +232,7 @@ exports.registerClient = async (req, res, next) => {
     // ── 6. Auto-create plan request if plan slug is provided ───────────────
     let createdPlanRequest = null
     if (req.body.selectedPlanSlug) {
-      const { ClientPlanRequest } = require('../models/index')
+      const { ClientPlanRequest, Plan } = require('../models/index')
 
       // Generate unique request number
       function genReqNum() {
@@ -241,9 +241,18 @@ exports.registerClient = async (req, res, next) => {
         return `REQ-${ymd}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`
       }
 
-      // Round-robin assignment is already done above — re-use same employee
-      const dealPaise = req.body.intendedDealAmount ? Math.round(Number(req.body.intendedDealAmount) * 100) : null
-      const dailyPaise = req.body.intendedDailyAmount ? Math.round(Number(req.body.intendedDailyAmount) * 100) : null
+      // Resolve deal/daily amounts from Plan table if omitted in registration payload
+      let dealPaise = req.body.intendedDealAmount ? Math.round(Number(req.body.intendedDealAmount) * 100) : null
+      let dailyPaise = req.body.intendedDailyAmount ? Math.round(Number(req.body.intendedDailyAmount) * 100) : null
+      let resolvedPlanName = req.body.selectedPlanName || req.body.selectedPlanSlug
+      if (!dealPaise || !dailyPaise || !req.body.selectedPlanName) {
+        const planRow = await Plan.findOne({ where: { slug: req.body.selectedPlanSlug }, transaction: t })
+        if (planRow) {
+          if (!dealPaise) dealPaise = Number(planRow.deal_amount_paise || planRow.price_paise || 0) || null
+          if (!dailyPaise) dailyPaise = Number(planRow.associated_value_paise || 0) || null
+          if (!req.body.selectedPlanName) resolvedPlanName = planRow.name
+        }
+      }
       const gstSnap = computePlanGstSnapshot(dealPaise || 0, await getGstSettings())
 
       createdPlanRequest = await ClientPlanRequest.create({
@@ -251,7 +260,7 @@ exports.registerClient = async (req, res, next) => {
         client_id:            client.id,
         assigned_employee_id: employeeId,
         plan_slug:            req.body.selectedPlanSlug,
-        plan_name:            req.body.selectedPlanName || req.body.selectedPlanSlug,
+        plan_name:            resolvedPlanName,
         deal_amount:          dealPaise,
         daily_amount:         dailyPaise,
         gst_applied:          gstSnap.gstApplied,

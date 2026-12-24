@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react'
 import {
-  HelpCircle, CalendarOff, Plus, Pencil, Trash2, Check, X,
+  HelpCircle, CalendarOff, Plus, Pencil, Trash2, X,
   RefreshCw, ShieldAlert, AlertTriangle, Save
 } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
+import MarketHolidaysSection from '../../components/admin/MarketHolidaysSection.jsx'
 import { api } from '../../utils/api.js'
 import { useTrading } from '../../context/TradingContext.jsx'
 
@@ -33,14 +34,8 @@ export default function FaqHolidaysPage() {
   const [savingFaq, setSavingFaq] = useState(false)
   const [faqMsg, setFaqMsg] = useState('')
 
-  // Holidays state
-  const [holidays, setHolidays] = useState([])
-  const [loadingHolidays, setLoadingHolidays] = useState(true)
-  const [holidayDate, setHolidayDate] = useState('')
-  const [holidayNameEn, setHolidayNameEn] = useState('')
-  const [holidayNameHi, setHolidayNameHi] = useState('')
-  const [savingHoliday, setSavingHoliday] = useState(false)
-  const [holidayMsg, setHolidayMsg] = useState('')
+  // Holidays count badge (managed via shared MarketHolidaysSection)
+  const [holidaysCount, setHolidaysCount] = useState(0)
 
   const loadFaqs = async () => {
     setLoadingFaqs(true)
@@ -51,19 +46,10 @@ export default function FaqHolidaysPage() {
     finally { setLoadingFaqs(false) }
   }
 
-  const loadHolidays = async () => {
-    setLoadingHolidays(true)
-    try {
-      const res = await api.market.holidays()
-      setHolidays(res.data?.holidays || [])
-    } catch { /* handled */ }
-    finally { setLoadingHolidays(false) }
-  }
-
   useEffect(() => {
     if (token) {
       loadFaqs()
-      loadHolidays()
+      api.market.holidays().then(res => setHolidaysCount((res.data?.holidays || []).length)).catch(() => {})
     }
   }, [token])
 
@@ -138,40 +124,6 @@ export default function FaqHolidaysPage() {
     }
   }
 
-  const handleAddHoliday = async (e) => {
-    e.preventDefault()
-    if (!holidayDate || !holidayNameEn.trim()) return
-    setSavingHoliday(true)
-    setHolidayMsg('')
-    try {
-      await api.admin.marketHolidays.create({
-        holidayDate,
-        nameEn: holidayNameEn.trim(),
-        nameHi: holidayNameHi.trim() || undefined,
-      }, token)
-      setHolidayDate('')
-      setHolidayNameEn('')
-      setHolidayNameHi('')
-      setHolidayMsg('Market holiday saved. Clients will automatically see a 1-day advance and same-day notice.')
-      await loadHolidays()
-    } catch (err) {
-      alert(err?.message || 'Could not add holiday')
-    } finally {
-      setSavingHoliday(false)
-    }
-  }
-
-  const handleDeleteHoliday = async (h) => {
-    if (!h.id) return
-    if (!window.confirm(`Remove custom holiday "${h.nameEn}" (${h.date})?`)) return
-    try {
-      await api.admin.marketHolidays.remove(h.id, token)
-      await loadHolidays()
-    } catch (err) {
-      alert(err?.message || 'Failed to delete holiday')
-    }
-  }
-
   return (
     <div className="space-y-4 sm:space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white p-4 sm:p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
@@ -204,7 +156,7 @@ export default function FaqHolidaysPage() {
                 : 'bg-white text-[#475569] border-[#cbd5e1] hover:bg-[#f8fafc]'
             }`}
           >
-            <CalendarOff className="h-3.5 w-3.5" /> Market Holidays ({holidays.length})
+            <CalendarOff className="h-3.5 w-3.5" /> Market Holidays ({holidaysCount})
           </button>
         </div>
       </div>
@@ -405,76 +357,7 @@ export default function FaqHolidaysPage() {
       )}
 
       {tab === 'holidays' && (
-        <div className="space-y-4">
-          <form onSubmit={handleAddHoliday} className="bg-white rounded-2xl border border-[#e2e8f0] p-4 sm:p-5 shadow-xs space-y-3">
-            <p className="text-xs font-extrabold uppercase tracking-wider text-[#0b1e3f]">
-              Add Custom Market Holiday / Non-Trading Closure
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
-              <div>
-                <label className="block text-[11px] font-bold text-[#475569] mb-1">Holiday Date *</label>
-                <input
-                  type="date"
-                  required
-                  value={holidayDate}
-                  onChange={e => setHolidayDate(e.target.value)}
-                  className="w-full rounded-xl px-3 py-2 text-xs border border-[#cbd5e1]"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-[#475569] mb-1">Holiday Reason (English) *</label>
-                <input
-                  required
-                  value={holidayNameEn}
-                  onChange={e => setHolidayNameEn(e.target.value)}
-                  placeholder="e.g. NSE Special Holiday / Diwali"
-                  className="w-full rounded-xl px-3 py-2 text-xs border border-[#cbd5e1]"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-[#475569] mb-1">Holiday Reason (Hindi)</label>
-                <input
-                  value={holidayNameHi}
-                  onChange={e => setHolidayNameHi(e.target.value)}
-                  placeholder="e.g. दिवाली अवकाश"
-                  className="w-full rounded-xl px-3 py-2 text-xs border border-[#cbd5e1]"
-                />
-              </div>
-              <Button type="submit" size="sm" disabled={savingHoliday} className="justify-center">
-                <Check className="h-3.5 w-3.5" /> {savingHoliday ? 'Saving…' : 'Add Holiday'}
-              </Button>
-            </div>
-            {holidayMsg && <p className="text-xs font-bold text-[#059669]">{holidayMsg}</p>}
-          </form>
-
-          <div className="bg-white rounded-2xl border border-[#e2e8f0] divide-y divide-[#f1f5f9] overflow-hidden shadow-xs">
-            {loadingHolidays ? (
-              <div className="p-6 text-xs text-[#64748b]">Loading holidays…</div>
-            ) : holidays.map(h => (
-              <div key={h.date} className="px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="font-mono font-extrabold text-[#0b1e3f] bg-[#f8fafc] px-2.5 py-1 rounded-lg border border-[#e2e8f0]">
-                    {h.date}
-                  </span>
-                  <span className="font-bold text-[#0f172a]">{h.nameEn}</span>
-                  {h.nameHi && <span className="text-[#64748b] font-medium">({h.nameHi})</span>}
-                  <Badge color={h.source === 'admin' ? 'amber' : 'blue'}>
-                    {h.source === 'admin' ? 'Custom Admin Holiday' : 'NSE Holiday'}
-                  </Badge>
-                </div>
-                {h.source === 'admin' && h.id && (
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteHoliday(h)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 cursor-pointer self-start sm:self-auto"
-                  >
-                    <Trash2 className="h-3 w-3" /> Remove
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
+        <MarketHolidaysSection token={token} onCountChange={setHolidaysCount} />
       )}
     </div>
   )

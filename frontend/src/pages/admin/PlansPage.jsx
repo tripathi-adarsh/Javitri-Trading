@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { RefreshCw, AlertTriangle, CheckCircle2, Edit2, ShieldCheck, Tag, Receipt, Calendar } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
+import MarketHolidaysSection from '../../components/admin/MarketHolidaysSection.jsx'
 import { api } from '../../utils/api.js'
 import { useTrading } from '../../context/TradingContext.jsx'
 import { getISTDateISOClient, formatGstDateLabel } from '../../utils/tradingCalculations.js'
@@ -257,6 +258,9 @@ export default function AdminPlansPage() {
           <p className="text-xs font-bold text-[#059669]">{gstMsg}</p>
         )}
       </div>
+
+      {/* Market Holiday Configuration */}
+      <MarketHolidaysSection token={token} compact />
 
       <div className="space-y-4">
         {loading ? (

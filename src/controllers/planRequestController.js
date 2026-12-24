@@ -927,12 +927,17 @@ exports.upgradePlanRequest = async (req, res, next) => {
         ? `Plan upgraded to ${newReq.plan_name} and activated. Previous plan record remains preserved.`
         : `Upgrade request (${newReq.request_number}) created for ${newReq.plan_name}.`,
       data: {
-        requestId:     newReq.id,
-        requestNumber: newReq.request_number,
-        planSlug:      newReq.plan_slug,
-        planName:      newReq.plan_name,
-        status:        newReq.status,
-        paymentStatus: newReq.payment_status,
+        requestId:          newReq.id,
+        requestNumber:      newReq.request_number,
+        planSlug:           newReq.plan_slug,
+        planName:           newReq.plan_name,
+        gstApplied:         Boolean(newReq.gst_applied),
+        gstRatePercent:     Number(newReq.gst_rate_percent || 0),
+        gstAmountPaise:     Number(newReq.gst_amount_paise || 0),
+        payableAmountPaise: Number(newReq.payable_amount_paise || 0),
+        taxType:            newReq.tax_type || (newReq.gst_applied ? 'gst' : 'non_gst'),
+        status:             newReq.status,
+        paymentStatus:      newReq.payment_status,
       },
     })
   } catch (err) {

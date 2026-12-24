@@ -121,7 +121,7 @@ export default function ClientDashboardPage() {
   const [utrMsg, setUtrMsg]                       = useState('')
   const [copiedRefType, setCopiedRefType]         = useState('')
   const [closurePopupOpen, setClosurePopupOpen]   = useState(false)
-  const closurePopupShownRef                      = useRef(false)
+  const closurePopupKeyRef                        = useRef('')
 
   const loadProfile = useCallback(async () => {
     if (!token) return
@@ -182,9 +182,12 @@ export default function ClientDashboardPage() {
   })()
 
   useEffect(() => {
-    if (!loading && data && todayClosureNotice && !closurePopupShownRef.current) {
-      closurePopupShownRef.current = true
-      setClosurePopupOpen(true)
+    if (!loading && data && todayClosureNotice) {
+      const noticeKey = `${todayClosureNotice.dateISO || ''}:${todayClosureNotice.reasonType || ''}:${todayClosureNotice.titleEn || ''}`
+      if (closurePopupKeyRef.current !== noticeKey) {
+        closurePopupKeyRef.current = noticeKey
+        setClosurePopupOpen(true)
+      }
     }
   }, [loading, data, todayClosureNotice])
 
@@ -1353,6 +1356,7 @@ export default function ClientDashboardPage() {
       {closurePopupOpen && todayClosureNotice && (
         <ClientMarketClosureModal
           notice={todayClosureNotice}
+          clientName={client?.fullName || `${user?.first_name || ''} ${user?.last_name || ''}`.trim() || 'Valued Client'}
           onClose={() => setClosurePopupOpen(false)}
         />
       )}
@@ -1392,7 +1396,7 @@ export default function ClientDashboardPage() {
   )
 }
 
-function ClientMarketClosureModal({ notice, onClose }) {
+function ClientMarketClosureModal({ notice, clientName = 'Valued Client', onClose }) {
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') onClose()
@@ -1403,6 +1407,43 @@ function ClientMarketClosureModal({ notice, onClose }) {
 
   if (!notice) return null
 
+  const isHoliday = notice.reasonType === 'holiday'
+  const rawHolidayName = notice.holidayNameEn || String(notice.reasonEn || '').replace(/^Market Holiday:\s*/i, '').trim() || 'Holiday'
+  const rawHolidayHi = notice.holidayNameHi || String(notice.reasonHi || '').replace(/^बाज़ार अवकाश:\s*/i, '').trim() || rawHolidayName
+  const displayName = String(clientName || 'Valued Client').trim() || 'Valued Client'
+
+  // Guard against stale backend responses where "holi" mistakenly matched inside "holiday"
+  const serverGreeting = notice.greeting
+  const isStaleHoliMatch = serverGreeting
+    && /holi/i.test(serverGreeting.prefixEn || '')
+    && !/\bholi\b/i.test(rawHolidayName)
+  const validGreeting = serverGreeting && !isStaleHoliMatch ? serverGreeting : null
+
+  const isChristmas = /\b(christmas|x-?mas)\b/i.test(rawHolidayName) && !/\b(before|eve)\b/i.test(rawHolidayName)
+  const isSaturday = /saturday/i.test(notice.reasonEn || notice.titleEn || '')
+  const isSunday = /sunday/i.test(notice.reasonEn || notice.titleEn || '')
+  const weekendDayEn = isSaturday ? 'Saturday' : (isSunday ? 'Sunday' : 'Weekend')
+  const weekendDayHi = isSaturday ? 'शुभ शनिवार' : (isSunday ? 'शुभ रविवार' : 'शुभ सप्ताहांत')
+
+  const greeting = isHoliday
+    ? (validGreeting || {
+        emoji: isChristmas ? '🎄' : '🎉',
+        theme: isChristmas ? 'christmas' : 'festive',
+        prefixEn: isChristmas
+          ? 'Merry Christmas'
+          : (/^(happy|merry|warm|blessed|eid)\b/i.test(rawHolidayName) ? rawHolidayName : `Happy ${rawHolidayName}`),
+        prefixHi: isChristmas
+          ? 'क्रिसमस की हार्दिक शुभकामनाएँ'
+          : (rawHolidayHi.includes('शुभकामना') || rawHolidayHi.includes('मुबारक') ? rawHolidayHi : `${rawHolidayHi} की हार्दिक शुभकामनाएँ`),
+      })
+    : {
+        emoji: '📅',
+        theme: 'weekend',
+        prefixEn: `Happy ${weekendDayEn}`,
+        prefixHi: weekendDayHi,
+      }
+  const isChristmasTheme = greeting.theme === 'christmas'
+
   return (
     <div
       role="dialog"
@@ -1412,63 +1453,64 @@ function ClientMarketClosureModal({ notice, onClose }) {
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-[92vw] sm:max-w-md rounded-2xl sm:rounded-3xl bg-white border-2 border-rose-200 shadow-2xl overflow-hidden max-h-[90vh] overflow-y-auto"
+        className="relative w-full max-w-[calc(100vw-1.5rem)] sm:max-w-sm rounded-2xl bg-white border-2 border-[#d4af37] shadow-2xl overflow-hidden"
         onClick={e => e.stopPropagation()}
       >
-        <div className="h-1.5 bg-gradient-to-r from-rose-600 via-[#d4af37] to-[#0b1e3f]" />
+        <div className={`h-1.5 ${
+          isChristmasTheme
+            ? 'bg-gradient-to-r from-[#065f46] via-[#f3d476] to-[#b91c1c]'
+            : 'bg-gradient-to-r from-[#0b1e3f] via-[#d4af37] to-[#b45309]'
+        }`} />
 
         <button
           type="button"
           onClick={onClose}
           aria-label="Close market closure popup"
-          className="absolute top-3.5 right-3.5 h-8 w-8 rounded-full flex items-center justify-center text-[#64748b] hover:text-[#0b1e3f] hover:bg-[#f1f5f9] transition-colors cursor-pointer"
+          className="absolute top-2.5 right-2.5 z-10 h-7 w-7 rounded-full flex items-center justify-center text-white/90 hover:text-white bg-black/25 hover:bg-black/40 transition-colors cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
 
-        <div className="p-4 sm:p-6 space-y-3.5">
-          <div className="flex items-start gap-3 pr-7">
-            <div className="h-10 w-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-              <CalendarOff className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-rose-50 text-rose-700 border border-rose-200">
-                {notice.reasonType === 'holiday' ? 'Market Holiday · अवकाश' : 'Weekend Off · साप्ताहिक अवकाश'}
-              </span>
-              <h3
-                id="client-market-closure-title"
-                className="text-sm sm:text-base font-black text-[#0b1e3f] mt-1 leading-snug"
-              >
-                {notice.titleHi || 'आज बाज़ार बंद है'}
-              </h3>
-              <p className="text-[11px] font-bold text-[#64748b] mt-0.5">
-                {notice.titleEn} {notice.formattedDate ? `· ${notice.formattedDate}` : ''}
-              </p>
-            </div>
+        {/* Compact Personalized Holiday / Weekend Wish */}
+        <div className={`px-4 py-4 sm:px-5 sm:py-5 text-center text-white ${
+          isChristmasTheme
+            ? 'bg-gradient-to-br from-[#064e3b] via-[#0f5132] to-[#7f1d1d]'
+            : greeting.theme === 'patriotic'
+              ? 'bg-gradient-to-br from-[#0b1e3f] via-[#1e3a8a] to-[#065f46]'
+              : 'bg-gradient-to-br from-[#0b1e3f] via-[#1e3a5f] to-[#92400e]'
+        }`}>
+          <div className="text-3xl sm:text-4xl leading-none mb-1.5 select-none" aria-hidden="true">
+            {greeting.emoji}
           </div>
-
-          <div className="rounded-xl sm:rounded-2xl bg-rose-50/80 border border-rose-200 p-3.5 space-y-1.5">
-            <p className="text-xs sm:text-sm font-extrabold text-rose-900 leading-relaxed">
-              आज आपके वॉलेट में पैसा नहीं आएगा, मार्केट बंद होने के कारण।
-            </p>
-            <p className="text-[11px] sm:text-xs text-[#334155] leading-relaxed">
-              {notice.messageHi}
-            </p>
-          </div>
-
-          <p className="text-[11px] text-[#64748b] leading-relaxed">
-            {notice.messageEn}
+          <h2
+            id="client-market-closure-title"
+            className="text-base sm:text-lg font-black text-white leading-snug break-words"
+          >
+            {greeting.prefixEn}, <span className="text-[#fde68a]">{displayName}!</span>
+          </h2>
+          <p className="text-xs font-bold text-amber-100 mt-1 break-words">
+            {displayName} जी, {greeting.prefixHi}!
           </p>
+        </div>
 
-          <div className="pt-1 flex justify-end">
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-extrabold bg-[#0b1e3f] hover:bg-[#1d4ed8] !text-white transition-colors cursor-pointer"
-            >
-              <span className="!text-white">ठीक है / OK</span>
-            </button>
+        {/* Short 2-3 Line Market Closure Note */}
+        <div className="p-4 space-y-3 text-center">
+          <div className="rounded-xl bg-rose-50/90 border border-rose-200 px-3.5 py-2.5 space-y-1">
+            <p className="text-xs font-extrabold text-rose-900 leading-relaxed">
+              आज ({notice.formattedDate || 'Today'}) मार्केट बंद होने के कारण वॉलेट में पैसा नहीं आएगा।
+            </p>
+            <p className="text-[11px] text-[#475569] leading-snug">
+              Market closed today ({isHoliday ? rawHolidayName : `${weekendDayEn} Off`}) · No daily payout credited today.
+            </p>
           </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full py-2.5 rounded-xl text-xs font-extrabold bg-[#0b1e3f] hover:bg-[#1d4ed8] !text-white transition-colors cursor-pointer"
+          >
+            <span className="!text-white">ठीक है / OK</span>
+          </button>
         </div>
       </div>
     </div>
@@ -1819,9 +1861,18 @@ function ClientUpgradeModal({ currentPlan, clientName, token, onClose, onUpgrade
       <div className="relative w-full max-w-lg rounded-3xl bg-white border border-[#e2e8f0] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#e2e8f0] bg-white shrink-0">
           <div>
-            <h3 className="text-base font-black text-[#0b1e3f] flex items-center gap-2">
-              <ArrowUpCircle className="h-4 w-4 text-[#1d4ed8]" /> Upgrade Plan
-            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-black text-[#0b1e3f] flex items-center gap-2">
+                <ArrowUpCircle className="h-4 w-4 text-[#1d4ed8]" /> Upgrade Plan
+              </h3>
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                modalGst.isGstApplicable
+                  ? 'bg-emerald-50 text-[#065f46] border-emerald-200'
+                  : 'bg-slate-50 text-[#475569] border-[#cbd5e1]'
+              }`}>
+                {modalGst.isGstApplicable ? `GST ${modalGst.gstRatePercent}% Active` : 'Non-GST (0%)'}
+              </span>
+            </div>
             <p className="text-xs text-[#64748b]">Current: {currentPlan.planName} ({currentPlan.requestNumber})</p>
           </div>
           <button type="button" onClick={onClose} className="h-8 w-8 rounded-full flex items-center justify-center text-[#64748b] hover:bg-[#f1f5f9] cursor-pointer">

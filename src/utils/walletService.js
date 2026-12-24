@@ -76,17 +76,18 @@ function isTradingWeekday(dateISO) {
 
 /**
  * Given the earliest instant a plan became eligible (both KYC verified & payment marked success),
- * returns the first calendar date (YYYY-MM-DD IST) a 9:00 AM IST wallet credit can occur.
+ * returns the first calendar date (YYYY-MM-DD IST) a 9:00 AM IST wallet credit can occur
+ * (skipping Saturday, Sunday, and configured Market Holidays).
  */
-function getFirstScheduledCreditDateISO(eligibleAt, minStartDateISO = null) {
+function getFirstScheduledCreditDateISO(eligibleAt, minStartDateISO = null, holidaysMap = null) {
   let iso = toISTDateISO(eligibleAt)
   if (minStartDateISO && String(minStartDateISO) > iso) {
     iso = String(minStartDateISO)
   } else if (eligibleAt > getIST9AMDate(iso)) {
     iso = addDaysISO(iso, 1)
   }
-  for (let i = 0; i < 7; i++) {
-    if (isTradingWeekday(iso)) break
+  for (let i = 0; i < 30; i++) {
+    if (isOperationalMarketDay(iso, holidaysMap)) break
     iso = addDaysISO(iso, 1)
   }
   return iso
@@ -132,7 +133,7 @@ function getChainPlanIds(planReq, plansById = null) {
  * (preserved across any plan upgrades).
  */
 function getPlanWindow(planReq, options = {}) {
-  const { plansById = null, kyc = null, earliestCreditDateByPlanId = null } = options || {}
+  const { plansById = null, kyc = null, earliestCreditDateByPlanId = null, holidaysMap = null } = options || {}
   const activationAt = new Date(
     planReq.payment_marked_at || planReq.updated_at || planReq.created_at
   )
@@ -163,7 +164,7 @@ function getPlanWindow(planReq, options = {}) {
         rootEligibleAt = kycVerifiedAt
       }
     }
-    cycleStartDateISO = getFirstScheduledCreditDateISO(rootEligibleAt, rootPlan.wallet_start_date)
+    cycleStartDateISO = getFirstScheduledCreditDateISO(rootEligibleAt, rootPlan.wallet_start_date, holidaysMap)
   }
 
   const cycleStartAt = getIST9AMDate(cycleStartDateISO)
@@ -336,6 +337,7 @@ async function syncDailyWalletPayouts({ clientId = null, now = new Date() } = {}
       plansById,
       kyc,
       earliestCreditDateByPlanId,
+      holidaysMap,
     })
     const eligibleAt = new Date(Math.max(kycVerifiedAt.getTime(), activationAt.getTime()))
 
@@ -541,10 +543,12 @@ function buildPlanWindowContext(planRequests = [], walletTransactions = []) {
 function getNextWalletScheduleInfo(kycStatus, planRequests = [], now = new Date(), options = {}) {
   const kycVerified = kycStatus === 'verified'
   const plansById = options?.plansById || new Map((planRequests || []).map(pr => [pr.id, pr]))
+  const holidaysMap = options?.holidaysMap || null
   const ctx = {
     plansById,
     kyc: options?.kyc || null,
     earliestCreditDateByPlanId: options?.earliestCreditDateByPlanId || null,
+    holidaysMap,
   }
   const activePaidPlans = planRequests.filter(p => {
     if (p.payment_status !== 'success') return false
@@ -559,7 +563,6 @@ function getNextWalletScheduleInfo(kycStatus, planRequests = [], now = new Date(
 
   const todayISO = toISTDateISO(now)
   const today9AM = getIST9AMDate(todayISO)
-  const holidaysMap = options?.holidaysMap || null
   let candidateISO = now < today9AM ? todayISO : addDaysISO(todayISO, 1)
 
   // Skip Saturday, Sunday & Market Holidays to find next operational market day
