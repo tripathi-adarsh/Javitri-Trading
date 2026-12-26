@@ -397,14 +397,91 @@ async function sendClientWelcomeEmail({
     websiteUrl,
   })
 
-  return sendAndArchiveEmail({
+  const mailOptions = {
     from: `"${cfg.fromName}" <${cfg.fromEmail}>`,
     replyTo: COMPANY.email,
     to,
     subject,
     text,
     html,
-  }, cfg)
+  }
+
+  return sendAndArchiveEmail(mailOptions, cfg)
+}
+
+async function sendCareerApplicationNotificationEmail(app, resumeBuffer, resumeOriginalName) {
+  const cfg = getEmailConfig()
+  const to = COMPANY.email // Always notify info@javitritrading.com
+  const subject = `New Career Application: ${app.full_name} — ${app.designation} (${app.application_number})`
+
+  const text = [
+    `New Job Application Received on ${COMPANY.website}`,
+    '--------------------------------------------------',
+    `Application No : ${app.application_number}`,
+    `Status         : ${String(app.status || 'pending').toUpperCase()}`,
+    `Full Name      : ${app.full_name}`,
+    `Designation    : ${app.designation}`,
+    `Department     : ${app.department || '—'}`,
+    `Mobile         : ${app.mobile}`,
+    `Email          : ${app.email}`,
+    `Qualification  : ${app.qualification || '—'}`,
+    `Experience     : ${app.experience || '—'}`,
+    `Location       : ${[app.address, app.city, app.state, app.postal_code].filter(Boolean).join(', ') || '—'}`,
+    `Cover Note     : ${app.cover_note || '—'}`,
+    resumeBuffer ? `Resume         : Attached (${resumeOriginalName || 'Resume'})` : `Resume         : Not provided`,
+    '',
+    'Please review and update details/status from Admin Panel -> Careers.',
+  ].join('\n')
+
+  const html = `
+    <div style="font-family: Arial, Helvetica, sans-serif; color: #0f172a; max-width: 620px; margin: 0 auto; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; background: #ffffff;">
+      <div style="background: #0b1e3f; padding: 18px 24px; color: #ffffff;">
+        <h2 style="margin: 0; font-size: 16px;">New Career Application Received</h2>
+        <p style="margin: 4px 0 0; font-size: 12px; color: #fde68a;">${escHtml(app.application_number)} · Status: Pending Review</p>
+      </div>
+      <div style="padding: 20px 24px; font-size: 13px; line-height: 1.55;">
+        <table style="width: 100%; border-collapse: collapse; background: #f8fafc; border: 1px solid #e2e8f0; font-size: 12.5px;">
+          <tr><td style="padding: 8px 12px; color: #64748b; width: 150px;">Applicant Name</td><td style="padding: 8px 12px; font-weight: 700;">${escHtml(app.full_name)}</td></tr>
+          <tr><td style="padding: 8px 12px; color: #64748b; border-top: 1px solid #e2e8f0;">Designation</td><td style="padding: 8px 12px; font-weight: 700; border-top: 1px solid #e2e8f0;">${escHtml(app.designation)}</td></tr>
+          <tr><td style="padding: 8px 12px; color: #64748b; border-top: 1px solid #e2e8f0;">Mobile</td><td style="padding: 8px 12px; border-top: 1px solid #e2e8f0;">${escHtml(app.mobile)}</td></tr>
+          <tr><td style="padding: 8px 12px; color: #64748b; border-top: 1px solid #e2e8f0;">Email</td><td style="padding: 8px 12px; border-top: 1px solid #e2e8f0;">${escHtml(app.email)}</td></tr>
+          <tr><td style="padding: 8px 12px; color: #64748b; border-top: 1px solid #e2e8f0;">Qualification / Exp</td><td style="padding: 8px 12px; border-top: 1px solid #e2e8f0;">${escHtml(app.qualification || '—')} / ${escHtml(app.experience || '—')}</td></tr>
+          <tr><td style="padding: 8px 12px; color: #64748b; border-top: 1px solid #e2e8f0;">Location</td><td style="padding: 8px 12px; border-top: 1px solid #e2e8f0;">${escHtml([app.address, app.city, app.state, app.postal_code].filter(Boolean).join(', ') || '—')}</td></tr>
+          <tr><td style="padding: 8px 12px; color: #64748b; border-top: 1px solid #e2e8f0;">Resume</td><td style="padding: 8px 12px; border-top: 1px solid #e2e8f0;">${resumeBuffer ? `<strong style="color:#059669;">Attached — ${escHtml(resumeOriginalName || 'Resume')}</strong>` : '<span style="color:#94a3b8;">Not provided</span>'}</td></tr>
+        </table>
+        ${app.cover_note ? `<p style="margin: 14px 0 0; font-size: 12.5px; color: #334155;"><strong>Applicant Note:</strong> ${escHtml(app.cover_note)}</p>` : ''}
+        <p style="margin: 16px 0 0; font-size: 12px; color: #64748b;">
+          Open Admin Panel → <strong>Careers / HR</strong> to review, update details, activate/deactivate, or send Offer Letter, ID Card &amp; Visiting Card.
+        </p>
+      </div>
+    </div>
+  `
+
+  const mailOptions = {
+    from: `"${cfg.fromName}" <${cfg.fromEmail}>`,
+    replyTo: app.email || COMPANY.email,
+    to,
+    subject,
+    text,
+    html,
+  }
+
+  if (resumeBuffer) {
+    const ext = (resumeOriginalName || '').split('.').pop().toLowerCase()
+    const contentType = ext === 'pdf' ? 'application/pdf'
+      : (ext === 'png' ? 'image/png' : 'image/jpeg')
+    mailOptions.attachments = [{
+      filename: resumeOriginalName || 'Resume.pdf',
+      content: resumeBuffer,
+      contentType,
+    }]
+  }
+
+  return sendAndArchiveEmail(mailOptions, cfg)
+}
+
+async function sendCareerVisitingCardEmail({ to, app, visitingCardPdfBuffer, visitingCardFilename }) {
+  return module.exports.sendCareerDocumentEmail({ to, app, label: 'Visiting Card', buffer: visitingCardPdfBuffer, filename: visitingCardFilename })
 }
 
 module.exports = {
@@ -416,4 +493,38 @@ module.exports = {
   sendInvoiceEmail,
   buildClientWelcomeEmailContent,
   sendClientWelcomeEmail,
+  sendCareerApplicationNotificationEmail,
+  sendCareerVisitingCardEmail,
+}
+
+function careerDocumentMessage(name, kind) {
+  const attachment = kind === 'visiting'
+    ? 'Your Visiting Card is attached.'
+    : 'Please find your Offer Letter and Employee ID Card attached.'
+  return [
+    'Dear ' + (name || 'Employee') + ',', '', attachment, '',
+    'Best Regards,', 'Javitri Trading Service Pvt Ltd',
+    '📞 +91 90224 87800', '✉️ info@javitritrading.com',
+    '🌐 www.javitritrading.com',
+  ].join('\n')
+}
+module.exports.careerDocumentMessage = careerDocumentMessage
+
+module.exports.sendCareerDocumentEmail = async ({ to, app, label, buffer, filename, message, attachments }) => {
+  const cfg = getEmailConfig()
+  const text = message || careerDocumentMessage(app.full_name, label === 'Visiting Card' ? 'visiting' : 'offer')
+  const html = '<div style="font-family:Arial,sans-serif;line-height:1.6;white-space:pre-wrap">' +
+    text.split('\n').map(line => {
+      if (line === 'Javitri Trading Service Pvt Ltd') return '<strong>' + escHtml(line) + '</strong>'
+      if (line === '✉️ info@javitritrading.com') return '✉️ <a href="mailto:info@javitritrading.com">info@javitritrading.com</a>'
+      if (line === '🌐 www.javitritrading.com') return '🌐 <a href="http://www.javitritrading.com/">www.javitritrading.com</a>'
+      return escHtml(line)
+    }).join('<br>') + '</div>'
+  return sendAndArchiveEmail({
+    from: '"' + cfg.fromName + '" <' + cfg.fromEmail + '>',
+    to, subject: label + ' | ' + COMPANY.short,
+    text,
+    html,
+    attachments: attachments || [{ filename, content: buffer, contentType: 'application/pdf' }],
+  }, cfg)
 }

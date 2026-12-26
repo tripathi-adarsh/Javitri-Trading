@@ -9,6 +9,7 @@ async function migrate () {
 
     // alter:true updates existing columns safely in dev; use migrations tool in prod
     await sequelize.sync({ alter: process.env.NODE_ENV === 'development' })
+    await require('./migrateEmployeeDocuments').ensureEmployeeDocumentColumns()
     console.log('✓ All tables synced')
     process.exit(0)
   } catch (err) {

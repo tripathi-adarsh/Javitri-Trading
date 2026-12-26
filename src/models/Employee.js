@@ -79,6 +79,7 @@ const Employee = sequelize.define('Employee', {
     type:      DataTypes.TEXT,
     allowNull: true,
   },
+  document_settings: { type: DataTypes.JSON, allowNull: true },
 }, {
   tableName: 'employees',
   indexes: [

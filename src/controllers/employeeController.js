@@ -1,6 +1,6 @@
 'use strict'
 const bcrypt = require('bcryptjs')
-const { Op } = require('sequelize')
+const { Op, fn, col } = require('sequelize')
 const { sequelize, User, Employee, Client, ClientPlanRequest } = require('../models/index')
 const { audit } = require('../utils/auditLogger')
 const { safeEncrypt } = require('../utils/encryption')
@@ -81,7 +81,19 @@ function formatEmployee(e) {
     bankAccountNumber: e.bank_account_number || null,
     bankIfscCode:      e.bank_ifsc_code || null,
     createdAt:         e.created_at,
+    documentSent:      e.document_settings?.sent || {},
   }
+}
+
+exports.deleteEmployee = async (req, res, next) => {
+  try {
+    const employee = await Employee.findByPk(req.params.id)
+    if (!employee) return res.status(404).json({ success: false, message: 'Employee not found' })
+    const code = employee.employee_code
+    await employee.destroy()
+    await audit({ actorUserId: req.userId, action: 'EMPLOYEE_DELETED', entityType: 'employee', entityId: req.params.id, metadata: { employeeCode: code }, req })
+    res.json({ success: true, message: 'Employee record deleted. Linked user account retained.' })
+  } catch (err) { next(err) }
 }
 
 // ── Generate unique employee code ─────────────────────────────────────────────
@@ -132,6 +144,13 @@ exports.listEmployees = async (req, res, next) => {
 
     const empIds = rows.map(e => e.id)
     const salesMap = empIds.length ? await getEmployeeSalesStats(empIds) : new Map()
+    const clientCounts = empIds.length ? await Client.findAll({
+      attributes: ['originating_employee_id', [fn('COUNT', col('id')), 'count']],
+      where: { originating_employee_id: empIds },
+      group: ['originating_employee_id'],
+      raw: true,
+    }) : []
+    const clientsByEmployee = new Map(clientCounts.map(r => [r.originating_employee_id, Number(r.count)]))
 
     let pageTotalSoldPaise = 0
     let pageTotalSoldCount = 0
@@ -141,6 +160,7 @@ exports.listEmployees = async (req, res, next) => {
       pageTotalSoldCount += s.soldPlansCount
       return {
         ...formatEmployee(e),
+        assignedClientsCount: clientsByEmployee.get(e.id) || 0,
         totalPlanSoldPaise: s.totalPlanSoldPaise,
         soldPlansCount: s.soldPlansCount,
       }

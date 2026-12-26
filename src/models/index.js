@@ -24,6 +24,7 @@ const AppSetting         = require('./AppSetting')
 const ClientReferral     = require('./ClientReferral')
 const FaqItem            = require('./FaqItem')
 const MarketHoliday      = require('./MarketHoliday')
+const CareerApplication  = require('./CareerApplication')
 
 // ── User ↔ Employee ───────────────────────────────────────────────────────────
 User.hasOne(Employee,     { foreignKey: 'user_id', as: 'employeeProfile' })
@@ -180,4 +181,5 @@ module.exports = {
   ClientReferral,
   FaqItem,
   MarketHoliday,
+  CareerApplication,
 }

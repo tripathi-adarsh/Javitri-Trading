@@ -29,6 +29,10 @@ router.patch('/:id', authenticate, requireAdmin, [
   param('id').isUUID().withMessage('Invalid employee ID'),
 ], validate, ctrl.updateEmployee)
 
+router.delete('/:id', authenticate, requireAdmin, [
+  param('id').isUUID().withMessage('Invalid employee ID'),
+], validate, ctrl.deleteEmployee)
+
 // PATCH /api/v1/employees/:id/status — admin (activate/deactivate)
 router.patch('/:id/status', authenticate, requireAdmin, [
   param('id').isUUID().withMessage('Invalid employee ID'),

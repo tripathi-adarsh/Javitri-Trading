@@ -52,6 +52,33 @@ const kycDocumentUpload = upload.fields([
 ])
 
 /**
+ * Middleware: accept optional photo (image) and resume (PDF/image) on Career forms.
+ */
+const careerDocumentUpload = upload.fields([
+  { name: 'photo',  maxCount: 1 },
+  { name: 'resume', maxCount: 1 },
+])
+
+/**
+ * Loads a stored file buffer from disk first, falling back to MySQL KycDocumentFile.
+ */
+async function readStoredFileBuffer (storedPath) {
+  if (!storedPath) return null
+  const filename = path.basename(storedPath)
+  const resolvedDir = path.resolve(KYC_UPLOAD_DIR)
+  const targetOnDisk = path.resolve(KYC_UPLOAD_DIR, filename)
+  if (targetOnDisk.startsWith(resolvedDir) && fs.existsSync(targetOnDisk)) {
+    try { return await fs.promises.readFile(targetOnDisk) } catch {}
+  }
+  try {
+    const { KycDocumentFile } = require('../models/index')
+    const record = await KycDocumentFile.findOne({ where: { filename } })
+    if (record && record.data) return record.data
+  } catch {}
+  return null
+}
+
+/**
  * Saves a persistent copy of an uploaded Multer file to MySQL (kyc_document_files)
  * so files survive GitHub / Hostinger redeployments that wipe local uploads/.
  */
@@ -141,8 +168,10 @@ async function resolveAndServeKycFile (storedPath, res) {
 
 module.exports = {
   kycDocumentUpload,
+  careerDocumentUpload,
   KYC_UPLOAD_DIR,
   persistUploadedFile,
   removeStoredKycFile,
   resolveAndServeKycFile,
+  readStoredFileBuffer,
 }

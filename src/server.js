@@ -5,7 +5,7 @@ require('dotenv').config();
 
 const validateEnv = require('./utils/validateEnv');
 const app = require('./app');
-const { sequelize, PaymentRequest, KycDocumentFile, WalletTransaction, Invoice, ClientKYC, ClientBankAccount, ClientPlanRequest, Client, AuditLog, AppSetting, ClientReferral, FaqItem, MarketHoliday } = require('./models/index');
+const { sequelize, PaymentRequest, KycDocumentFile, WalletTransaction, Invoice, ClientKYC, ClientBankAccount, ClientPlanRequest, Client, AuditLog, AppSetting, ClientReferral, FaqItem, MarketHoliday, CareerApplication } = require('./models/index');
 const { DEFAULT_FAQS } = require('./utils/defaultFaqs');
 const { safeDecrypt } = require('./utils/encryption');
 const { startDailyWalletScheduler, toISTDateISO, resolvePlanForPaymentRequest } = require('./utils/walletService');
@@ -262,6 +262,8 @@ async function start() {
     await ClientReferral.sync();
     await FaqItem.sync();
     await MarketHoliday.sync();
+    await CareerApplication.sync();
+    await require('./db/migrateEmployeeDocuments').ensureEmployeeDocumentColumns();
 
     try {
       const { ensureSeededFaqs } = require('./controllers/faqController');
