@@ -170,7 +170,14 @@ export default function EmployeeDocumentActions({ source, employee, token, onRef
               {(kind === 'offer' ? [['offer','Offer Letter'],['id','ID Card']] : [['visiting','Visiting Card']]).map(([key,label]) =>
                 <button key={key} type="button" className={btn + (tab === key ? ' bg-blue-100' : '')} onClick={() => setTab(key)}>{label} PDF</button>)}
             </div>
-            {url ? <iframe title="Document PDF preview" src={url} className="min-h-[400px] w-full flex-1 rounded border bg-white" /> : <p className="text-sm">Loading preview...</p>}
+            {url ? <div className="flex min-h-[400px] flex-1 flex-col items-center justify-center gap-4 rounded-xl border border-slate-200 bg-white p-6 text-center">
+              <p className="text-lg font-bold text-slate-800">{tab === 'offer' ? 'Offer Letter' : tab === 'id' ? 'ID Card' : 'Visiting Card'} PDF</p>
+              <p className="max-w-sm text-sm text-slate-600">Open the generated PDF in a new tab to preview the current changes.</p>
+              <div className="flex flex-wrap justify-center gap-3">
+                <a href={url} target="_blank" rel="noopener noreferrer" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-bold text-white">Open PDF Preview</a>
+                <a href={url} download={tab + '.pdf'} className={btn}>Download PDF</a>
+              </div>
+            </div> : <p className="text-sm">{error ? 'Preview unavailable.' : 'Loading preview...'}</p>}
           </div>
         </div> : <p className="p-5">{busy ? 'Loading...' : 'Document unavailable.'}</p>}
         <footer className="flex flex-wrap items-center gap-3 border-t p-4">
