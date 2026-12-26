@@ -50,6 +50,7 @@ export default function Navbar() {
     { to: '/about',    labelKey: 'nav_about' },
     { to: '/plans',    labelKey: 'nav_plans' },
     { to: '/services', labelKey: 'nav_services' },
+    { to: '/career',   labelKey: 'nav_career' },
     { to: '/contact',  labelKey: 'nav_contact' },
   ]
 
@@ -150,7 +151,7 @@ export default function Navbar() {
           <div className="hidden lg:flex items-center gap-0.5 xl:gap-1 flex-1 justify-center mx-2 xl:mx-4">
             {navLinks.map(({ to, labelKey }) => {
               const active = isActive(to)
-              const label = t(labelKey) || labelKey
+              const label = t(labelKey) || (labelKey === 'nav_career' ? 'Career' : labelKey)
               return (
                 <Link
                   key={to}
@@ -309,7 +310,7 @@ export default function Navbar() {
             <div className="grid grid-cols-1 gap-1">
               {navLinks.map(({ to, labelKey }) => {
                 const active = isActive(to)
-                const label = t(labelKey) || labelKey
+                const label = t(labelKey) || (labelKey === 'nav_career' ? 'Career' : labelKey)
                 return (
                   <Link
                     key={to}

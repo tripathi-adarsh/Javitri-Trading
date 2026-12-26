@@ -4,20 +4,20 @@ import {
   LayoutDashboard, Users, UserCheck, FileSearch,
   BarChart3, TrendingUp, FileText,
   LogOut, ChevronLeft, ChevronRight,
-  Shield, Menu, X, Wallet, MessageSquare, ExternalLink, ArrowRight, HelpCircle
+  Shield, Menu, X, Wallet, MessageSquare, ExternalLink, ArrowRight, HelpCircle, Briefcase
 } from 'lucide-react'
 import { useTrading } from '../../context/TradingContext.jsx'
 import { api } from '../../utils/api.js'
 
 const NAV_ITEMS = [
   { to: '/admin/dashboard',        icon: LayoutDashboard, label: 'Dashboard',           roles: ['admin','super_admin','employee'] },
-  { to: '/admin/employees',        icon: Users,           label: 'Employees',            roles: ['admin','super_admin'] },
+  { to: '/admin/employees',        icon: Users,           label: 'Employees',       roles: ['admin','super_admin'] },
   { to: '/admin/clients',          icon: UserCheck,       label: 'Clients',              roles: ['admin','super_admin','employee'] },
   { to: '/admin/kyc-review',       icon: FileSearch,      label: 'KYC Review',           roles: ['admin','super_admin'] },
   { to: '/admin/plan-requests',    icon: TrendingUp,      label: 'Plan Requests',        roles: ['admin','super_admin','employee'] },
   { to: '/admin/payment-requests', icon: Wallet,          label: 'Payment Requests',     roles: ['admin','super_admin','employee'] },
   { to: '/admin/payout-reports',   icon: BarChart3,       label: 'Payout Reports',       roles: ['admin','super_admin','employee'] },
-  { to: '/admin/invoices',         icon: FileText,        label: 'Invoices',       roles: ['admin','super_admin'] },
+  { to: '/admin/invoices',         icon: FileText,        label: 'Invoices',             roles: ['admin','super_admin'] },
   { to: '/admin/contact-messages', icon: MessageSquare,   label: 'Contact Messages',     roles: ['admin','super_admin'] },
   { to: '/admin/faqs',             icon: HelpCircle,      label: 'FAQs & Holidays',      roles: ['admin','super_admin'] },
   { to: '/admin/plans',            icon: BarChart3,       label: 'Plans Configuration',  roles: ['admin','super_admin'] },

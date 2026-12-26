@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import CareerEmployeeActions from '../../components/admin/CareerEmployeeActions.jsx'
+import EmployeeDocumentActions from '../../components/admin/EmployeeDocumentActions.jsx'
+import { useEffect, useState } from 'react'
 import {
-  Plus, Search, RefreshCw, UserX, UserCheck, Eye, X, Building2,
+  Plus, Search, RefreshCw, X, Building2,
   CreditCard, Wallet, User, Edit3, CheckCircle2, AlertCircle,
-  TrendingUp, ChevronDown, MoreVertical
-} from 'lucide-react'
+  TrendingUp, } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import { api } from '../../utils/api.js'
 import { useTrading } from '../../context/TradingContext.jsx'
@@ -35,113 +36,6 @@ function DetailRow({ label, value }) {
     <div className="flex flex-wrap justify-between items-start gap-2 text-xs py-1">
       <span className="text-[#64748b] font-medium shrink-0">{label}</span>
       <span className="text-[#0f172a] font-semibold text-right break-words">{value || '—'}</span>
-    </div>
-  )
-}
-
-function EmployeeActionsDropdown({ emp, loadingStatus, onViewProfile, onEditDetails, onToggleStatus }) {
-  const [open, setOpen] = useState(false)
-  const [coords, setCoords] = useState({ top: 0, right: 0, openUp: false })
-  const btnRef = useRef(null)
-  const menuRef = useRef(null)
-
-  const toggle = (e) => {
-    e.stopPropagation()
-    if (!open && btnRef.current) {
-      const rect = btnRef.current.getBoundingClientRect()
-      const spaceBelow = window.innerHeight - rect.bottom
-      const openUp = spaceBelow < 150
-      setCoords({
-        top: openUp ? rect.top - 6 : rect.bottom + 6,
-        right: Math.max(8, window.innerWidth - rect.right),
-        openUp,
-      })
-    }
-    setOpen(v => !v)
-  }
-
-  useEffect(() => {
-    if (!open) return
-    const close = (e) => {
-      if (btnRef.current?.contains(e.target) || menuRef.current?.contains(e.target)) return
-      setOpen(false)
-    }
-    const closeOnScroll = () => setOpen(false)
-    document.addEventListener('mousedown', close)
-    window.addEventListener('scroll', closeOnScroll, true)
-    window.addEventListener('resize', closeOnScroll)
-    return () => {
-      document.removeEventListener('mousedown', close)
-      window.removeEventListener('scroll', closeOnScroll, true)
-      window.removeEventListener('resize', closeOnScroll)
-    }
-  }, [open])
-
-  return (
-    <div className="inline-block text-left" onClick={e => e.stopPropagation()}>
-      <button
-        ref={btnRef}
-        type="button"
-        onClick={toggle}
-        disabled={loadingStatus}
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#f8fafc] text-[#0b1e3f] border border-[#cbd5e1] hover:bg-blue-50 hover:border-blue-300 hover:text-[#1d4ed8] transition-all cursor-pointer disabled:opacity-50"
-        aria-haspopup="menu"
-        aria-expanded={open}
-      >
-        <MoreVertical className="h-3.5 w-3.5 md:hidden" />
-        <span>{loadingStatus ? 'Updating…' : 'Actions'}</span>
-        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
-
-      {open && (
-        <div
-          ref={menuRef}
-          style={{
-            position: 'fixed',
-            top: coords.top,
-            right: coords.right,
-            transform: coords.openUp ? 'translateY(-100%)' : 'none',
-            zIndex: 60,
-          }}
-          className="w-44 rounded-xl bg-white border border-[#e2e8f0] shadow-xl py-1.5 text-left"
-          role="menu"
-        >
-          <button
-            type="button"
-            onClick={() => { setOpen(false); onViewProfile(emp) }}
-            className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-bold text-[#059669] hover:bg-emerald-50 transition-colors cursor-pointer"
-            role="menuitem"
-          >
-            <Eye className="h-3.5 w-3.5 shrink-0" />
-            <span>View Profile</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => { setOpen(false); onEditDetails(emp) }}
-            className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-bold text-[#1d4ed8] hover:bg-blue-50 transition-colors cursor-pointer border-t border-[#f1f5f9]"
-            role="menuitem"
-          >
-            <Edit3 className="h-3.5 w-3.5 shrink-0" />
-            <span>Edit Details</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => { setOpen(false); onToggleStatus(emp) }}
-            className={`w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer border-t border-[#f1f5f9] ${
-              emp.isActive
-                ? 'text-red-600 hover:bg-red-50'
-                : 'text-[#059669] hover:bg-emerald-50'
-            }`}
-            role="menuitem"
-          >
-            {emp.isActive
-              ? <><UserX className="h-3.5 w-3.5 shrink-0" /><span>Deactivate</span></>
-              : <><UserCheck className="h-3.5 w-3.5 shrink-0" /><span>Activate</span></>}
-          </button>
-        </div>
-      )}
     </div>
   )
 }
@@ -491,43 +385,82 @@ function EmployeeDetailsDrawer({ employee, initialEditing = false, token, onClos
 
 export default function EmployeesPage() {
   const { token } = useTrading()
+
+  // ── Tab: 'employees' | 'applications' ──
+
+  // ── Employees state ──
   const [employees, setEmployees]       = useState([])
   const [summary, setSummary]           = useState({ totalPlanSoldPaise: 0, totalSoldPlansCount: 0 })
-  const [loading, setLoading]           = useState(true)
-  const [search, setSearch]             = useState('')
-  const [filter, setFilter]             = useState('all')
   const [showCreate, setShowCreate]     = useState(false)
   const [drawerState, setDrawerState]   = useState({ employee: null, edit: false })
-  const [page, setPage]                 = useState(1)
-  const [totalPages, setTotalPages]     = useState(1)
-  const [total, setTotal]               = useState(0)
-  const [actionLoading, setActionLoading] = useState(null)
   const [error, setError]               = useState('')
   const [actionMsg, setActionMsg]       = useState('')
 
-  const fetchEmployees = async () => {
-    setLoading(true)
-    setError('')
+  // ── Career Applications state ──
+  const [applications, setApplications]   = useState([])
+  const [appSearch, setAppSearch]         = useState('')
+  const [appLoading, setAppLoading]       = useState(false)
+  const [appFeedback, setAppFeedback]     = useState({ type: '', msg: '' })
+
+  const loadApplications = async () => {
+    setAppLoading(true)
     try {
-      const params = new URLSearchParams({ page, pageSize: 20 })
-      if (filter !== 'all') params.set('status', filter)
-      const res = await api.admin.employees.list(token, params.toString())
-      setEmployees(res.data.employees || [])
-      setSummary(res.data.summary || { totalPlanSoldPaise: 0, totalSoldPlansCount: 0 })
-      setTotalPages(res.data.pagination.pages || 1)
-      setTotal(res.data.pagination.total || 0)
-    } catch (e) {
-      setError(e.message || 'Failed to load employees')
+      const qs = new URLSearchParams()
+      qs.set('pageSize', '100')
+      qs.set('page', '1')
+      const res = await api.admin.careers.list(token, qs.toString())
+      const records = [...(res.data?.applications || [])]
+      const pages = res.data?.pagination?.pages || 1
+      for (let n = 2; n <= pages; n++) {
+        qs.set('page', String(n))
+        const next = await api.admin.careers.list(token, qs.toString())
+        records.push(...(next.data?.applications || []))
+      }
+      setApplications(records)
+    } catch (err) {
+      setAppFeedback({ type: 'error', msg: err?.message || 'Failed to load applications.' })
     } finally {
-      setLoading(false)
+      setAppLoading(false)
     }
   }
 
-  useEffect(() => { fetchEmployees() }, [page, filter])
+  const handleAppDelete = async (app) => {
+    if (!window.confirm(`Delete application for "${app.fullName}"?`)) return
+    try {
+      await api.admin.careers.remove(app.id, token)
+      setAppFeedback({ type: 'success', msg: `Application ${app.applicationNumber} deleted.` })
+      await loadApplications()
+    } catch (err) {
+      setAppFeedback({ type: 'error', msg: err?.message || 'Could not delete.' })
+    }
+  }
+
+  useEffect(() => {
+    if (token) loadApplications()
+  }, [token])
+
+  const fetchEmployees = async () => {
+    setError('')
+    try {
+      const params = new URLSearchParams({ page: 1, pageSize: 100 })
+      const res = await api.admin.employees.list(token, params.toString())
+      const records = [...(res.data.employees || [])]
+      for (let n = 2; n <= (res.data.pagination.pages || 1); n++) {
+        params.set('page', String(n))
+        const next = await api.admin.employees.list(token, params.toString())
+        records.push(...(next.data.employees || []))
+      }
+      setEmployees(records)
+      setSummary(res.data.summary || { totalPlanSoldPaise: 0, totalSoldPlansCount: 0 })
+    } catch (e) {
+      setError(e.message || 'Failed to load employees')
+    }
+  }
+
+  useEffect(() => { if (token) fetchEmployees() }, [token])
 
   const handleToggleStatus = async (emp) => {
     const newStatus = !emp.isActive
-    setActionLoading(emp.id)
     setActionMsg('')
     try {
       await api.admin.employees.setStatus(emp.id, newStatus, token)
@@ -535,38 +468,47 @@ export default function EmployeesPage() {
       await fetchEmployees()
     } catch (e) {
       setError(e.message || 'Failed to update employee status')
-    } finally {
-      setActionLoading(null)
     }
   }
 
-  const filtered = employees.filter(e =>
-    !search ||
-    e.fullName?.toLowerCase().includes(search.toLowerCase()) ||
-    e.email?.toLowerCase().includes(search.toLowerCase()) ||
-    e.employeeCode?.toLowerCase().includes(search.toLowerCase())
-  )
+  const handleDeleteStaff = async (emp) => {
+    if (!window.confirm(`Delete employee record for ${emp.fullName}? The linked user account will be retained.`)) return
+    try {
+      await api.admin.employees.remove(emp.id, token)
+      setActionMsg('Employee record deleted.')
+      await fetchEmployees()
+    } catch (err) { setError(err.message || 'Could not delete employee.') }
+  }
+
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 bg-white p-4 sm:p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
-        <div>
-          <h1 className="text-lg sm:text-2xl font-extrabold text-[#0f172a] tracking-tight">Employee Directory</h1>
-          <p className="text-xs sm:text-sm text-[#64748b] font-medium mt-1">
-            {total} registered personnel · Track plan sales, salary, bank &amp; Aadhaar/PAN details
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="px-3.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-xs">
-            <span className="text-[#64748b] font-semibold">Team Plans Sold: </span>
-            <strong className="text-[#1d4ed8] font-black">{fmtINR(summary.totalPlanSoldPaise)}</strong>
-            <span className="text-[#64748b] ml-1">({summary.totalSoldPlansCount || 0})</span>
+      {/* Header + Tabs */}
+      <div className="bg-white p-4 sm:p-6 rounded-2xl border border-[#e2e8f0] shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+          <div>
+            <h1 className="text-lg sm:text-2xl font-extrabold text-[#0f172a] tracking-tight">Employees</h1>
+            <p className="text-xs sm:text-sm text-[#64748b] font-medium mt-1">
+              Manage employees and employee documents
+            </p>
           </div>
-          <Button size="md" onClick={() => setShowCreate(true)} className="w-full sm:w-auto justify-center">
-            <Plus className="h-4 w-4" /> Add New Employee
-          </Button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {true && (
+              <>
+                <div className="px-3.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-xs">
+                  <span className="text-[#64748b] font-semibold">Team Plans Sold: </span>
+                  <strong className="text-[#1d4ed8] font-black">{fmtINR(summary.totalPlanSoldPaise)}</strong>
+                  <span className="text-[#64748b] ml-1">({summary.totalSoldPlansCount || 0})</span>
+                </div>
+                <Button size="md" onClick={() => setShowCreate(true)} className="w-full sm:w-auto justify-center">
+                  <Plus className="h-4 w-4" /> Add Employee
+                </Button>
+              </>
+            )}
+          </div>
         </div>
+
+
       </div>
 
       {error && (
@@ -580,177 +522,107 @@ export default function EmployeesPage() {
         </div>
       )}
 
-      {/* Filters and search */}
-      <div className="flex flex-col sm:flex-row gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-[#e2e8f0] shadow-xs">
-        <div className="relative flex-1">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#94a3b8]" />
-          <input
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder="Search by name, email, employee code…"
-            className="w-full pl-10 pr-4 py-2.5 bg-white border border-[#cbd5e1] rounded-xl text-sm text-[#0f172a] placeholder:text-[#94a3b8] focus:outline-none focus:border-[#059669] focus:ring-1 focus:ring-[#059669]"
-          />
-        </div>
-        <select
-          value={filter}
-          onChange={e => { setFilter(e.target.value); setPage(1) }}
-          className="px-4 py-2.5 bg-white border border-[#cbd5e1] rounded-xl text-sm font-semibold text-[#334155] focus:outline-none focus:border-[#059669] cursor-pointer"
-        >
-          <option value="all">All Employment Status</option>
-          <option value="active">Active Only</option>
-          <option value="inactive">Inactive Only</option>
-        </select>
-        <Button variant="secondary" size="md" onClick={() => fetchEmployees()}>
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-        </Button>
-      </div>
-
-      {/* Table / Mobile Cards */}
-      <div className="bg-white border border-[#e2e8f0] rounded-2xl shadow-xs overflow-hidden">
-        {/* Mobile Card View */}
-        <div className="md:hidden divide-y divide-[#f1f5f9]">
-          {loading ? (
-            Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="p-4 space-y-2 animate-pulse">
-                <div className="h-4 w-36 bg-[#f1f5f9] rounded" />
-                <div className="h-3 w-48 bg-[#f1f5f9] rounded" />
-              </div>
-            ))
-          ) : filtered.length === 0 ? (
-            <div className="py-12 px-4 text-center text-sm text-[#64748b]">
-              No employees matching search criteria
+      {/* ── CAREER APPLICATIONS TAB ── */}
+      {true && (
+        <div className="space-y-4">
+          {appFeedback.msg && (
+            <div className={`px-4 py-3 rounded-xl text-xs font-semibold border flex items-center gap-2 ${
+              appFeedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-[#059669]'
+                : 'bg-red-50 border-red-200 text-red-700'
+            }`}>
+              {appFeedback.type === 'success' ? '✓' : '⚠'} {appFeedback.msg}
             </div>
-          ) : filtered.map(emp => (
-            <div
-              key={emp.id}
-              onClick={() => setDrawerState({ employee: emp, edit: false })}
-              className="p-4 space-y-2.5 hover:bg-[#f8fafc] cursor-pointer"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="font-bold text-sm text-[#0f172a] truncate">{emp.fullName}</p>
-                  <p className="font-mono text-xs font-bold text-[#059669]">{emp.employeeCode} · {emp.department || 'Operations'}</p>
-                  <p className="text-xs text-[#64748b] truncate mt-0.5">{emp.email}</p>
-                  <p className="text-xs text-[#64748b]">{emp.phone}</p>
-                </div>
-                <EmployeeActionsDropdown
-                  emp={emp}
-                  loadingStatus={actionLoading === emp.id}
-                  onViewProfile={(e) => setDrawerState({ employee: e, edit: false })}
-                  onEditDetails={(e) => setDrawerState({ employee: e, edit: true })}
-                  onToggleStatus={handleToggleStatus}
-                />
-              </div>
+          )}
 
-              <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] text-xs">
-                <div>
-                  <p className="text-[10px] font-bold uppercase text-[#64748b]">Plans Sold</p>
-                  <p className="font-extrabold text-[#1d4ed8]">{fmtINR(emp.totalPlanSoldPaise)}</p>
-                  <p className="text-[10px] text-[#64748b]">{emp.soldPlansCount || 0} plan{emp.soldPlansCount === 1 ? '' : 's'}</p>
-                </div>
-                <div>
-                  <p className="text-[10px] font-bold uppercase text-[#64748b]">Monthly Salary</p>
-                  <p className="font-extrabold text-[#059669]">{fmtSalary(emp.salaryINR)}</p>
-                  <span className={`inline-block mt-0.5 text-[10px] font-bold ${emp.isActive ? 'text-[#059669]' : 'text-red-600'}`}>
-                    {emp.isActive ? '● Active' : '● Deactivated'}
-                  </span>
-                </div>
-              </div>
+          {/* Stats + filter row */}
+          <div className="flex flex-col sm:flex-row gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-[#e2e8f0]">
+            <div className="flex gap-2 flex-1">
+              <input
+                value={appSearch}
+                onChange={e => setAppSearch(e.target.value)}
+                onKeyDown={e => e.key === 'Enter' && loadApplications()}
+                placeholder="Search name, mobile, designation…"
+                className="flex-1 px-3 py-2 bg-white border border-[#cbd5e1] rounded-xl text-xs text-[#0f172a] placeholder:text-[#94a3b8] focus:outline-none focus:border-[#059669]"
+              />
+              <button type="button" onClick={loadApplications} className="px-3 py-2 bg-white border border-[#cbd5e1] rounded-xl cursor-pointer hover:bg-[#f8fafc]">
+                <RefreshCw className={`h-3.5 w-3.5 text-[#64748b] ${appLoading ? 'animate-spin' : ''}`} />
+              </button>
             </div>
-          ))}
-        </div>
-
-        <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#f8fafc] text-[#475569] font-bold uppercase tracking-wider border-b border-[#e2e8f0]">
-              <tr>
-                <th className="py-3.5 px-6">Employee</th>
-                <th className="py-3.5 px-6">Staff Code</th>
-                <th className="py-3.5 px-6">Contact Info</th>
-                <th className="py-3.5 px-6">Dept &amp; Salary</th>
-                <th className="py-3.5 px-6">Plans Sold</th>
-                <th className="py-3.5 px-6">Status</th>
-                <th className="py-3.5 px-6">Joined Date</th>
-                <th className="py-3.5 px-6 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#f1f5f9]">
-              {loading ? (
-                Array.from({ length: 5 }).map((_, i) => (
-                  <tr key={i}>
-                    {Array.from({ length: 8 }).map((_, j) => (
-                      <td key={j} className="py-4 px-6">
-                        <div className="h-4 bg-[#f1f5f9] rounded animate-pulse" />
-                      </td>
-                    ))}
-                  </tr>
-                ))
-              ) : filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center text-sm text-[#64748b]">
-                    No employees matching search criteria
-                  </td>
-                </tr>
-              ) : filtered.map(emp => (
-                <tr key={emp.id} onClick={() => setDrawerState({ employee: emp, edit: false })} className="hover:bg-[#f8fafc] transition-colors cursor-pointer">
-                  <td className="py-4 px-6">
-                    <p className="font-bold text-[#0f172a] text-sm">{emp.fullName}</p>
-                    <p className="text-[11px] text-[#64748b]">{emp.city || 'India'}</p>
-                  </td>
-                  <td className="py-4 px-6 font-mono font-bold text-[#059669] text-xs">
-                    {emp.employeeCode}
-                  </td>
-                  <td className="py-4 px-6">
-                    <p className="text-[#0f172a] font-medium">{emp.email}</p>
-                    <p className="text-[11px] text-[#64748b]">{emp.phone}</p>
-                  </td>
-                  <td className="py-4 px-6">
-                    <p className="text-[#334155] font-semibold">{emp.department || 'Operations'}</p>
-                    <p className="text-[11px] font-bold text-[#059669]">{fmtSalary(emp.salaryINR)}</p>
-                  </td>
-                  <td className="py-4 px-6">
-                    <p className="font-extrabold text-[#1d4ed8] text-sm">{fmtINR(emp.totalPlanSoldPaise)}</p>
-                    <p className="text-[11px] text-[#64748b]">{emp.soldPlansCount || 0} plan{emp.soldPlansCount === 1 ? '' : 's'}</p>
-                  </td>
-                  <td className="py-4 px-6">
-                    <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold border ${
-                      emp.isActive
-                        ? 'bg-emerald-50 text-[#059669] border-emerald-200'
-                        : 'bg-red-50 text-[#dc2626] border-red-200'
-                    }`}>
-                      {emp.isActive ? 'Active' : 'Deactivated'}
-                    </span>
-                  </td>
-                  <td className="py-4 px-6 text-[#64748b]">
-                    {emp.createdAt ? new Date(emp.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
-                  </td>
-                  <td className="py-4 px-6 text-right" onClick={e => e.stopPropagation()}>
-                    <EmployeeActionsDropdown
-                      emp={emp}
-                      loadingStatus={actionLoading === emp.id}
-                      onViewProfile={(e) => setDrawerState({ employee: e, edit: false })}
-                      onEditDetails={(e) => setDrawerState({ employee: e, edit: true })}
-                      onToggleStatus={handleToggleStatus}
-                    />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-t border-[#e2e8f0] bg-[#f8fafc]">
-            <Button variant="secondary" size="sm" disabled={page === 1} onClick={() => setPage(p => p - 1)}>
-              Previous
-            </Button>
-            <span className="text-xs font-bold text-[#64748b]">Page {page} of {totalPages}</span>
-            <Button variant="secondary" size="sm" disabled={page === totalPages} onClick={() => setPage(p => p + 1)}>
-              Next
-            </Button>
           </div>
-        )}
-      </div>
+
+          {/* Applications list */}
+          <div className="bg-white border border-[#e2e8f0] rounded-2xl overflow-hidden">
+            {appLoading ? (
+              <div className="py-12 flex justify-center">
+                <RefreshCw className="h-5 w-5 animate-spin text-[#64748b]" />
+              </div>
+            ) : applications.length === 0 && employees.length === 0 ? (
+              <div className="py-12 text-center text-sm text-[#64748b]">No employees found.</div>
+            ) : (
+              <div className="divide-y divide-[#f1f5f9]">
+                {[...applications
+                  .filter(app => !appSearch.trim() || [app.fullName, app.email, app.mobile, app.employeeCode, app.designation].some(v => String(v || '').toLowerCase().includes(appSearch.trim().toLowerCase())))
+                  .map(app => {
+                    const staff = employees.find(emp =>
+                      (app.employeeCode && app.employeeCode === emp.employeeCode) ||
+                      (app.email && emp.email && app.email.toLowerCase() === emp.email.toLowerCase()))
+                    return { ...app, source: 'career', totalPlanSoldPaise: staff?.totalPlanSoldPaise || 0,
+                      assignedClientsCount: staff?.assignedClientsCount || 0, soldPlansCount: staff?.soldPlansCount || 0 }
+                  }),
+                  ...employees.filter(emp => !applications.some(app =>
+                    (app.employeeCode && app.employeeCode === emp.employeeCode) ||
+                    (app.email && emp.email && app.email.toLowerCase() === emp.email.toLowerCase())
+                  ))
+                    .filter(emp => !appSearch || [emp.fullName, emp.email, emp.employeeCode].some(v => String(v || '').toLowerCase().includes(appSearch.toLowerCase())))
+                    .map(emp => ({ ...emp, source: 'staff', status: emp.isActive ? 'active' : 'inactive' }))
+                ].map(app => (
+                  <div key={app.id} className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center gap-3 hover:bg-[#f8fafc]">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="font-bold text-sm text-[#0f172a]">{app.fullName}</p>
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          app.status === 'active'
+                            ? 'bg-emerald-50 text-[#059669] border-emerald-200'
+                            : app.status === 'pending'
+                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                            : 'bg-[#f1f5f9] text-[#94a3b8] border-[#e2e8f0]'
+                        }`}>{app.status?.toUpperCase()}</span>
+                        {app.employeeCode && (
+                          <span className="font-mono text-[10px] font-bold text-[#059669]">{app.employeeCode}</span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#64748b] mt-0.5">{app.designation} · {app.department}</p>
+                      <p className="text-xs text-[#94a3b8]">{app.mobile || app.phone} · {app.email}</p>
+                      <p className="text-[10px] text-[#b0bec5] font-mono mt-0.5">{app.applicationNumber}</p>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        ['Plans Sold', fmtINR(app.totalPlanSoldPaise || 0)],
+                        ['Clients', app.assignedClientsCount || 0],
+                        ['Sold Count', app.soldPlansCount || 0],
+                      ].map(([label, value]) => <div key={label} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                        <p className="text-[10px] font-bold uppercase text-slate-500">{label}</p>
+                        <p className="text-sm font-extrabold text-slate-800">{value}</p>
+                      </div>)}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 items-center shrink-0">
+                      {app.source === 'career'
+                        ? <CareerEmployeeActions employee={app} token={token} onRefresh={loadApplications} onDelete={handleAppDelete} />
+                        : <EmployeeDocumentActions source="staff" employee={app} token={token} onRefresh={fetchEmployees}
+                            onEdit={() => setDrawerState({ employee: app, edit: true })}
+                            onDelete={() => handleDeleteStaff(app)}
+                            onToggle={() => handleToggleStatus(app)} />}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {showCreate && (
         <CreateEmployeeModal

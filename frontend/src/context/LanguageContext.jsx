@@ -16,6 +16,7 @@ export const TRANSLATIONS = {
     nav_about:        'About Us',
     nav_plans:        'Investment Plans',
     nav_services:     'Services',
+    nav_career:       'Career',
     nav_contact:      'Contact Us',
     nav_whatsapp:     'WhatsApp',
     nav_telegram:     'Telegram',

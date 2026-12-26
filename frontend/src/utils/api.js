@@ -43,6 +43,19 @@ function authHeader(token) {
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
+async function documentPreview(source, id, kind, fields, token) {
+  const res = await fetch(`${BASE}/careers/employee-documents/${source}/${id}/preview/${kind}`, {
+    method: 'POST', credentials: 'include', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', ...authHeader(token) },
+    body: JSON.stringify({ fields }),
+  })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(data.message || 'Could not preview document.')
+  }
+  return res.blob()
+}
+
 // ── Auth ──────────────────────────────────────────────────────────────────────
 export const api = {
   auth: {
@@ -88,6 +101,19 @@ export const api = {
     validateReferralCode: (code) => request(`/referrals/validate?code=${encodeURIComponent(code)}`),
     // Bilingual FAQs (public)
     faqs:                 ()     => request('/faqs'),
+    // Public Career / Job Description
+    careers: {
+      jobDescriptionUrl: () => `${BASE}/careers/job-description-pdf`,
+      apply: (formData) => fetch(`${BASE}/careers/apply`, {
+        method: 'POST',
+        body: formData,
+      }).then(async res => {
+        const contentType = res.headers.get('content-type') || ''
+        const data = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {}
+        if (!res.ok) throw { status: res.status, message: data.message || `Submission failed (${res.status})`, ...data }
+        return data
+      }),
+    },
   },
 
   // ── Legacy plan/order/payment routes (public client flow) ─────────────────
@@ -110,9 +136,21 @@ export const api = {
 
   // ── Admin routes ──────────────────────────────────────────────────────────
   admin: {
+    dashboard: {
+      summary: token => request('/dashboard/summary', { headers: authHeader(token) }),
+      clients: (token, params) => request('/dashboard/clients?' + new URLSearchParams(params), { headers: authHeader(token) }),
+      pdf: async token => {
+        const response = await fetch(`${BASE}/dashboard/report/pdf`, {
+          credentials: 'include', headers: authHeader(token),
+        })
+        if (!response.ok) throw new Error('Could not download report')
+        return response.blob()
+      },
+    },
     stats: (token) => request('/payment-reviews/stats', { headers: authHeader(token) }),
 
     employees: {
+      remove: (id, token) => request(`/employees/${id}`, { method: 'DELETE', headers: authHeader(token) }),
       list:       (token, qs = '') => request(`/employees?${qs}`,         { headers: authHeader(token) }),
       get:        (id, token)      => request(`/employees/${id}`,         { headers: authHeader(token) }),
       create:     (body, token)    => request('/employees',               { method: 'POST', body, headers: authHeader(token) }),
@@ -227,6 +265,36 @@ export const api = {
       create: (body, token)     => request('/market/holidays',       { method: 'POST', body, headers: authHeader(token) }),
       update: (id, body, token) => request(`/market/holidays/${id}`, { method: 'PUT', body, headers: authHeader(token) }),
       remove: (id, token)       => request(`/market/holidays/${id}`, { method: 'DELETE', headers: authHeader(token) }),
+    },
+
+    careers: {
+      documentInfo: (source, id, token) => request(`/careers/employee-documents/${source}/${id}`, { headers: authHeader(token) }),
+      saveDocuments: (source, id, fields, token) => request(`/careers/employee-documents/${source}/${id}`, { method: 'PUT', body: { fields }, headers: authHeader(token) }),
+      sendDocuments: (source, id, kind, fields, token) => request(`/careers/employee-documents/${source}/${id}/send/${kind}`, { method: 'POST', body: { fields }, headers: authHeader(token) }),
+      documentPreview,
+      list: (token, qs = '') => request(`/careers?${qs}`, { headers: authHeader(token) }),
+      update: (id, bodyOrFormData, token) => {
+        if (bodyOrFormData instanceof FormData) {
+          return fetch(`${BASE}/careers/${id}`, {
+            method: 'PATCH',
+            credentials: 'include',
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+            body: bodyOrFormData,
+          }).then(async res => {
+            const data = await res.json().catch(() => ({}))
+            if (!res.ok) throw { status: res.status, ...(data || {}) }
+            return data
+          })
+        }
+        return request(`/careers/${id}`, { method: 'PATCH', body: bodyOrFormData, headers: authHeader(token) })
+      },
+      remove: (id, token) => request(`/careers/${id}`, { method: 'DELETE', headers: authHeader(token) }),
+      sendOfferEmail: (id, body, token) => request(`/careers/${id}/send-offer-email`, { method: 'POST', body, headers: authHeader(token) }),
+      sendVisitingCardEmail: (id, body, token) => request(`/careers/${id}/send-visiting-card-email`, { method: 'POST', body, headers: authHeader(token) }),
+      resumeUrl: (id, token) => `${BASE}/careers/${id}/resume?token=${encodeURIComponent(token || '')}`,
+      offerLetterPdfUrl: (id, token) => `${BASE}/careers/${id}/offer-letter-pdf?token=${encodeURIComponent(token || '')}`,
+      idCardPdfUrl: (id, token) => `${BASE}/careers/${id}/id-card-pdf?token=${encodeURIComponent(token || '')}`,
+      visitingCardPdfUrl: (id, token) => `${BASE}/careers/${id}/visiting-card-pdf?token=${encodeURIComponent(token || '')}`,
     },
   },
 

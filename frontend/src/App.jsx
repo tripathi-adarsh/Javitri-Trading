@@ -20,6 +20,7 @@ import LearningPage       from './pages/LearningPage.jsx'
 import RiskDisclosurePage from './pages/RiskDisclosurePage.jsx'
 import GenerateInvoicePage from './pages/GenerateInvoicePage.jsx'
 import FaqPage            from './pages/FaqPage.jsx'
+import CareerPage         from './pages/CareerPage.jsx'
 
 // Client flow
 import RegisterPage        from './pages/RegisterPage.jsx'
@@ -42,6 +43,7 @@ import PayoutReportsPage     from './pages/admin/PayoutReportsPage.jsx'
 import ContactMessagesPage   from './pages/admin/ContactMessagesPage.jsx'
 import InvoicesPage          from './pages/admin/InvoicesPage.jsx'
 import FaqHolidaysPage       from './pages/admin/FaqHolidaysPage.jsx'
+import CareersPage           from './pages/admin/CareersPage.jsx'
 
 // ── Guards & stubs ────────────────────────────────────────────────────────────
 function AuthLoadingScreen() {
@@ -87,6 +89,8 @@ function AppRoutes() {
         <Route path="/learning"        element={<LearningPage />} />
         <Route path="/risk-disclosure" element={<RiskDisclosurePage />} />
         <Route path="/faq"             element={<FaqPage />} />
+        <Route path="/career"          element={<CareerPage />} />
+        <Route path="/careers"         element={<CareerPage />} />
         <Route path="/register"        element={<RegisterPage />} />
         <Route path="/deal-summary"    element={<DealSummaryPage />} />
         <Route path="/consent"         element={<ConsentPage />} />
@@ -123,6 +127,7 @@ function AppRoutes() {
               <Route path="payout-reports"     element={<PayoutReportsPage />} />
               <Route path="invoices"           element={<AdminRoute allowedRoles={['admin', 'super_admin']}><InvoicesPage /></AdminRoute>} />
               <Route path="contact-messages"   element={<ContactMessagesPage />} />
+              <Route path="careers"            element={<Navigate to="/admin/employees" replace />} />
               <Route path="faqs"               element={<AdminRoute allowedRoles={['admin', 'super_admin']}><FaqHolidaysPage /></AdminRoute>} />
               <Route path="kyc-review"         element={<KycReviewPage />} />
               <Route path="plans"              element={<AdminPlansPage />} />
@@ -183,6 +188,7 @@ function PublicFooter() {
     { to: '/about',       label: t('nav_about') || 'About Us' },
     { to: '/plans',       label: t('nav_plans') || 'Investment Plans' },
     { to: '/services',    label: t('nav_services') || 'Services' },
+    { to: '/career',      label: t('nav_career') || 'Career' },
     { to: '/faq',         label: 'FAQ (प्रश्न-उत्तर)' },
     { to: '/contact',     label: t('nav_contact') || 'Contact Us' },
   ]
