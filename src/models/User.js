@@ -63,7 +63,7 @@ const User = sequelize.define('User', {
     comment:   'AES-256-GCM encrypted client portal login password for admin support',
   },
   role: {
-    type:         DataTypes.ENUM('client', 'employee', 'admin', 'super_admin'),
+    type:         DataTypes.ENUM('client', 'employee', 'hr', 'admin', 'super_admin'),
     defaultValue: 'client',
     allowNull:    false,
   },

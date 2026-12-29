@@ -321,14 +321,7 @@ async function buildJobDescriptionPdfBuffer() {
   y += exH + 10
   doc.font('Helvetica').fontSize(8.8).fillColor(C_TEXT).text('Cancellations, refunds, reversals, failed payments, duplicate entries, ineligible transactions or business not attributable to the employee may be excluded or adjusted. The company will verify the monthly statement before approval and payment. Any discrepancy should be raised with HR/Accounts within the communicated period.', L, y, { width: CW, lineGap: 2 })
   y = doc.y + 14
-  y = sH('8. ONE-TIME SPECIAL ACHIEVEMENT REWARDS', y)
-  doc.font('Helvetica').fontSize(8.8).fillColor(C_TEXT).text('The following offers are intended for eligible employees. Each employee may receive each applicable achievement reward only once during employment; the same reward will not be repeated for that employee.', L, y, { width: CW, lineGap: 2 })
-  y = doc.y + 7
-  y = tbl(['ACHIEVEMENT', 'SPECIAL REWARD OFFER'], [['\u20b95,00,000 eligible business achievement', 'One-time Bike Offer at an offer price of \u20b91,11,000'], ['\u20b950,00,000 eligible business achievement', 'One-time Car Offer at an offer price of \u20b911,00,000']], [225, CW - 225], y, 22)
-  doc.font('Helvetica-Bold').fontSize(8.8).fillColor(C_NAVY).text('Reward conditions: ', L, y, { width: CW, continued: true, lineGap: 2 })
-  doc.font('Helvetica').fillColor(C_TEXT).text('Achievement must be verified and approved in writing. These are offers at the stated offer prices, not free vehicle gifts. Vehicle model, availability, registration, insurance, taxes, delivery, payment responsibility, redemption period and employee contribution will be specified in a separate written reward confirmation. Unless otherwise confirmed, the reward is personal, non-transferable and cannot be exchanged for cash.', { width: CW, lineGap: 2 })
-  y = doc.y + 14
-  y = sH('9. TRAINING & DEVELOPMENT', y)
+  y = sH('8. TRAINING & DEVELOPMENT', y)
   doc.font('Helvetica').fontSize(8.8).fillColor(C_TEXT).text('The company may provide training on company introduction, approved products and services, financial-market basics, customer communication, lead generation, sales processes, CRM usage, reporting and ethical selling. Employees must complete assigned training and follow approved scripts and materials.', L, y, { width: CW, lineGap: 2 })
 
   // ── PAGE 4 ─────────────────────────────────────────────────────────────────

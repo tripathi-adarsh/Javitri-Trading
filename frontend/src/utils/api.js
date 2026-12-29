@@ -101,6 +101,8 @@ export const api = {
     validateReferralCode: (code) => request(`/referrals/validate?code=${encodeURIComponent(code)}`),
     // Bilingual FAQs (public)
     faqs:                 ()     => request('/faqs'),
+    // Public Incentive Slabs (Career page)
+    incentiveSlabs:       ()     => request('/incentives/public-slabs'),
     // Public Career / Job Description
     careers: {
       jobDescriptionUrl: () => `${BASE}/careers/job-description-pdf`,
@@ -150,6 +152,7 @@ export const api = {
     stats: (token) => request('/payment-reviews/stats', { headers: authHeader(token) }),
 
     employees: {
+      myPortal:   (token) => request('/employees/me/portal', { headers: authHeader(token) }),
       remove: (id, token) => request(`/employees/${id}`, { method: 'DELETE', headers: authHeader(token) }),
       list:       (token, qs = '') => request(`/employees?${qs}`,         { headers: authHeader(token) }),
       get:        (id, token)      => request(`/employees/${id}`,         { headers: authHeader(token) }),
@@ -265,6 +268,20 @@ export const api = {
       create: (body, token)     => request('/market/holidays',       { method: 'POST', body, headers: authHeader(token) }),
       update: (id, body, token) => request(`/market/holidays/${id}`, { method: 'PUT', body, headers: authHeader(token) }),
       remove: (id, token)       => request(`/market/holidays/${id}`, { method: 'DELETE', headers: authHeader(token) }),
+    },
+
+    incentives: {
+      report:         (token, month = '') => request(`/incentives/report${month ? `?month=${encodeURIComponent(month)}` : ''}`, { headers: authHeader(token) }),
+      listSlabs:      (token)             => request('/incentives/slabs', { headers: authHeader(token) }),
+      createSlab:     (body, token)       => request('/incentives/slabs', { method: 'POST', body, headers: authHeader(token) }),
+      updateSlab:     (id, body, token)   => request(`/incentives/slabs/${id}`, { method: 'PUT', body, headers: authHeader(token) }),
+      deleteSlab:     (id, token)         => request(`/incentives/slabs/${id}`, { method: 'DELETE', headers: authHeader(token) }),
+      assignEmployee: (employeeId, slabIds, token) => request(`/incentives/employees/${employeeId}/slabs`, { method: 'PUT', body: { slabIds }, headers: authHeader(token) }),
+      updatePayout:   (body, token)       => request('/incentives/payouts', { method: 'PUT', body, headers: authHeader(token) }),
+      listRewards:    (token, month = '') => request(`/incentives/rewards${month ? `?month=${encodeURIComponent(month)}` : ''}`, { headers: authHeader(token) }),
+      createReward:   (body, token)       => request('/incentives/rewards', { method: 'POST', body, headers: authHeader(token) }),
+      updateReward:   (id, body, token)   => request(`/incentives/rewards/${id}`, { method: 'PUT', body, headers: authHeader(token) }),
+      deleteReward:   (id, token)         => request(`/incentives/rewards/${id}`, { method: 'DELETE', headers: authHeader(token) }),
     },
 
     careers: {

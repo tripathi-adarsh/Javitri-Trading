@@ -1010,6 +1010,14 @@ exports.listPaymentRequests = async (req, res, next) => {
         planName: activePlan?.plan_name || null,
         planRequestNumber: activePlan?.request_number || null,
         dailyAmountPaise: activePlan?.daily_amount ? Number(activePlan.daily_amount) : null,
+        activePlans: (c.planRequests || [])
+          .filter(pl => pl.status === 'active' && !pl.upgraded_to_request_id)
+          .map(pl => ({
+            id: pl.id,
+            planName: pl.plan_name,
+            requestNumber: pl.request_number || null,
+            dealAmountPaise: Number(pl.deal_amount || pl.payment_amount || 0),
+          })),
         bankInfo: bank ? {
           accountHolderName: bank.account_holder_name,
           bankName: bank.bank_name,
@@ -1054,6 +1062,14 @@ exports.listPaymentRequests = async (req, res, next) => {
             planName: matchedPlan?.plan_name || 'Wallet Withdrawal',
             planRequestNumber: matchedPlan?.request_number || null,
             planDealAmountPaise: matchedPlan?.deal_amount ? Number(matchedPlan.deal_amount) : null,
+            activePlans: (r.client?.planRequests || [])
+              .filter(pl => pl.status === 'active' && !pl.upgraded_to_request_id)
+              .map(pl => ({
+                id: pl.id,
+                planName: pl.plan_name,
+                requestNumber: pl.request_number || null,
+                dealAmountPaise: Number(pl.deal_amount || pl.payment_amount || 0),
+              })),
             requestType: r.request_type,
             payoutDate: r.payout_date || (r.created_at ? toISTDateISO(new Date(r.created_at)) : null),
             amountPaise: Number(r.amount_paise),

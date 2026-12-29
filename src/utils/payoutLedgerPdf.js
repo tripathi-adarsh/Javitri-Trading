@@ -176,7 +176,12 @@ function buildPayoutLedgerPdfBuffer({
             `Bank: ${clientProfile.bankInfo.bankName} · A/C: ${clientProfile.bankInfo.accountNumber || '—'} · IFSC: ${clientProfile.bankInfo.ifscCode || '—'}`
           )
         }
-        if (clientProfile.activePlansLabel) {
+        if (Array.isArray(clientProfile.activePlans) && clientProfile.activePlans.length > 0) {
+          const plansText = clientProfile.activePlans
+            .map(p => `${p.planName} (${fmtRs(p.dealAmountPaise)})`)
+            .join(', ')
+          holderLines.push(`Active Plans (${clientProfile.activePlans.length}): ${plansText}`)
+        } else if (clientProfile.activePlansLabel) {
           holderLines.push(`Active Plan: ${clientProfile.activePlansLabel}`)
         }
 

@@ -4,11 +4,12 @@ import { useEffect, useState } from 'react'
 import {
   Plus, Search, RefreshCw, X, Building2,
   CreditCard, Wallet, User, Edit3, CheckCircle2, AlertCircle,
-  TrendingUp, } from 'lucide-react'
+  TrendingUp, Eye, EyeOff, Copy, Check, KeyRound, Mail } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import { api } from '../../utils/api.js'
 import { useTrading } from '../../context/TradingContext.jsx'
 import CreateEmployeeModal from '../../components/admin/CreateEmployeeModal.jsx'
+import EmployeeSalesDialog from '../../components/admin/EmployeeSalesDialog.jsx'
 
 function fmtSalary(val) {
   if (val === null || val === undefined || val === '') return 'Not set'
@@ -17,6 +18,65 @@ function fmtSalary(val) {
 
 function fmtINR(paise) {
   return `₹${(Number(paise || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
+}
+
+function EmployeeLoginCell({ email, password }) {
+  const [visible, setVisible] = useState(false)
+  const [copiedPwd, setCopiedPwd] = useState(false)
+  const [copiedEmail, setCopiedEmail] = useState(false)
+
+  const copyText = (text, setCopied) => {
+    navigator.clipboard?.writeText(text).catch(() => {})
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
+
+  if (!email && !password) return null
+
+  return (
+    <div className="mt-1 flex flex-col gap-1" onClick={e => e.stopPropagation()}>
+      {/* Email row */}
+      {email && (
+        <div className="flex items-center gap-1.5">
+          <Mail className="h-3 w-3 text-[#64748b] shrink-0" />
+          <span className="text-[11px] font-mono font-semibold text-[#334155] truncate max-w-[180px]">{email}</span>
+          <button
+            type="button"
+            onClick={() => copyText(email, setCopiedEmail)}
+            title="Copy email"
+            className="p-0.5 rounded hover:bg-[#f1f5f9] text-[#059669] cursor-pointer"
+          >
+            {copiedEmail ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+          </button>
+        </div>
+      )}
+      {/* Password row */}
+      {password && (
+        <div className="flex items-center gap-1.5">
+          <KeyRound className="h-3 w-3 text-[#64748b] shrink-0" />
+          <span className="font-mono text-[11px] font-bold text-[#0f172a] bg-[#f8fafc] px-2 py-0.5 rounded border border-[#e2e8f0]">
+            {visible ? password : '••••••••'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setVisible(v => !v)}
+            title={visible ? 'Hide' : 'Show'}
+            className="p-0.5 rounded hover:bg-[#f1f5f9] text-[#475569] cursor-pointer"
+          >
+            {visible ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => copyText(password, setCopiedPwd)}
+            title="Copy password"
+            className="p-0.5 rounded hover:bg-[#f1f5f9] text-[#059669] cursor-pointer"
+          >
+            {copiedPwd ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+          </button>
+        </div>
+      )}
+    </div>
+  )
 }
 
 function DrawerSection({ icon: Icon, title, children }) {
@@ -384,7 +444,9 @@ function EmployeeDetailsDrawer({ employee, initialEditing = false, token, onClos
 }
 
 export default function EmployeesPage() {
-  const { token } = useTrading()
+  const { token, user } = useTrading()
+  const isAdmin = ['admin', 'super_admin'].includes(user?.role)
+  const [salesSelection, setSalesSelection] = useState(null)
 
   // ── Tab: 'employees' | 'applications' ──
 
@@ -567,7 +629,7 @@ export default function EmployeesPage() {
                     const staff = employees.find(emp =>
                       (app.employeeCode && app.employeeCode === emp.employeeCode) ||
                       (app.email && emp.email && app.email.toLowerCase() === emp.email.toLowerCase()))
-                    return { ...app, source: 'career', totalPlanSoldPaise: staff?.totalPlanSoldPaise || 0,
+                    return { ...app, staffId: staff?.id, source: 'career', isHr: Boolean(staff?.isHr), loginPassword: staff?.loginPassword || null, totalPlanSoldPaise: staff?.totalPlanSoldPaise || 0,
                       assignedClientsCount: staff?.assignedClientsCount || 0, soldPlansCount: staff?.soldPlansCount || 0 }
                   }),
                   ...employees.filter(emp => !applications.some(app =>
@@ -591,9 +653,20 @@ export default function EmployeesPage() {
                         {app.employeeCode && (
                           <span className="font-mono text-[10px] font-bold text-[#059669]">{app.employeeCode}</span>
                         )}
+                        {app.isHr && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-[#b45309] border border-amber-200">
+                            HR
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-[#64748b] mt-0.5">{app.designation} · {app.department}</p>
                       <p className="text-xs text-[#94a3b8]">{app.mobile || app.phone} · {app.email}</p>
+                      {isAdmin && (
+                        <EmployeeLoginCell
+                          email={app.email}
+                          password={app.loginPassword}
+                        />
+                      )}
                       <p className="text-[10px] text-[#b0bec5] font-mono mt-0.5">{app.applicationNumber}</p>
                     </div>
 
@@ -602,10 +675,14 @@ export default function EmployeesPage() {
                         ['Plans Sold', fmtINR(app.totalPlanSoldPaise || 0)],
                         ['Clients', app.assignedClientsCount || 0],
                         ['Sold Count', app.soldPlansCount || 0],
-                      ].map(([label, value]) => <div key={label} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-                        <p className="text-[10px] font-bold uppercase text-slate-500">{label}</p>
-                        <p className="text-sm font-extrabold text-slate-800">{value}</p>
-                      </div>)}
+                      ].map(([label, value]) => {
+                        const content = <><p className="text-[10px] font-bold uppercase text-slate-500">{label}</p>
+                          <p className="text-sm font-extrabold text-slate-800">{value}</p></>
+                        const classes = "rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left"
+                        return label === 'Plans Sold' ? <div key={label} className={classes}>{content}</div>
+                          : <button type="button" key={label} className={classes + " cursor-pointer hover:bg-blue-50"}
+                              onClick={() => setSalesSelection({ name: app.fullName, staffId: app.source === 'staff' ? app.id : app.staffId, tab: label === 'Clients' ? 'clients' : 'sold' })}>{content}</button>
+                      })}
                     </div>
 
                     <div className="flex flex-wrap gap-2 items-center shrink-0">
@@ -624,6 +701,7 @@ export default function EmployeesPage() {
         </div>
       )}
 
+      {salesSelection && <EmployeeSalesDialog selection={salesSelection} token={token} onClose={() => setSalesSelection(null)} />}
       {showCreate && (
         <CreateEmployeeModal
           token={token}

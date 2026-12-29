@@ -1,9 +1,9 @@
 'use strict'
 const bcrypt = require('bcryptjs')
 const { Op, fn, col } = require('sequelize')
-const { sequelize, User, Employee, Client, ClientPlanRequest } = require('../models/index')
+const { sequelize, User, Employee, Client, ClientKYC, ClientPlanRequest, IncentiveSlab, EmployeeIncentiveSlab, EmployeeIncentivePayout, EmployeeReward } = require('../models/index')
 const { audit } = require('../utils/auditLogger')
-const { safeEncrypt } = require('../utils/encryption')
+const { safeEncrypt, safeDecrypt } = require('../utils/encryption')
 
 async function getEmployeeSalesStats(employeeIds = null) {
   const idSet = Array.isArray(employeeIds) ? new Set(employeeIds) : null
@@ -36,7 +36,7 @@ async function getEmployeeSalesStats(employeeIds = null) {
     const entry = statsMap.get(ownerEmpId)
     entry.totalPlanSoldPaise += soldPaise
     entry.soldPlansCount += 1
-    if (entry.soldPlans.length < 50) {
+    {
       entry.soldPlans.push({
         id: pr.id,
         requestNumber: pr.request_number,
@@ -82,6 +82,8 @@ function formatEmployee(e) {
     bankIfscCode:      e.bank_ifsc_code || null,
     createdAt:         e.created_at,
     documentSent:      e.document_settings?.sent || {},
+    isHr:              Boolean(e.is_hr || u.role === 'hr'),
+    loginPassword:     u.encrypted_login_password ? safeDecrypt(u.encrypted_login_password) : null,
   }
 }
 
@@ -133,7 +135,7 @@ exports.listEmployees = async (req, res, next) => {
       include: [{
         model:      User,
         as:         'user',
-        attributes: ['id', 'first_name', 'last_name', 'email', 'phone', 'dob', 'city', 'state', 'pan', 'is_active', 'created_at'],
+        attributes: ['id', 'first_name', 'last_name', 'email', 'phone', 'dob', 'city', 'state', 'pan', 'role', 'is_active', 'created_at', 'encrypted_login_password'],
         where:      Object.keys(userWhere).length ? userWhere : undefined,
       }],
       where,
@@ -201,6 +203,11 @@ exports.getEmployee = async (req, res, next) => {
       ClientPlanRequest.count({ where: { assigned_employee_id: employee.id } }),
       getEmployeeSalesStats([employee.id]),
     ])
+    const clients = await Client.findAll({
+      where: { originating_employee_id: employee.id },
+      attributes: ['id', 'full_name', 'registration_id', 'status'],
+      order: [['created_at', 'DESC']],
+    })
     const empSales = salesMap.get(employee.id) || { totalPlanSoldPaise: 0, soldPlansCount: 0, soldPlans: [] }
 
     res.json({
@@ -213,6 +220,9 @@ exports.getEmployee = async (req, res, next) => {
           totalPlanSoldPaise: empSales.totalPlanSoldPaise,
           soldPlansCount: empSales.soldPlansCount,
           soldPlans: empSales.soldPlans,
+          clients: clients.map(c => ({
+            id: c.id, fullName: c.full_name, registrationId: c.registration_id, status: c.status,
+          })),
         },
       },
     })
@@ -512,6 +522,332 @@ exports.setEmployeeStatus = async (req, res, next) => {
     })
   } catch (err) {
     await t.rollback()
+    next(err)
+  }
+}
+
+// ── Logged-in Employee Portal Dashboard ───────────────────────────────────────
+function toISTMonthStr(dateInput = new Date()) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput)
+  if (Number.isNaN(d.getTime())) return null
+  return new Date(d.getTime() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 7)
+}
+
+function matchEmployeeSlab(businessInr, slabs) {
+  if (!Array.isArray(slabs) || slabs.length === 0 || businessInr <= 0) {
+    return { matchedSlab: null, nextSlab: slabs?.[0] || null }
+  }
+  const sorted = [...slabs].sort((a, b) => a.minAmountInr - b.minAmountInr || a.ratePercent - b.ratePercent)
+  let matched = sorted.find(s =>
+    businessInr >= s.minAmountInr && (s.maxAmountInr === null || businessInr <= s.maxAmountInr)
+  ) || null
+  if (!matched) {
+    const highest = sorted[sorted.length - 1]
+    if (highest && highest.maxAmountInr !== null && businessInr > highest.maxAmountInr) {
+      matched = highest
+    }
+  }
+  const nextSlab = sorted.find(s => s.minAmountInr > businessInr) || null
+  return { matchedSlab: matched, nextSlab }
+}
+
+exports.getMyEmployeePortal = async (req, res, next) => {
+  try {
+    const employee = await Employee.findOne({
+      where: { user_id: req.userId },
+      include: [{ model: User, as: 'user', attributes: { exclude: ['password_hash', 'refresh_token_hash'] } }],
+    })
+    if (!employee) {
+      return res.status(404).json({ success: false, message: 'Employee profile not found for this account' })
+    }
+
+    const { ensureSeededSlabs } = require('./incentiveController')
+    await ensureSeededSlabs()
+
+    const currentMonth = toISTMonthStr(new Date())
+
+    const [allSlabs, assignments, payouts, rewards, myClients, allPaidPlanReqs] = await Promise.all([
+      IncentiveSlab.findAll({ where: { is_active: true }, order: [['min_amount_inr', 'ASC'], ['sort_order', 'ASC']] }),
+      EmployeeIncentiveSlab.findAll({ where: { employee_id: employee.id } }),
+      EmployeeIncentivePayout.findAll({ where: { employee_id: employee.id }, order: [['month', 'DESC']] }),
+      EmployeeReward.findAll({ where: { employee_id: employee.id }, order: [['created_at', 'DESC']] }),
+      Client.findAll({
+        where: { originating_employee_id: employee.id },
+        include: [{ model: ClientKYC, as: 'kyc', attributes: ['verification_status'] }],
+        order: [['created_at', 'DESC']],
+      }),
+      ClientPlanRequest.findAll({
+        where: { payment_status: 'success' },
+        include: [{
+          model: Client,
+          as: 'client',
+          attributes: ['id', 'full_name', 'registration_id', 'email', 'mobile', 'originating_employee_id'],
+        }],
+        order: [['created_at', 'DESC']],
+      }),
+    ])
+
+    const serializedSlabs = allSlabs.map(s => ({
+      id: s.id,
+      title: s.title,
+      minAmountInr: Number(s.min_amount_inr || 0),
+      maxAmountInr: s.max_amount_inr !== null && s.max_amount_inr !== undefined ? Number(s.max_amount_inr) : null,
+      ratePercent: Number(s.rate_percent || 0),
+      description: s.description || '',
+    }))
+
+    const assignedSet = new Set(assignments.map(a => a.slab_id))
+    const applicableSlabs = assignedSet.size > 0
+      ? serializedSlabs.filter(s => assignedSet.has(s.id))
+      : serializedSlabs
+
+    // Filter paid plan requests belonging to this employee
+    const myPlanReqs = allPaidPlanReqs.filter(
+      pr => pr.assigned_employee_id === employee.id || pr.client?.originating_employee_id === employee.id
+    )
+
+    // Group sales by month
+    const salesByMonth = new Map()
+    const clientMap = new Map()
+    for (const c of myClients) {
+      clientMap.set(c.id, {
+        id: c.id,
+        registrationId: c.registration_id,
+        fullName: c.full_name,
+        email: c.email,
+        mobile: c.mobile,
+        city: c.city,
+        state: c.state,
+        kycStatus: c.kyc?.verification_status || 'pending',
+        createdAt: c.created_at,
+        plansCount: 0,
+        totalBusinessPaise: 0,
+      })
+    }
+
+    let totalBusinessPaise = 0
+    const soldPlans = []
+    for (const pr of myPlanReqs) {
+      const soldPaise = Number(pr.payment_amount || pr.deal_amount || 0)
+      totalBusinessPaise += soldPaise
+      const ym = toISTMonthStr(pr.payment_marked_at || pr.created_at) || currentMonth
+      if (!salesByMonth.has(ym)) salesByMonth.set(ym, { totalPaise: 0, count: 0 })
+      const mEntry = salesByMonth.get(ym)
+      mEntry.totalPaise += soldPaise
+      mEntry.count += 1
+
+      if (pr.client) {
+        if (!clientMap.has(pr.client.id)) {
+          clientMap.set(pr.client.id, {
+            id: pr.client.id,
+            registrationId: pr.client.registration_id,
+            fullName: pr.client.full_name,
+            email: pr.client.email,
+            mobile: pr.client.mobile,
+            kycStatus: 'verified',
+            plansCount: 0,
+            totalBusinessPaise: 0,
+          })
+        }
+        const cEntry = clientMap.get(pr.client.id)
+        cEntry.plansCount += 1
+        cEntry.totalBusinessPaise += soldPaise
+      }
+
+      if (soldPlans.length < 100) {
+        soldPlans.push({
+          id: pr.id,
+          requestNumber: pr.request_number,
+          planName: pr.plan_name,
+          clientName: pr.client?.full_name || 'Client',
+          registrationId: pr.client?.registration_id || '',
+          amountPaise: soldPaise,
+          soldAt: pr.payment_marked_at || pr.created_at,
+          month: ym,
+        })
+      }
+    }
+
+    const payoutByMonth = new Map(payouts.map(p => [p.month, p]))
+    const allMonths = [...new Set([currentMonth, ...salesByMonth.keys(), ...payouts.map(p => p.month)])].sort((a, b) => b.localeCompare(a))
+
+    let totalIncentiveEarnedPaise = 0
+    let totalIncentivePaidPaise = 0
+    const monthlyIncentives = allMonths.map(ym => {
+      const mSales = salesByMonth.get(ym) || { totalPaise: 0, count: 0 }
+      const businessInr = Math.round(mSales.totalPaise / 100)
+      const { matchedSlab, nextSlab } = matchEmployeeSlab(businessInr, applicableSlabs)
+      const ratePercent = matchedSlab ? matchedSlab.ratePercent : 0
+      const incentivePaise = Math.round((mSales.totalPaise * ratePercent) / 100)
+      const payout = payoutByMonth.get(ym)
+      const payoutStatus = payout?.status || 'pending'
+
+      totalIncentiveEarnedPaise += incentivePaise
+      if (payoutStatus === 'paid') {
+        totalIncentivePaidPaise += Number(payout?.paid_amount_paise || incentivePaise)
+      }
+
+      return {
+        month: ym,
+        businessPaise: mSales.totalPaise,
+        businessInr,
+        soldCount: mSales.count,
+        matchedSlab,
+        nextSlab,
+        ratePercent,
+        incentivePaise,
+        payoutStatus,
+        paymentReference: payout?.payment_reference || '',
+        paidAt: payout?.paid_at || null,
+      }
+    })
+
+    const currentMonthSummary = monthlyIncentives.find(m => m.month === currentMonth) || {
+      month: currentMonth,
+      businessPaise: 0,
+      businessInr: 0,
+      soldCount: 0,
+      matchedSlab: null,
+      nextSlab: applicableSlabs[0] || null,
+      ratePercent: 0,
+      incentivePaise: 0,
+      payoutStatus: 'pending',
+    }
+
+    res.json({
+      success: true,
+      data: {
+        employee: formatEmployee(employee),
+        applicableSlabs,
+        currentMonth: currentMonthSummary,
+        summary: {
+          totalBusinessPaise,
+          totalSoldPlansCount: myPlanReqs.length,
+          totalClientsCount: clientMap.size,
+          totalIncentiveEarnedPaise,
+          totalIncentivePaidPaise,
+          totalRewardsCount: rewards.length,
+        },
+        monthlyIncentives,
+        clients: [...clientMap.values()],
+        soldPlans,
+        rewards: rewards.map(r => ({
+          id: r.id,
+          title: r.title,
+          rewardType: r.reward_type,
+          valueInr: Number(r.value_inr || 0),
+          month: r.month,
+          reason: r.reason || '',
+          status: r.status,
+          deliveredAt: r.delivered_at || null,
+          createdAt: r.created_at,
+        })),
+      },
+    })
+  } catch (err) {
+    next(err)
+  }
+}
+
+// ── HR Profile Management (Admin only) ────────────────────────────────────────
+exports.listHrProfiles = async (_req, res, next) => {
+  try {
+    const rows = await User.findAll({
+      where: { role: 'hr' },
+      attributes: ['id', 'first_name', 'last_name', 'email', 'phone', 'city', 'state', 'is_active', 'created_at'],
+      order: [['created_at', 'DESC']],
+    })
+    res.json({
+      success: true,
+      data: {
+        hrUsers: rows.map(u => ({
+          id: u.id,
+          fullName: `${u.first_name || ''} ${u.last_name || ''}`.trim(),
+          firstName: u.first_name,
+          lastName: u.last_name,
+          email: u.email,
+          phone: u.phone,
+          city: u.city,
+          state: u.state,
+          isActive: Boolean(u.is_active),
+          createdAt: u.created_at,
+        })),
+      },
+    })
+  } catch (err) {
+    next(err)
+  }
+}
+
+exports.createHrProfile = async (req, res, next) => {
+  try {
+    const { firstName, lastName, email, phone, password, city, state } = req.body
+    const cleanEmail = email.toLowerCase().trim()
+    const cleanPhone = phone.trim()
+
+    const existing = await User.findOne({
+      where: { [Op.or]: [{ email: cleanEmail }, { phone: cleanPhone }] },
+    })
+    if (existing) {
+      return res.status(409).json({ success: false, message: 'An account with this email or mobile already exists' })
+    }
+
+    const tempPassword = password && String(password).trim().length >= 6
+      ? String(password).trim()
+      : `JVT-HR@${Date.now().toString(36).toUpperCase()}`
+
+    const hrUser = await User.create({
+      first_name:               firstName.trim(),
+      last_name:                lastName.trim(),
+      email:                    cleanEmail,
+      phone:                    cleanPhone,
+      dob:                      '1992-01-01',
+      pan:                      `HR${Date.now().toString().slice(-8)}`,
+      city:                     city?.trim() || 'Fatehpur',
+      state:                    state || 'up',
+      annual_income:            '5_10l',
+      trading_experience:       '1_3yr',
+      password_hash:            tempPassword,
+      encrypted_login_password: safeEncrypt(tempPassword),
+      role:                     'hr',
+      is_active:                true,
+    })
+
+    await audit({
+      actorUserId: req.userId,
+      action:      'HR_PROFILE_CREATED',
+      entityType:  'user',
+      entityId:    hrUser.id,
+      metadata:    { email: cleanEmail },
+      req,
+    })
+
+    res.status(201).json({
+      success: true,
+      message: 'HR profile created successfully',
+      data: {
+        hrUser: {
+          id: hrUser.id,
+          fullName: `${hrUser.first_name} ${hrUser.last_name}`.trim(),
+          email: hrUser.email,
+          phone: hrUser.phone,
+          isActive: hrUser.is_active,
+        },
+        tempPassword,
+      },
+    })
+  } catch (err) {
+    next(err)
+  }
+}
+
+exports.setHrStatus = async (req, res, next) => {
+  try {
+    const hrUser = await User.findOne({ where: { id: req.params.id, role: 'hr' } })
+    if (!hrUser) return res.status(404).json({ success: false, message: 'HR profile not found' })
+    await hrUser.update({ is_active: Boolean(req.body.isActive) })
+    res.json({ success: true, data: { isActive: hrUser.is_active } })
+  } catch (err) {
     next(err)
   }
 }

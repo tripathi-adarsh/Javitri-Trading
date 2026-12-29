@@ -165,6 +165,15 @@ function PaymentRequestCard({ r, token, onUpdate }) {
             {reservedPaise > 0 ? ` (Avail: ${fmtINR(availablePaise)})` : ''}
             {r.createdAt ? ` · Req: ${fmtDateTimeIST(r.createdAt)}` : ''}
           </p>
+          {Array.isArray(r.activePlans) && r.activePlans.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 mt-1.5">
+              {r.activePlans.map(ap => (
+                <span key={ap.id} className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-[#059669] border border-emerald-200">
+                  {ap.planName} · {fmtINR(ap.dealAmountPaise)}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#f1f5f9]">
@@ -189,9 +198,17 @@ function PaymentRequestCard({ r, token, onUpdate }) {
             <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
               <span className="text-[#64748b] font-semibold">Plan &amp; Request No.</span>
               <span className="font-bold text-[#0f172a] text-right">
-                {r.planName ? `${r.planName} (${r.planRequestNumber || ''})` : '—'}
+                {r.planName ? `${r.planName}${r.planDealAmountPaise ? ` (${fmtINR(r.planDealAmountPaise)})` : ''} ${r.planRequestNumber ? `· ${r.planRequestNumber}` : ''}` : '—'}
               </span>
             </div>
+            {Array.isArray(r.activePlans) && r.activePlans.length > 0 && (
+              <div className="col-span-1 sm:col-span-2 flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
+                <span className="text-[#64748b] font-semibold">All Active Plans</span>
+                <span className="font-bold text-[#059669] text-right">
+                  {r.activePlans.map(ap => `${ap.planName} (${fmtINR(ap.dealAmountPaise)})`).join(', ')}
+                </span>
+              </div>
+            )}
             <div className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#f1f5f9]">
               <span className="text-[#64748b] font-semibold">Payout Date</span>
               <span className="font-bold text-[#0b1e3f]">{fmtDate(r.payoutDate)}</span>
@@ -770,7 +787,13 @@ export default function PaymentRequestsPage() {
                           <Badge color={c.kycStatus === 'verified' ? 'emerald' : 'amber'}>
                             KYC: {(c.kycStatus || 'not_started').replace(/_/g, ' ')}
                           </Badge>
-                          {c.planName && (
+                          {Array.isArray(c.activePlans) && c.activePlans.length > 0 ? (
+                            c.activePlans.map(ap => (
+                              <span key={ap.id} className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-[#059669] border border-emerald-200">
+                                {ap.planName} · {fmtINR(ap.dealAmountPaise)}
+                              </span>
+                            ))
+                          ) : c.planName && (
                             <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#f8fafc] text-[#0b1e3f] border border-[#e2e8f0]">
                               {c.planName}
                             </span>

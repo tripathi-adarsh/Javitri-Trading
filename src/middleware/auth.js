@@ -1,6 +1,6 @@
 'use strict'
 const jwt  = require('jsonwebtoken')
-const { User } = require('../models/index')
+const { User, Employee } = require('../models/index')
 
 /**
  * Reads JWT from Authorization: Bearer <token>  OR  httpOnly cookie 'accessToken'.
@@ -37,7 +37,17 @@ async function authenticate (req, res, next) {
       return res.status(401).json({ success: false, message: 'Account not found or deactivated' })
     }
 
-    req.user   = user.toSafeJSON()
+    const safeUser = user.toSafeJSON()
+    if (safeUser.role === 'hr') {
+      safeUser.isHr = true
+    } else if (safeUser.role === 'employee') {
+      const emp = await Employee.findOne({ where: { user_id: user.id }, attributes: ['is_hr'] })
+      safeUser.isHr = Boolean(emp?.is_hr)
+    } else {
+      safeUser.isHr = false
+    }
+
+    req.user   = safeUser
     req.userId = user.id
     next()
   } catch (err) {
@@ -50,9 +60,20 @@ async function authenticate (req, res, next) {
  */
 function requireEmployee (req, res, next) {
   if (!req.user) return res.status(401).json({ success: false, message: 'Authentication required' })
-  const allowed = ['employee', 'admin', 'super_admin']
+  const allowed = ['employee', 'hr', 'admin', 'super_admin']
   if (!allowed.includes(req.user.role)) {
     return res.status(403).json({ success: false, message: 'Employee access required' })
+  }
+  next()
+}
+
+/**
+ * Require HR, admin, or super_admin role. Must be called after authenticate().
+ */
+function requireHR (req, res, next) {
+  if (!req.user) return res.status(401).json({ success: false, message: 'Authentication required' })
+  if (!['hr', 'admin', 'super_admin'].includes(req.user.role) && !req.user.isHr) {
+    return res.status(403).json({ success: false, message: 'HR or Admin access required' })
   }
   next()
 }
@@ -79,4 +100,4 @@ function requireSuperAdmin (req, res, next) {
   next()
 }
 
-module.exports = { authenticate, requireEmployee, requireAdmin, requireSuperAdmin }
+module.exports = { authenticate, requireEmployee, requireHR, requireAdmin, requireSuperAdmin }

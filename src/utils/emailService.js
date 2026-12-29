@@ -27,8 +27,27 @@ function getEmailConfig() {
   return { host, port, secure, user, pass, fromEmail, fromName }
 }
 
-function getImapConfig() {
-  const smtpCfg = getEmailConfig()
+const HR_EMAIL = process.env.HR_EMAIL?.trim() || 'hr@javitritrading.com'
+
+function getHrEmailConfig() {
+  const base = getEmailConfig()
+  const host = process.env.HR_SMTP_HOST?.trim() || base.host
+  const port = parseInt(process.env.HR_SMTP_PORT || String(base.port || 465), 10)
+  const secure = process.env.HR_SMTP_SECURE !== undefined
+    ? process.env.HR_SMTP_SECURE === 'true'
+    : (process.env.HR_SMTP_HOST ? port === 465 : base.secure)
+  const user = process.env.HR_SMTP_USER?.trim() || base.user
+  const pass = process.env.HR_SMTP_PASS !== undefined && process.env.HR_SMTP_PASS !== ''
+    ? process.env.HR_SMTP_PASS
+    : base.pass
+  const fromEmail = process.env.HR_SMTP_FROM_EMAIL?.trim() || HR_EMAIL
+  const fromName = process.env.HR_SMTP_FROM_NAME?.trim() || `${COMPANY.short} HR`
+
+  return { host, port, secure, user, pass, fromEmail, fromName }
+}
+
+function getImapConfig(smtpCfgOverride = null) {
+  const smtpCfg = smtpCfgOverride || getEmailConfig()
   const saveSentRaw = process.env.IMAP_SAVE_SENT?.trim().toLowerCase()
   const enabled = saveSentRaw === undefined
     ? true
@@ -43,10 +62,12 @@ function getImapConfig() {
   const secure = process.env.IMAP_SECURE !== undefined
     ? process.env.IMAP_SECURE === 'true'
     : port === 993
-  const user = process.env.IMAP_USER?.trim() || smtpCfg.user
-  const pass = process.env.IMAP_PASS !== undefined && process.env.IMAP_PASS !== ''
-    ? process.env.IMAP_PASS
-    : smtpCfg.pass
+  const user = smtpCfgOverride ? smtpCfg.user : (process.env.IMAP_USER?.trim() || smtpCfg.user)
+  const pass = smtpCfgOverride
+    ? smtpCfg.pass
+    : (process.env.IMAP_PASS !== undefined && process.env.IMAP_PASS !== ''
+      ? process.env.IMAP_PASS
+      : smtpCfg.pass)
   const sentFolder = process.env.IMAP_SENT_FOLDER?.trim() || ''
 
   return { enabled, host, port, secure, user, pass, sentFolder }
@@ -62,8 +83,8 @@ function isImapConfigured() {
   return Boolean(cfg.enabled && cfg.host && cfg.user && cfg.pass)
 }
 
-function createTransporter() {
-  const cfg = getEmailConfig()
+function createTransporter(cfgOverride = null) {
+  const cfg = cfgOverride || getEmailConfig()
   if (!cfg.host || !cfg.user || !cfg.pass) {
     const err = new Error(
       'Email service is not configured. Set SMTP_HOST, SMTP_PORT, SMTP_USER (info@javitritrading.com), and SMTP_PASS in your environment variables.'
@@ -93,8 +114,8 @@ function buildRawEmailBuffer(mailOptions) {
   })
 }
 
-async function saveCopyToSentFolder(mailOptions) {
-  const imapCfg = getImapConfig()
+async function saveCopyToSentFolder(mailOptions, smtpCfgOverride = null) {
+  const imapCfg = getImapConfig(smtpCfgOverride)
   if (!imapCfg.enabled || !imapCfg.host || !imapCfg.user || !imapCfg.pass) {
     return { sentFolderSaved: false, sentFolder: null }
   }
@@ -117,7 +138,7 @@ async function saveCopyToSentFolder(mailOptions) {
 }
 
 async function sendAndArchiveEmail(mailOptions, cfg) {
-  const transporter = createTransporter()
+  const transporter = createTransporter(cfg)
   const datedOptions = {
     ...mailOptions,
     date: mailOptions.date || new Date(),
@@ -126,7 +147,7 @@ async function sendAndArchiveEmail(mailOptions, cfg) {
   const sentMeta = await saveCopyToSentFolder({
     ...datedOptions,
     ...(info?.messageId ? { messageId: info.messageId } : {}),
-  })
+  }, cfg)
 
   return {
     messageId: info?.messageId,
@@ -410,8 +431,8 @@ async function sendClientWelcomeEmail({
 }
 
 async function sendCareerApplicationNotificationEmail(app, resumeBuffer, resumeOriginalName) {
-  const cfg = getEmailConfig()
-  const to = COMPANY.email // Always notify info@javitritrading.com
+  const cfg = getHrEmailConfig()
+  const to = HR_EMAIL // Always notify hr@javitritrading.com
   const subject = `New Career Application: ${app.full_name} — ${app.designation} (${app.application_number})`
 
   const text = [
@@ -486,6 +507,7 @@ async function sendCareerVisitingCardEmail({ to, app, visitingCardPdfBuffer, vis
 
 module.exports = {
   getEmailConfig,
+  getHrEmailConfig,
   getImapConfig,
   isEmailConfigured,
   isImapConfigured,
@@ -503,25 +525,26 @@ function careerDocumentMessage(name, kind) {
     : 'Please find your Offer Letter and Employee ID Card attached.'
   return [
     'Dear ' + (name || 'Employee') + ',', '', attachment, '',
-    'Best Regards,', 'Javitri Trading Service Pvt Ltd',
-    '📞 +91 90224 87800', '✉️ info@javitritrading.com',
+    'Best Regards,', 'Javitri Trading Service Pvt Ltd (HR Department)',
+    '📞 +91 90224 87800', '✉️ hr@javitritrading.com',
     '🌐 www.javitritrading.com',
   ].join('\n')
 }
 module.exports.careerDocumentMessage = careerDocumentMessage
 
 module.exports.sendCareerDocumentEmail = async ({ to, app, label, buffer, filename, message, attachments }) => {
-  const cfg = getEmailConfig()
+  const cfg = getHrEmailConfig()
   const text = message || careerDocumentMessage(app.full_name, label === 'Visiting Card' ? 'visiting' : 'offer')
   const html = '<div style="font-family:Arial,sans-serif;line-height:1.6;white-space:pre-wrap">' +
     text.split('\n').map(line => {
-      if (line === 'Javitri Trading Service Pvt Ltd') return '<strong>' + escHtml(line) + '</strong>'
-      if (line === '✉️ info@javitritrading.com') return '✉️ <a href="mailto:info@javitritrading.com">info@javitritrading.com</a>'
+      if (line === 'Javitri Trading Service Pvt Ltd' || line === 'Javitri Trading Service Pvt Ltd (HR Department)') return '<strong>' + escHtml(line) + '</strong>'
+      if (line === '✉️ hr@javitritrading.com' || line === '✉️ info@javitritrading.com') return '✉️ <a href="mailto:hr@javitritrading.com">hr@javitritrading.com</a>'
       if (line === '🌐 www.javitritrading.com') return '🌐 <a href="http://www.javitritrading.com/">www.javitritrading.com</a>'
       return escHtml(line)
     }).join('<br>') + '</div>'
   return sendAndArchiveEmail({
     from: '"' + cfg.fromName + '" <' + cfg.fromEmail + '>',
+    replyTo: cfg.fromEmail,
     to, subject: label + ' | ' + COMPANY.short,
     text,
     html,

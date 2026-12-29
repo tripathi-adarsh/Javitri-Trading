@@ -1473,7 +1473,12 @@ async function buildPayoutReportData({ startDate, endDate, clientId, search, use
     const bank = selectedClient.bankAccounts?.find(b => b.is_primary) || selectedClient.bankAccounts?.[0] || null
     const activePlans = (selectedClient.planRequests || [])
       .filter(pl => pl.status === 'active' && !pl.upgraded_to_request_id)
-      .map(pl => pl.plan_name)
+      .map(pl => ({
+        id: pl.id,
+        planName: pl.plan_name,
+        requestNumber: pl.request_number || null,
+        dealAmountPaise: Number(pl.deal_amount || pl.payment_amount || 0),
+      }))
 
     clientProfile = {
       id: selectedClient.id,
@@ -1483,7 +1488,8 @@ async function buildPayoutReportData({ startDate, endDate, clientId, search, use
       email: selectedClient.email,
       walletBalancePaise: Number(selectedClient.wallet_balance_paise || 0),
       totalEarningPaise: Number(totals.totalEarningPaise || 0),
-      activePlansLabel: activePlans.join(', ') || null,
+      activePlans,
+      activePlansLabel: activePlans.map(p => `${p.planName} (₹${Math.round(p.dealAmountPaise / 100).toLocaleString('en-IN')})`).join(', ') || null,
       bankInfo: bank ? {
         bankName: bank.bank_name,
         accountNumber: resolveFullAccountNumber(bank),

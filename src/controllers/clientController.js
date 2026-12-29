@@ -423,12 +423,19 @@ exports.listClients = async (req, res, next) => {
       clientIds.length
         ? ClientPlanRequest.findAll({
             where: { client_id: { [Op.in]: clientIds } },
-            attributes: ['client_id', 'plan_name', 'payment_status', 'payment_amount', 'deal_amount', 'created_at'],
+            attributes: ['client_id', 'plan_name', 'payment_status', 'payment_amount', 'deal_amount', 'created_at', 'status', 'upgraded_to_request_id'],
             order: [['created_at', 'DESC']],
           })
         : [],
     ])
 
+    const activePlansByClient = new Map()
+    for (const pr of planRequestsList) {
+      if (pr.payment_status !== 'success' || pr.status !== 'active' || pr.upgraded_to_request_id) continue
+      const plans = activePlansByClient.get(pr.client_id) || []
+      plans.push(pr.plan_name)
+      activePlansByClient.set(pr.client_id, plans)
+    }
     const latestPaymentByClient = new Map()
     for (const pr of planRequestsList) {
       const existing = latestPaymentByClient.get(pr.client_id)
@@ -492,6 +499,7 @@ exports.listClients = async (req, res, next) => {
 
           return {
             id:                   c.id,
+            activePlanNames:      activePlansByClient.get(c.id) || [],
             registrationId:       c.registration_id,
             fullName:             c.full_name,
             mobile:               c.mobile,

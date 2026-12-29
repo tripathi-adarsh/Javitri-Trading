@@ -44,6 +44,8 @@ import ContactMessagesPage   from './pages/admin/ContactMessagesPage.jsx'
 import InvoicesPage          from './pages/admin/InvoicesPage.jsx'
 import FaqHolidaysPage       from './pages/admin/FaqHolidaysPage.jsx'
 import CareersPage           from './pages/admin/CareersPage.jsx'
+import IncentivesPage        from './pages/admin/IncentivesPage.jsx'
+import EmployeePortalPage    from './pages/admin/EmployeePortalPage.jsx'
 
 // ── Guards & stubs ────────────────────────────────────────────────────────────
 function AuthLoadingScreen() {
@@ -57,11 +59,12 @@ function AuthLoadingScreen() {
   )
 }
 
-function AdminRoute({ children, allowedRoles = ['admin', 'super_admin', 'employee'] }) {
+function AdminRoute({ children, allowedRoles = ['admin', 'super_admin', 'hr', 'employee'] }) {
   const { user, token, authLoading } = useTrading()
   if (authLoading) return <AuthLoadingScreen />
   if (!token || !user) return <Navigate to="/admin/login" replace />
-  if (!allowedRoles.includes(user.role)) return <Navigate to="/admin/login" replace />
+  const effectiveRole = (user.role === 'hr' || user.isHr) ? 'hr' : user.role
+  if (!allowedRoles.includes(effectiveRole) && !allowedRoles.includes(user.role)) return <Navigate to="/admin/login" replace />
   return children
 }
 
@@ -131,6 +134,8 @@ function AppRoutes() {
               <Route path="faqs"               element={<AdminRoute allowedRoles={['admin', 'super_admin']}><FaqHolidaysPage /></AdminRoute>} />
               <Route path="kyc-review"         element={<KycReviewPage />} />
               <Route path="plans"              element={<AdminPlansPage />} />
+              <Route path="incentives"         element={<IncentivesPage />} />
+              <Route path="my-portal"          element={<EmployeePortalPage />} />
               <Route path="*"                  element={<Navigate to="/admin/dashboard" replace />} />
             </Routes>
           </AdminLayout>

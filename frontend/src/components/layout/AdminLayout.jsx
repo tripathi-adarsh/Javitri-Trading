@@ -4,14 +4,16 @@ import {
   LayoutDashboard, Users, UserCheck, FileSearch,
   BarChart3, TrendingUp, FileText,
   LogOut, ChevronLeft, ChevronRight,
-  Shield, Menu, X, Wallet, MessageSquare, ExternalLink, ArrowRight, HelpCircle, Briefcase
+  Shield, Menu, X, Wallet, MessageSquare, ExternalLink, ArrowRight, HelpCircle, Briefcase, Award
 } from 'lucide-react'
 import { useTrading } from '../../context/TradingContext.jsx'
 import { api } from '../../utils/api.js'
 
 const NAV_ITEMS = [
-  { to: '/admin/dashboard',        icon: LayoutDashboard, label: 'Dashboard',           roles: ['admin','super_admin','employee'] },
-  { to: '/admin/employees',        icon: Users,           label: 'Employees',       roles: ['admin','super_admin'] },
+  { to: '/admin/my-portal',        icon: Briefcase,       label: 'My Employee Portal',   roles: ['employee'] },
+  { to: '/admin/dashboard',        icon: LayoutDashboard, label: 'Dashboard',            roles: ['admin','super_admin'] },
+  { to: '/admin/employees',        icon: Users,           label: 'Employees',            roles: ['admin','super_admin','hr'] },
+  { to: '/admin/incentives',       icon: Award,           label: 'Incentives & Gifts',   roles: ['admin','super_admin','hr','employee'] },
   { to: '/admin/clients',          icon: UserCheck,       label: 'Clients',              roles: ['admin','super_admin','employee'] },
   { to: '/admin/kyc-review',       icon: FileSearch,      label: 'KYC Review',           roles: ['admin','super_admin'] },
   { to: '/admin/plan-requests',    icon: TrendingUp,      label: 'Plan Requests',        roles: ['admin','super_admin','employee'] },
@@ -30,7 +32,7 @@ export default function AdminLayout({ children }) {
   const navigate  = useNavigate()
   const { user, token, logout } = useTrading()
 
-  const role = user?.role || 'employee'
+  const role = (user?.role === 'hr' || user?.isHr) ? 'hr' : (user?.role || 'employee')
   const visibleItems = NAV_ITEMS.filter(item => item.roles.includes(role))
 
   // Determine active item for breadcrumb

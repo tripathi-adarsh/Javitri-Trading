@@ -2,7 +2,7 @@
 const jwt      = require('jsonwebtoken')
 const bcrypt   = require('bcryptjs')
 const { Op }   = require('sequelize')
-const { User, Client } = require('../models/index')
+const { User, Client, Employee } = require('../models/index')
 const { safeEncrypt } = require('../utils/encryption')
 
 async function buildAuthUserPayload(user) {
@@ -13,15 +13,21 @@ async function buildAuthUserPayload(user) {
   if (cleanEmail) conds.push({ email: cleanEmail })
   if (cleanPhone) conds.push({ mobile: cleanPhone })
 
-  const linkedClient = conds.length
-    ? await Client.findOne({
-        where: { [Op.or]: conds },
-        attributes: ['id', 'registration_id'],
-      })
-    : null
+  const [linkedClient, linkedEmployee] = await Promise.all([
+    conds.length
+      ? Client.findOne({
+          where: { [Op.or]: conds },
+          attributes: ['id', 'registration_id'],
+        })
+      : Promise.resolve(null),
+    user.role === 'employee'
+      ? Employee.findOne({ where: { user_id: user.id }, attributes: ['id', 'is_hr'] })
+      : Promise.resolve(null),
+  ])
 
   return {
     ...safeUser,
+    isHr: Boolean(safeUser.role === 'hr' || linkedEmployee?.is_hr),
     hasClientProfile: Boolean(linkedClient),
     clientRegistrationId: linkedClient?.registration_id || null,
   }

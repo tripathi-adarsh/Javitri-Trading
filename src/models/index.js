@@ -25,6 +25,10 @@ const ClientReferral     = require('./ClientReferral')
 const FaqItem            = require('./FaqItem')
 const MarketHoliday      = require('./MarketHoliday')
 const CareerApplication  = require('./CareerApplication')
+const IncentiveSlab      = require('./IncentiveSlab')
+const EmployeeIncentiveSlab = require('./EmployeeIncentiveSlab')
+const EmployeeIncentivePayout = require('./EmployeeIncentivePayout')
+const EmployeeReward     = require('./EmployeeReward')
 
 // ── User ↔ Employee ───────────────────────────────────────────────────────────
 User.hasOne(Employee,     { foreignKey: 'user_id', as: 'employeeProfile' })
@@ -155,6 +159,17 @@ ClientReferral.belongsTo(Client,   { foreignKey: 'referred_client_id',    as: 'r
 ClientReferral.belongsTo(ClientPlanRequest, { foreignKey: 'plan_request_id', as: 'planRequest' })
 ClientReferral.belongsTo(WalletTransaction, { foreignKey: 'wallet_transaction_id', as: 'walletTransaction' })
 
+// ── Employee ↔ IncentiveSlab & EmployeeIncentivePayout ───────────────────────
+Employee.belongsToMany(IncentiveSlab, { through: EmployeeIncentiveSlab, foreignKey: 'employee_id', otherKey: 'slab_id', as: 'assignedSlabs' })
+IncentiveSlab.belongsToMany(Employee, { through: EmployeeIncentiveSlab, foreignKey: 'slab_id', otherKey: 'employee_id', as: 'assignedEmployees' })
+Employee.hasMany(EmployeeIncentiveSlab, { foreignKey: 'employee_id', as: 'incentiveSlabAssignments' })
+EmployeeIncentiveSlab.belongsTo(Employee, { foreignKey: 'employee_id', as: 'employee' })
+EmployeeIncentiveSlab.belongsTo(IncentiveSlab, { foreignKey: 'slab_id', as: 'slab' })
+Employee.hasMany(EmployeeIncentivePayout, { foreignKey: 'employee_id', as: 'incentivePayouts' })
+EmployeeIncentivePayout.belongsTo(Employee, { foreignKey: 'employee_id', as: 'employee' })
+Employee.hasMany(EmployeeReward, { foreignKey: 'employee_id', as: 'rewards' })
+EmployeeReward.belongsTo(Employee, { foreignKey: 'employee_id', as: 'employee' })
+
 module.exports = {
   sequelize,
   User,
@@ -182,4 +197,8 @@ module.exports = {
   FaqItem,
   MarketHoliday,
   CareerApplication,
+  IncentiveSlab,
+  EmployeeIncentiveSlab,
+  EmployeeIncentivePayout,
+  EmployeeReward,
 }

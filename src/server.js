@@ -5,7 +5,7 @@ require('dotenv').config();
 
 const validateEnv = require('./utils/validateEnv');
 const app = require('./app');
-const { sequelize, PaymentRequest, KycDocumentFile, WalletTransaction, Invoice, ClientKYC, ClientBankAccount, ClientPlanRequest, Client, AuditLog, AppSetting, ClientReferral, FaqItem, MarketHoliday, CareerApplication } = require('./models/index');
+const { sequelize, PaymentRequest, KycDocumentFile, WalletTransaction, Invoice, ClientKYC, ClientBankAccount, ClientPlanRequest, Client, AuditLog, AppSetting, ClientReferral, FaqItem, MarketHoliday, CareerApplication, IncentiveSlab, EmployeeIncentiveSlab, EmployeeIncentivePayout, EmployeeReward } = require('./models/index');
 const { DEFAULT_FAQS } = require('./utils/defaultFaqs');
 const { safeDecrypt } = require('./utils/encryption');
 const { startDailyWalletScheduler, toISTDateISO, resolvePlanForPaymentRequest } = require('./utils/walletService');
@@ -108,6 +108,7 @@ async function start() {
     await ensureColumn('employees', 'bank_account_number', { type: DataTypes.STRING(40), allowNull: true });
     await ensureColumn('employees', 'bank_ifsc_code', { type: DataTypes.STRING(20), allowNull: true });
     await ensureColumn('employees', 'address', { type: DataTypes.STRING(500), allowNull: true });
+    await ensureColumn('employees', 'is_hr', { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false });
 
     // Backfill unmasked PAN and Bank Account numbers from encrypted values for existing records
     try {
@@ -263,6 +264,23 @@ async function start() {
     await FaqItem.sync();
     await MarketHoliday.sync();
     await CareerApplication.sync();
+    await IncentiveSlab.sync();
+    await EmployeeIncentiveSlab.sync();
+    await EmployeeIncentivePayout.sync();
+    await EmployeeReward.sync();
+    try {
+      if (sequelize.getDialect() === 'mysql') {
+        const [roleCol] = await sequelize.query(`SHOW COLUMNS FROM users LIKE 'role'`);
+        const roleType = roleCol?.[0]?.Type || '';
+        if (roleType && !roleType.includes("'hr'")) {
+          await sequelize.query(
+            `ALTER TABLE users MODIFY COLUMN role ENUM('client', 'employee', 'hr', 'admin', 'super_admin') NOT NULL DEFAULT 'client'`
+          );
+        }
+      }
+    } catch (roleEnumErr) {
+      console.warn('⚠ users.role ENUM update skipped:', roleEnumErr.message);
+    }
     await require('./db/migrateEmployeeDocuments').ensureEmployeeDocumentColumns();
 
     try {
@@ -270,6 +288,13 @@ async function start() {
       await ensureSeededFaqs();
     } catch (faqSeedErr) {
       console.warn('⚠ Default FAQ seed skipped:', faqSeedErr.message);
+    }
+
+    try {
+      const { ensureSeededSlabs } = require('./controllers/incentiveController');
+      await ensureSeededSlabs();
+    } catch (slabSeedErr) {
+      console.warn('⚠ Default incentive slab seed skipped:', slabSeedErr.message);
     }
 
     // Backfill unique referral_code for existing clients

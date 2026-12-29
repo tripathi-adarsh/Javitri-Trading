@@ -1,9 +1,16 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   Briefcase, Download, Send, CheckCircle2, AlertCircle, Upload,
   Clock, GraduationCap, Award, TrendingUp, Calendar, Building2, User, FileText
 } from 'lucide-react'
 import { api } from '../utils/api.js'
+
+const DEFAULT_INCENTIVE_SLABS = [
+  { id: 's1', title: '1 Lakh – 5 Lakh',   minAmountInr: 100000,  maxAmountInr: 500000,  ratePercent: 2 },
+  { id: 's2', title: '5 Lakh – 10 Lakh',  minAmountInr: 500001,  maxAmountInr: 1000000, ratePercent: 5 },
+  { id: 's3', title: '10 Lakh – 25 Lakh', minAmountInr: 1000001, maxAmountInr: 2500000, ratePercent: 8 },
+  { id: 's4', title: '25 Lakh – 50 Lakh', minAmountInr: 2500001, maxAmountInr: 5000000, ratePercent: 10 },
+]
 
 const DESIGNATIONS = [
   'Sales Executive / Business Development Executive',
@@ -37,6 +44,17 @@ export default function CareerPage() {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [submitted, setSubmitted] = useState(null)
+  const [slabs, setSlabs] = useState(DEFAULT_INCENTIVE_SLABS)
+
+  useEffect(() => {
+    api.public.incentiveSlabs()
+      .then(res => {
+        if (Array.isArray(res?.data?.slabs) && res.data.slabs.length > 0) {
+          setSlabs(res.data.slabs)
+        }
+      })
+      .catch(() => {})
+  }, [])
 
   const setField = (key, val) => {
     setForm(prev => {
@@ -142,7 +160,7 @@ export default function CareerPage() {
             </div>
             <h2 className="text-lg sm:text-xl font-black text-[#0b1e3f]">Application Submitted Successfully!</h2>
             <p className="text-xs sm:text-sm text-[#475569] max-w-lg mx-auto">
-              Thank you for applying. Your application is now pending HR review and a notification has been sent to <strong>info@javitritrading.com</strong>.
+              Thank you for applying. Your application is now pending HR review and a notification has been sent to <strong>hr@javitritrading.com</strong>.
             </p>
             <div className="inline-flex flex-wrap items-center justify-center gap-2 px-4 py-2 rounded-xl border border-[#cbd5e1] text-xs font-bold text-[#334155]">
               <span>Application Ref:</span>
@@ -205,21 +223,32 @@ export default function CareerPage() {
               </div>
             </div>
 
-            <div className="rounded-xl border border-[#e2e8f0] bg-white p-4 space-y-2.5">
-                <p className="text-xs font-black uppercase tracking-wider text-[#b45309] pb-1.5 border-b border-[#f1f5f9] flex items-center gap-1.5">
-                  <Award className="h-4 w-4 shrink-0" /> Special Achievement Rewards
+            <div className="rounded-xl border border-[#e2e8f0] bg-white p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 pb-2 border-b border-[#f1f5f9]">
+                <p className="text-xs font-black uppercase tracking-wider text-[#b45309] flex items-center gap-1.5">
+                  <Award className="h-4 w-4 shrink-0" /> Monthly Target Incentive Slabs
                 </p>
-                <div className="space-y-2.5 text-xs">
-                  <div className="rounded-xl border border-[#fde68a] p-3">
-                    <p className="font-bold text-[#0b1e3f]">₹5,00,000 Eligible Business</p>
-                    <p className="text-[#b45309] font-semibold mt-0.5">One-time Bike Offer at ₹1,11,000</p>
-                  </div>
-                  <div className="rounded-xl border border-[#fde68a] p-3">
-                    <p className="font-bold text-[#0b1e3f]">₹50,00,000 Eligible Business</p>
-                    <p className="text-[#b45309] font-semibold mt-0.5">One-time Car Offer at ₹11,00,000</p>
-                  </div>
-                </div>
+                <span className="text-[11px] font-semibold text-[#64748b]">
+                  Calculated every month on verified business
+                </span>
               </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                {slabs.map(slab => (
+                  <div key={slab.id} className="rounded-xl border border-[#fde68a] bg-amber-50/40 p-3 flex flex-col justify-between">
+                    <div>
+                      <p className="text-[11px] font-semibold text-[#64748b]">Monthly Target</p>
+                      <p className="font-bold text-[#0b1e3f] mt-0.5">{slab.title}</p>
+                      <p className="text-[11px] text-[#475569] mt-0.5">
+                        ₹{Number(slab.minAmountInr || 0).toLocaleString('en-IN')} – {slab.maxAmountInr ? `₹${Number(slab.maxAmountInr).toLocaleString('en-IN')}` : 'Above'}
+                      </p>
+                    </div>
+                    <p className="text-base font-black text-[#059669] mt-2">
+                      {slab.ratePercent}% Incentive
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </section>
 
@@ -237,7 +266,7 @@ export default function CareerPage() {
               </p>
             </div>
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-3 py-1.5 rounded-full border border-[#cbd5e1] text-[#334155] self-start shrink-0">
-              <Building2 className="h-3.5 w-3.5 text-[#1d4ed8] shrink-0" /> info@javitritrading.com
+              <Building2 className="h-3.5 w-3.5 text-[#1d4ed8] shrink-0" /> hr@javitritrading.com
             </span>
           </div>
 

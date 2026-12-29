@@ -24,7 +24,11 @@ export default function AdminLoginPage() {
     if (!token || !user) return
     if (user.role === 'client') {
       navigate('/client/dashboard', { replace: true })
-    } else if (['admin', 'super_admin', 'employee'].includes(user.role)) {
+    } else if (user.role === 'hr' || user.isHr) {
+      navigate('/admin/employees', { replace: true })
+    } else if (user.role === 'employee') {
+      navigate('/admin/my-portal', { replace: true })
+    } else if (['admin', 'super_admin'].includes(user.role)) {
       navigate('/admin/dashboard', { replace: true })
     }
   }, [token, user, navigate])
@@ -45,8 +49,10 @@ export default function AdminLoginPage() {
 
       if (loggedUser.role === 'client') {
         navigate('/client/dashboard')
+      } else if (loggedUser.role === 'hr' || loggedUser.isHr) {
+        navigate('/admin/employees')
       } else if (loggedUser.role === 'employee') {
-        navigate('/admin/dashboard')
+        navigate('/admin/my-portal')
       } else if (['admin', 'super_admin'].includes(loggedUser.role)) {
         navigate('/admin/dashboard')
       } else {

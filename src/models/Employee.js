@@ -80,6 +80,11 @@ const Employee = sequelize.define('Employee', {
     allowNull: true,
   },
   document_settings: { type: DataTypes.JSON, allowNull: true },
+  is_hr: {
+    type:         DataTypes.BOOLEAN,
+    allowNull:    false,
+    defaultValue: false,
+  },
 }, {
   tableName: 'employees',
   indexes: [

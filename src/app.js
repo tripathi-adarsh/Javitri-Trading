@@ -31,6 +31,7 @@ const referralRoutes          = require('./routes/referralRoutes')
 const faqRoutes               = require('./routes/faqRoutes')
 const careerRoutes            = require('./routes/careerRoutes')
 const dashboardRoutes         = require('./routes/dashboardRoutes')
+const incentiveRoutes         = require('./routes/incentiveRoutes')
 
 const app = express()
 // Trust first reverse-proxy hop (Hostinger LiteSpeed / Nginx) so req.ip and express-rate-limit read X-Forwarded-For safely
@@ -151,6 +152,7 @@ app.use('/api/v1/referrals',         referralRoutes)
 app.use('/api/v1/faqs',              faqRoutes)
 app.use('/api/v1/careers',           careerRoutes)
 app.use('/api/v1/dashboard',         dashboardRoutes)
+app.use('/api/v1/incentives',        incentiveRoutes)
 
 // ── Health check ──────────────────────────────────────────────────────────────
 app.get('/api/health', (_req, res) => {

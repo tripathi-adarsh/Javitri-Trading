@@ -13,7 +13,7 @@ const {
 } = require('../middleware/upload')
 const {
   isEmailConfigured,
-  getEmailConfig,
+  getHrEmailConfig,
   sendCareerApplicationNotificationEmail,
   sendCareerVisitingCardEmail,
 } = require('../utils/emailService')
@@ -193,7 +193,7 @@ exports.applyCareer = async (req, res, next) => {
       resume_filename:     null,
     })
 
-    // Non-blocking notification email to info@javitritrading.com (with resume attached if provided)
+    // Non-blocking notification email to hr@javitritrading.com (with resume attached if provided)
     let notifiedAdmin = false
     if (isEmailConfigured()) {
       try {
@@ -273,7 +273,7 @@ exports.listApplications = async (req, res, next) => {
       CareerApplication.count(),
     ])
 
-    const cfg = getEmailConfig()
+    const cfg = getHrEmailConfig()
     res.json({
       success: true,
       data: {

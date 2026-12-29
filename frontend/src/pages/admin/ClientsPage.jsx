@@ -18,6 +18,19 @@ function fmtINR(paise) {
   return `₹${(Number(paise || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
 }
 
+function fmtDateTime(dt) {
+  if (!dt) return '—'
+  return new Date(dt).toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: 'Asia/Kolkata',
+  })
+}
+
 function CopyButton({ value, title = 'Copy' }) {
   const [copied, setCopied] = useState(false)
   if (!value) return null
@@ -584,7 +597,7 @@ function ClientDrawer({ client, onClose, token, onKycUpdate, userRole, onOpenSen
                   }
                 />
               )}
-              <Row label="Registered" value={detail.created_at ? new Date(detail.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'} />
+              <Row label="Registered" value={fmtDateTime(detail.created_at)} />
             </Section>
 
             {/* Wallet Balance & Recent Transactions */}
@@ -1314,6 +1327,10 @@ export default function ClientsPage() {
                   )}
                 </div>
               </div>
+              <div className="text-xs">
+                <p className="font-bold uppercase text-slate-500">Active plans</p>
+                <p className="font-semibold text-slate-800">{c.activePlanNames?.join(', ') || 'No active plan'}</p>
+              </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1325,7 +1342,7 @@ export default function ClientsPage() {
                   </Badge>
                 </div>
                 <span className="text-[11px] text-[#64748b]">
-                  {c.createdAt ? new Date(c.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+                  {fmtDateTime(c.createdAt)}
                 </span>
               </div>
               {isAdmin && c.portalPassword && (
@@ -1343,6 +1360,7 @@ export default function ClientsPage() {
             <thead className="bg-[#f8fafc] text-[#475569] font-bold uppercase tracking-wider border-b border-[#e2e8f0]">
               <tr>
                 <th className="py-3.5 px-6">Client / Investor</th>
+                <th className="py-3.5 px-6">Active Plans</th>
                 <th className="py-3.5 px-6">Reg. ID</th>
                 <th className="py-3.5 px-6">Wallet &amp; Earning</th>
                 {isAdmin && <th className="py-3.5 px-6">Login Password</th>}
@@ -1358,7 +1376,7 @@ export default function ClientsPage() {
                 Array.from({ length: 5 }).map((_, i) => (
                   <tr key={i}>
                     {Array.from({ length: isAdmin ? 9 : 8 }).map((_, j) => (
-                      <td key={j} className="py-4 px-6">
+                  <td key={j} className="py-4 px-6">
                         <div className="h-4 bg-[#f1f5f9] rounded animate-pulse" />
                       </td>
                     ))}
@@ -1366,7 +1384,7 @@ export default function ClientsPage() {
                 ))
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={isAdmin ? 9 : 8} className="py-12 text-center text-sm text-[#64748b]">
+                  <td colSpan={isAdmin ? 10 : 9} className="py-12 text-center text-sm text-[#64748b]">
                     No clients matching search filter
                   </td>
                 </tr>
@@ -1384,6 +1402,7 @@ export default function ClientsPage() {
                       </span>
                     )}
                   </td>
+                  <td className="py-4 px-6 font-semibold text-slate-800">{c.activePlanNames?.join(', ') || 'No active plan'}</td>
                   <td className="py-4 px-6 font-mono font-bold text-[#059669] text-xs">{c.registrationId}</td>
                   <td className="py-4 px-6">
                     <p className="font-extrabold text-[#0b1e3f] text-xs">{fmtINR(c.walletBalancePaise)}</p>
@@ -1429,8 +1448,8 @@ export default function ClientsPage() {
                   <td className="py-4 px-6">
                     <Badge color={CLIENT_COLOR[c.status] || 'gray'}>{c.status?.replace(/_/g, ' ')}</Badge>
                   </td>
-                  <td className="py-4 px-6 text-[#64748b]">
-                    {c.createdAt ? new Date(c.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+                  <td className="py-4 px-6 text-[#64748b] whitespace-nowrap">
+                    {fmtDateTime(c.createdAt)}
                   </td>
                   <td className="py-4 px-6 text-right">
                     <ClientActionsDropdown

@@ -4,7 +4,7 @@ const sequelize = require('../db/sequelize')
 
 /**
  * CareerApplication — stores public Career / Job applications submitted from the website.
- * Starts in 'inactive' status, notifies info@javitritrading.com on submit, and lets Admin
+ * Starts in 'inactive' status, notifies hr@javitritrading.com on submit, and lets Admin
  * edit details, toggle active/inactive, delete, and email Offer Letter + ID Card (once)
  * as well as Visiting Card.
  */
