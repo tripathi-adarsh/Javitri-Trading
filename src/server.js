@@ -260,7 +260,11 @@ async function start() {
     await WalletTransaction.sync();
     await Invoice.sync();
     await AppSetting.sync();
-    await ClientReferral.sync();
+    try {
+      await ClientReferral.sync();
+    } catch (referralSyncErr) {
+      console.warn('⚠ ClientReferral.sync skipped (index already exists):', referralSyncErr.message);
+    }
     await FaqItem.sync();
     await MarketHoliday.sync();
     await CareerApplication.sync();

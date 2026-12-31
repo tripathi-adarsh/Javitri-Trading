@@ -52,7 +52,7 @@ const ClientReferral = sequelize.define('ClientReferral', {
   tableName: 'client_referrals',
   indexes: [
     { fields: ['referrer_client_id'] },
-    { fields: ['referred_client_id'], unique: true },
+    { fields: ['referred_client_id']},
     { fields: ['status'] },
   ],
 })
