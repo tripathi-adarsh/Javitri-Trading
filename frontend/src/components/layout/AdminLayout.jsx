@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, UserCheck, FileSearch,
   BarChart3, TrendingUp, FileText,
   LogOut, ChevronLeft, ChevronRight,
-  Shield, Menu, X, Wallet, MessageSquare, ExternalLink, ArrowRight, HelpCircle, Briefcase, Award
+  Shield, Menu, X, Wallet, MessageSquare, ExternalLink, ArrowRight, HelpCircle, Briefcase, Award, Sparkles
 } from 'lucide-react'
 import { useTrading } from '../../context/TradingContext.jsx'
 import { api } from '../../utils/api.js'
@@ -23,6 +23,7 @@ const NAV_ITEMS = [
   { to: '/admin/contact-messages', icon: MessageSquare,   label: 'Contact Messages',     roles: ['admin','super_admin'] },
   { to: '/admin/faqs',             icon: HelpCircle,      label: 'FAQs & Holidays',      roles: ['admin','super_admin'] },
   { to: '/admin/plans',            icon: BarChart3,       label: 'Plans Configuration',  roles: ['admin','super_admin'] },
+  { to: '/admin/offers',           icon: Sparkles,        label: 'Offer Management',     roles: ['admin','super_admin'] },
 ]
 
 export default function AdminLayout({ children }) {

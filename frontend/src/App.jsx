@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Routes, Route, Navigate, Link, Outlet, useLocation } from 'react-router-dom'
 import { TradingProvider, useTrading } from './context/TradingContext.jsx'
 import { LanguageProvider, useLang } from './context/LanguageContext.jsx'
 import { MarketProvider } from './context/MarketContext.jsx'
+import { api } from './utils/api.js'
 
 // Layout
 import Navbar              from './components/layout/Navbar.jsx'
@@ -45,6 +46,7 @@ import InvoicesPage          from './pages/admin/InvoicesPage.jsx'
 import FaqHolidaysPage       from './pages/admin/FaqHolidaysPage.jsx'
 import CareersPage           from './pages/admin/CareersPage.jsx'
 import IncentivesPage        from './pages/admin/IncentivesPage.jsx'
+import OffersPage            from './pages/admin/OffersPage.jsx'
 import EmployeePortalPage    from './pages/admin/EmployeePortalPage.jsx'
 
 // ── Guards & stubs ────────────────────────────────────────────────────────────
@@ -135,6 +137,7 @@ function AppRoutes() {
               <Route path="kyc-review"         element={<KycReviewPage />} />
               <Route path="plans"              element={<AdminPlansPage />} />
               <Route path="incentives"         element={<IncentivesPage />} />
+              <Route path="offers"             element={<AdminRoute allowedRoles={['admin', 'super_admin']}><OffersPage /></AdminRoute>} />
               <Route path="my-portal"          element={<EmployeePortalPage />} />
               <Route path="*"                  element={<Navigate to="/admin/dashboard" replace />} />
             </Routes>
@@ -154,7 +157,19 @@ function PublicShell() {
   const params = new URLSearchParams(location.search)
   const hasReferralAutoModal = Boolean((params.get('ref') || '').trim()) && isHomePage
   const [noticeDismissed, setNoticeDismissed] = useState(false)
-  const noticeOpen = isHomePage && !hasReferralAutoModal && !noticeDismissed
+  const [hasLiveOffer, setHasLiveOffer]       = useState(false)
+
+  // Check once if any offer is currently live — if yes, suppress ScheduleNoticeModal
+  useEffect(() => {
+    if (!isHomePage) return
+    api.public.activeOffer()
+      .then(res => { if (res?.data?.offer) setHasLiveOffer(true) })
+      .catch(() => {})
+  }, [isHomePage])
+
+  // Show ScheduleNoticeModal only when: homepage, no referral auto-modal,
+  // not dismissed, AND no live offer is running
+  const noticeOpen = isHomePage && !hasReferralAutoModal && !noticeDismissed && !hasLiveOffer
 
   return (
     <div className="min-h-screen bg-white text-[#1e293b] flex flex-col justify-between">

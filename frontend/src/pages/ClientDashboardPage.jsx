@@ -4,7 +4,7 @@ import {
   User, Wallet, TrendingUp, RefreshCw, LogOut, Send, KeyRound,
   AlertCircle, Plus, MessageSquareWarning, ArrowDownLeft, ArrowUpRight,
   Lock, Clock, CheckCircle2, XCircle, ChevronDown, ChevronUp, ArrowUpCircle, X,
-  Gift, Copy, Check, Share2, Users, CalendarOff, BellRing
+  Gift, Copy, Check, Share2, Users, CalendarOff, BellRing, Sparkles, Tag
 } from 'lucide-react'
 import Badge from '../components/ui/Badge.jsx'
 import CompanyBankCard from '../components/CompanyBankCard.jsx'
@@ -12,6 +12,167 @@ import { calculatePlanGst, resolveEffectiveGstConfig } from '../utils/tradingCal
 import { api } from '../utils/api.js'
 import { useTrading } from '../context/TradingContext.jsx'
 import { getMarketStatus } from '../context/MarketContext.jsx'
+
+/* ─────────────────────────────────────────────────────────────
+   NEW YEAR OFFER CLIENT BANNER
+   Shows inside client dashboard only while offer is live.
+   Auto-dismisses once offer expires. Fetches from API.
+───────────────────────────────────────────────────────────── */
+function NewYearOfferClientBanner() {
+  const [offer, setOffer]       = useState(null)
+  const [dismissed, setDismissed] = useState(false)
+  const [timeLeft, setTimeLeft] = useState(null)
+
+  useEffect(() => {
+    api.public.activeOffer()
+      .then(res => {
+        const o = res?.data?.offer
+        if (o) {
+          setOffer(o)
+          const diff = new Date(o.endsAt) - new Date()
+          if (diff > 0) {
+            const s = Math.floor(diff / 1000)
+            setTimeLeft({ h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60), s: s % 60 })
+          }
+        }
+      })
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    if (!offer) return
+    const id = setInterval(() => {
+      const diff = new Date(offer.endsAt) - new Date()
+      if (diff <= 0) { setOffer(null); setTimeLeft(null); clearInterval(id); return }
+      const s = Math.floor(diff / 1000)
+      setTimeLeft({ h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60), s: s % 60 })
+    }, 1000)
+    return () => clearInterval(id)
+  }, [offer])
+
+  if (!offer || dismissed) return null
+
+  const pad = n => String(n).padStart(2, '0')
+  const color = offer.themeColor || '#1d4ed8'
+
+  return (
+    <div className="relative overflow-hidden rounded-2xl border border-amber-300 shadow-md"
+      style={{ background: `linear-gradient(90deg, #0b1e3f 0%, ${color} 60%, #0b1e3f 100%)` }}>
+      <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400" />
+
+      <button
+        type="button"
+        onClick={() => setDismissed(true)}
+        className="absolute top-2.5 right-2.5 h-7 w-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/60 hover:text-white transition-colors cursor-pointer z-10"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+
+      <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-4">
+        <div className="flex items-start gap-3 flex-1 min-w-0">
+          <div className="h-10 w-10 rounded-xl bg-amber-400/20 border border-amber-400/30 flex items-center justify-center shrink-0 shadow-md text-xl">
+            {offer.emoji}
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 text-[10px] font-black uppercase tracking-widest">
+                <Sparkles className="h-3 w-3 shrink-0" /> Special Offer
+              </span>
+            </div>
+            <p className="text-white font-black text-sm sm:text-base leading-tight">
+              {offer.emoji} {offer.discountText} {offer.subtitle}
+            </p>
+            <p className="text-amber-200/80 text-[11px] font-medium mt-0.5">{offer.title}</p>
+            {offer.note && <p className="text-white/60 text-[10px] mt-0.5">{offer.note}</p>}
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:items-end gap-2 shrink-0">
+          {timeLeft && (
+            <div className="flex items-center gap-1.5">
+              <Clock className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+              <span className="text-[11px] font-black text-amber-300 uppercase tracking-wide">Ends in</span>
+              <div className="flex items-center gap-1 font-mono font-black text-white text-sm">
+                <span className="bg-white/10 rounded-lg px-2 py-0.5">{pad(timeLeft.h)}</span>
+                <span className="text-amber-400">:</span>
+                <span className="bg-white/10 rounded-lg px-2 py-0.5">{pad(timeLeft.m)}</span>
+                <span className="text-amber-400">:</span>
+                <span className="bg-white/10 rounded-lg px-2 py-0.5">{pad(timeLeft.s)}</span>
+              </div>
+            </div>
+          )}
+          {offer.offerCode && (
+            <div className="flex items-center gap-2 bg-amber-400/15 border border-amber-400/30 rounded-xl px-3 py-1.5">
+              <Tag className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+              <span className="text-[11px] font-black text-white uppercase tracking-widest">{offer.offerCode}</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400" />
+    </div>
+  )
+}
+
+/* ─────────────────────────────────────────────────────────────
+   PAYMENT TIMING CARD
+   Colorful highlight showing payment processing window
+   3:30 PM – 6:00 PM IST inside Request Payout section
+───────────────────────────────────────────────────────────── */
+function PaymentTimingCard() {
+  return (
+    <div className="rounded-2xl overflow-hidden border border-[#e2e8f0] shadow-xs">
+      {/* Header */}
+      <div className="bg-gradient-to-r from-[#0b1e3f] to-[#1d4ed8] px-4 py-2.5 flex items-center gap-2">
+        <Clock className="h-4 w-4 text-amber-300 shrink-0" />
+        <span className="text-xs font-black text-white uppercase tracking-wide">Payment Processing Schedule</span>
+      </div>
+
+      {/* Timing Rows */}
+      <div className="bg-white divide-y divide-[#f1f5f9]">
+        {/* Full request window */}
+        <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
+            <span className="text-[11px] font-bold text-[#475569]">Request Window (Mon–Fri)</span>
+          </div>
+          <span className="text-xs font-black text-[#059669] bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-xl">
+            9:00 AM – 6:00 PM IST
+          </span>
+        </div>
+
+        {/* Payment Processing Window — COLORFUL HIGHLIGHT */}
+        <div className="px-4 py-3 flex items-center justify-between gap-3 bg-gradient-to-r from-violet-50 via-fuchsia-50 to-pink-50">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-fuchsia-500 animate-pulse shrink-0" />
+            <div>
+              <span className="text-[11px] font-black text-fuchsia-800">Payment Processing</span>
+              <p className="text-[9px] text-fuchsia-600 font-medium">Admin processes payouts in this window</p>
+            </div>
+          </div>
+          <div className="flex flex-col items-end gap-0.5">
+            <span className="text-xs font-black px-3 py-1.5 rounded-xl bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white shadow-sm shadow-fuchsia-200">
+              3:30 PM – 6:00 PM IST
+            </span>
+            <span className="text-[9px] font-bold text-fuchsia-500">Peak payout hours</span>
+          </div>
+        </div>
+
+        {/* Daily Credit */}
+        <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-blue-500 shrink-0" />
+            <span className="text-[11px] font-bold text-[#475569]">Daily Wallet Credit</span>
+          </div>
+          <span className="text-xs font-black text-[#1d4ed8] bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-xl">
+            9:00 AM IST
+          </span>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 function fmtINR(paise) {
   const n = Number(paise || 0) / 100
@@ -352,11 +513,6 @@ export default function ClientDashboardPage() {
     if (!canRequestToday) {
       return `Today's request (${eligibility.todayRequestNumber}) is already submitted. You can place your next request tomorrow.`
     }
-    if (!requestWindowOpen) {
-      return requestWindowBeforeOpen
-        ? 'Payout requests open at 9:00 AM IST. Requests are accepted only between 9:00 AM and 6:00 PM IST.'
-        : 'Today’s payout request window (9:00 AM – 6:00 PM IST) has closed. After 6:00 PM, please wait until 9:00 AM tomorrow.'
-    }
     return null
   }
 
@@ -528,6 +684,9 @@ export default function ClientDashboardPage() {
 
         
 
+        {/* ── New Year 2027 Offer Banner (auto-hides after expiry) ── */}
+        <NewYearOfferClientBanner />
+
         {/* Summary Grid (including separate Referral Earnings) */}
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
           <MetricCard
@@ -672,13 +831,16 @@ export default function ClientDashboardPage() {
               <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#f1f5f9]">
                 <div>
                   <h2 className="text-sm sm:text-base font-extrabold text-[#0b1e3f]">Request Payout</h2>
-                  <p className="text-[11px] text-[#64748b]">Max 1 request/day · Timing: 9:00 AM – 6:00 PM IST</p>
+                  <p className="text-[11px] text-[#64748b]">Max 1 request/day · Window: 9:00 AM – 6:00 PM IST</p>
                 </div>
                 <div className="text-right">
                   <p className="text-[10px] font-semibold uppercase text-[#64748b]">Available</p>
                   <p className="text-sm font-black text-[#059669]">{fmtINR(availablePaise)}</p>
                 </div>
               </div>
+
+              {/* ── Payment Timing Highlight ── */}
+              <PaymentTimingCard />
 
               {lockMessage ? (
                 <div className="p-3 rounded-xl bg-[#f8fafc] border border-[#e2e8f0] text-xs text-[#475569] flex items-start gap-2">
@@ -693,11 +855,8 @@ export default function ClientDashboardPage() {
                   </div>
                 </div>
               ) : (
-                <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200 text-[11px] text-[#0b1e3f] font-medium flex items-start gap-2">
-                  <Clock className="h-3.5 w-3.5 text-[#1d4ed8] shrink-0 mt-0.5" />
-                  <span>
-                    Payout requests are accepted strictly between <strong>9:00 AM and 6:00 PM IST</strong>. After 6:00 PM, please wait until the next day (9:00 AM IST).
-                  </span>
+                <div>
+                  
                 </div>
               )}
 

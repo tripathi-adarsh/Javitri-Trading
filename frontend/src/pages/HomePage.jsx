@@ -11,6 +11,7 @@ import { useLang } from '../context/LanguageContext.jsx'
 import { useMarket } from '../context/MarketContext.jsx'
 import { useTrading } from '../context/TradingContext.jsx'
 import PlanEnquiryModal from '../components/PlanEnquiryModal.jsx'
+import NewYearOfferPopup from '../components/NewYearOfferPopup.jsx'
 import FaqSection from '../components/FaqSection.jsx'
 import {
   TRADING_PLANS,
@@ -110,6 +111,35 @@ export default function HomePage() {
   const [modalOpen, setModalOpen]         = useState(Boolean(urlReferralCode))
   const [activePlan, setActivePlan]       = useState(null)
   const [lightboxImg, setLightboxImg]     = useState(null)
+
+  // API-driven Offer Popup — fetch on every page load, show every time
+  const [liveOffer, setLiveOffer]           = useState(null)
+  const [offerPopupOpen, setOfferPopupOpen] = useState(false)
+
+  useEffect(() => {
+    // Don't show offer if a referral code is auto-opening the modal
+    if (urlReferralCode) return
+
+    api.public.activeOffer()
+      .then(res => {
+        const offer = res?.data?.offer
+        if (offer) {
+          setLiveOffer(offer)
+          setOfferPopupOpen(true)
+        }
+      })
+      .catch(() => {/* no offer or network issue — silently ignore */})
+  }, [urlReferralCode])
+
+  // Close offer popup (no session storage — show every refresh)
+  const handleOfferClose = () => setOfferPopupOpen(false)
+
+  // "Register Now" in offer popup → close popup then open plan modal
+  const handleOfferRegister = () => {
+    setOfferPopupOpen(false)
+    setActivePlan(null)
+    setModalOpen(true)
+  }
 
   useEffect(() => {
     if (urlReferralCode) {
@@ -766,6 +796,14 @@ export default function HomePage() {
         initialReferralCode={urlReferralCode}
         lockReferralCode={Boolean(urlReferralCode)}
       />
-    </div>
+
+      {/* Offer Popup — API-driven, shows any active offer from admin panel */}
+      {offerPopupOpen && liveOffer && (
+        <NewYearOfferPopup
+          offer={liveOffer}
+          onClose={handleOfferClose}
+          onRegisterClick={handleOfferRegister}
+        />
+      )}    </div>
   )
 }

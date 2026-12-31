@@ -101,6 +101,8 @@ export const api = {
     validateReferralCode: (code) => request(`/referrals/validate?code=${encodeURIComponent(code)}`),
     // Bilingual FAQs (public)
     faqs:                 ()     => request('/faqs'),
+    // Active offer (popup / banner)
+    activeOffer:          ()     => request('/offers/active'),
     // Public Incentive Slabs (Career page)
     incentiveSlabs:       ()     => request('/incentives/public-slabs'),
     // Public Career / Job Description
@@ -262,6 +264,13 @@ export const api = {
       create:        (body, token)     => request('/faqs',                { method: 'POST', body, headers: authHeader(token) }),
       update:        (id, body, token) => request(`/faqs/${id}`,          { method: 'PUT', body, headers: authHeader(token) }),
       remove:        (id, token)       => request(`/faqs/${id}`,          { method: 'DELETE', headers: authHeader(token) }),
+    },
+
+    offers: {
+      list:   (token)           => request('/offers',       { headers: authHeader(token) }),
+      create: (body, token)     => request('/offers',       { method: 'POST', body, headers: authHeader(token) }),
+      update: (id, body, token) => request(`/offers/${id}`, { method: 'PUT', body, headers: authHeader(token) }),
+      remove: (id, token)       => request(`/offers/${id}`, { method: 'DELETE', headers: authHeader(token) }),
     },
 
     marketHolidays: {
