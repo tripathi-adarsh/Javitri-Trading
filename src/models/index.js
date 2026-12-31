@@ -29,6 +29,7 @@ const IncentiveSlab      = require('./IncentiveSlab')
 const EmployeeIncentiveSlab = require('./EmployeeIncentiveSlab')
 const EmployeeIncentivePayout = require('./EmployeeIncentivePayout')
 const EmployeeReward     = require('./EmployeeReward')
+const Offer              = require('./Offer')
 
 // ── User ↔ Employee ───────────────────────────────────────────────────────────
 User.hasOne(Employee,     { foreignKey: 'user_id', as: 'employeeProfile' })
@@ -201,4 +202,5 @@ module.exports = {
   EmployeeIncentiveSlab,
   EmployeeIncentivePayout,
   EmployeeReward,
+  Offer,
 }
