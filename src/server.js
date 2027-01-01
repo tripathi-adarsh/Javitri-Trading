@@ -16,10 +16,28 @@ validateEnv();
 
 const PORT = process.env.PORT || 3000;
 
+async function connectWithRetry(maxAttempts = 8, baseDelayMs = 5000) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await sequelize.authenticate();
+      return;
+    } catch (err) {
+      const isQuotaError = err.message && err.message.includes('max_connections_per_hour');
+      const isConnError  = err.name === 'SequelizeConnectionError' || err.name === 'SequelizeAccessDeniedError';
+      if (attempt === maxAttempts || (!isQuotaError && !isConnError)) {
+        throw err;
+      }
+      const delay = baseDelayMs * Math.pow(2, attempt - 1); // 5s, 10s, 20s, 40s …
+      console.warn(`⚠ DB connection attempt ${attempt}/${maxAttempts} failed (${err.message}). Retrying in ${delay / 1000}s…`);
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+  }
+}
+
 async function start() {
   try {
-    // Connect to MySQL before starting the server
-    await sequelize.authenticate();
+    // Connect to MySQL before starting the server — retries with backoff on quota/connection errors
+    await connectWithRetry();
     console.log('✓ MySQL connected');
 
     // Ensure payment_requests table, columns, and indexes exist safely
