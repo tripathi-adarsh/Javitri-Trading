@@ -74,6 +74,7 @@ function ClientRoute({ children }) {
   const { user, token, authLoading } = useTrading()
   if (authLoading) return <AuthLoadingScreen />
   if (!token || !user) return <Navigate to="/admin/login" replace />
+  // Allow: pure client role, OR employee/hr who also has a client profile
   if (user.role !== 'client' && !user.hasClientProfile) return <Navigate to="/admin/login" replace />
   return children
 }

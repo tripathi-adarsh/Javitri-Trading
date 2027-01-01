@@ -272,6 +272,10 @@ async function start() {
     await EmployeeIncentiveSlab.sync();
     await EmployeeIncentivePayout.sync();
     await EmployeeReward.sync();
+    await ensureColumn('employee_rewards', 'target_slab_id', {
+      type:      DataTypes.UUID,
+      allowNull: true,
+    });
     try {
       if (sequelize.getDialect() === 'mysql') {
         const [roleCol] = await sequelize.query(`SHOW COLUMNS FROM users LIKE 'role'`);
