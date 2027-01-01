@@ -353,6 +353,8 @@ async function syncDailyWalletPayouts({ clientId = null, now = new Date() } = {}
     const dailyPaise = Number(planReq.daily_amount || 0)
     if (dailyPaise <= 0) continue
 
+    // ── Collect all days due for this plan in one pass (no DB I/O yet) ────────
+    const dueDays = []
     let cursorISO = startDateISO
     let guard = 0
     while (cursorISO <= endLimitISO && guard < 1825) {
@@ -362,61 +364,75 @@ async function syncDailyWalletPayouts({ clientId = null, now = new Date() } = {}
       // Stop if 9:00 AM IST for cursorISO hasn't occurred yet or exceeds 3-month plan tenure
       if (now < creditAt || creditAt > expiresAt) break
 
-      // Only credit on operational market days (Mon–Fri excluding NSE/Admin market holidays)
       if (isOperationalMarketDay(cursorISO, holidaysMap) && creditAt >= eligibleAt) {
         const creditKey = `PAYOUT:${planReq.id}:${cursorISO}`
         const legacyKey = `${planReq.id}::${cursorISO}`
 
         if (!legacyPaidSet.has(legacyKey) && !existingKeys.has(creditKey)) {
-          const t = await sequelize.transaction()
-          try {
-            const already = await WalletTransaction.findOne({
-              where: { credit_key: creditKey },
-              transaction: t,
-            })
-            if (already) {
-              await t.rollback()
-              existingKeys.add(creditKey)
-            } else {
-              const lockedClient = await Client.findByPk(client.id, {
-                transaction: t,
-                lock: t.LOCK.UPDATE,
-              })
-              if (!lockedClient) {
-                await t.rollback()
-              } else {
-                const newBalance = Number(lockedClient.wallet_balance_paise || 0) + dailyPaise
-                await WalletTransaction.create({
-                  client_id: client.id,
-                  plan_request_id: planReq.id,
-                  transaction_type: 'credit',
-                  source: 'daily_payout',
-                  amount_paise: dailyPaise,
-                  balance_after_paise: newBalance,
-                  credit_date: cursorISO,
-                  credit_key: creditKey,
-                  description: `Daily payout credited at 9:00 AM IST for ${planReq.plan_name} (${planReq.request_number || planReq.plan_slug})`,
-                }, { transaction: t })
-
-                await lockedClient.update({ wallet_balance_paise: newBalance }, { transaction: t })
-                await t.commit()
-
-                existingKeys.add(creditKey)
-                creditedCount += 1
-                creditedPaise += dailyPaise
-              }
-            }
-          } catch (err) {
-            try { await t.rollback() } catch { /* ignore */ }
-            if (err?.name !== 'SequelizeUniqueConstraintError') {
-              throw err
-            }
-            existingKeys.add(creditKey)
-          }
+          dueDays.push({ dayISO: cursorISO, creditKey })
         }
       }
 
       cursorISO = addDaysISO(cursorISO, 1)
+    }
+
+    // ── Credit all due days for this plan in a single transaction ────────────
+    if (dueDays.length > 0) {
+      const t = await sequelize.transaction()
+      try {
+        // Race-condition guard: check if any keys were written concurrently
+        const alreadyKeys = await WalletTransaction.findAll({
+          where: { credit_key: { [Op.in]: dueDays.map(d => d.creditKey) } },
+          attributes: ['credit_key'],
+          transaction: t,
+        })
+        const alreadySet = new Set(alreadyKeys.map(r => r.credit_key))
+        const pendingDays = dueDays.filter(d => !alreadySet.has(d.creditKey))
+
+        if (pendingDays.length === 0) {
+          await t.rollback()
+          for (const { creditKey } of dueDays) existingKeys.add(creditKey)
+        } else {
+          const lockedClient = await Client.findByPk(client.id, {
+            transaction: t,
+            lock: t.LOCK.UPDATE,
+          })
+          if (!lockedClient) {
+            await t.rollback()
+          } else {
+            let runningBalance = Number(lockedClient.wallet_balance_paise || 0)
+            const rows = pendingDays.map(({ dayISO, creditKey }) => {
+              runningBalance += dailyPaise
+              return {
+                client_id: client.id,
+                plan_request_id: planReq.id,
+                transaction_type: 'credit',
+                source: 'daily_payout',
+                amount_paise: dailyPaise,
+                balance_after_paise: runningBalance,
+                credit_date: dayISO,
+                credit_key: creditKey,
+                description: `Daily payout credited at 9:00 AM IST for ${planReq.plan_name} (${planReq.request_number || planReq.plan_slug})`,
+              }
+            })
+
+            await WalletTransaction.bulkCreate(rows, { transaction: t })
+            await lockedClient.update({ wallet_balance_paise: runningBalance }, { transaction: t })
+            await t.commit()
+
+            for (const { creditKey } of pendingDays) existingKeys.add(creditKey)
+            creditedCount += pendingDays.length
+            creditedPaise += pendingDays.length * dailyPaise
+          }
+        }
+      } catch (err) {
+        try { await t.rollback() } catch { /* ignore */ }
+        if (err?.name !== 'SequelizeUniqueConstraintError') {
+          throw err
+        }
+        // On unique constraint, mark all keys as seen to avoid retrying
+        for (const { creditKey } of dueDays) existingKeys.add(creditKey)
+      }
     }
 
     // Mark plan completed once the 3-month payout period has ended

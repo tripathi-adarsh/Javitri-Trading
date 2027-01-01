@@ -29,7 +29,7 @@ const sequelize = isSQLite
         port:    parseInt(process.env.DB_PORT)  || 3306,
         dialect: 'mysql',
         logging: process.env.NODE_ENV === 'development' ? console.log : false,
-        pool: { max: 10, min: 0, acquire: 30000, idle: 10000 },
+        pool: { max: 5, min: 0, acquire: 30000, idle: 5000, evict: 5000 },
         define: {
           underscored:     true,
           freezeTableName: false,
