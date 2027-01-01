@@ -19,7 +19,6 @@ export default function AdminLoginPage() {
   const { user, token, saveToken, setUser } = useTrading()
   const [showPassword, setShowPassword] = useState(false)
   const [apiError, setApiError]         = useState('')
-  const [dualRoleUser, setDualRoleUser] = useState(null) // employee who also has client profile
 
   // Helper to redirect based on role
   const redirectForUser = (u) => {
@@ -28,9 +27,9 @@ export default function AdminLoginPage() {
     } else if (u.role === 'hr' || u.isHr) {
       navigate('/admin/employees', { replace: true })
     } else if (u.role === 'employee') {
+      // If employee also has a client profile, open client dashboard by default
       if (u.hasClientProfile) {
-        // Don't auto-redirect — show choice screen
-        setDualRoleUser(u)
+        navigate('/client/dashboard', { replace: true })
       } else {
         navigate('/admin/my-portal', { replace: true })
       }
@@ -51,7 +50,6 @@ export default function AdminLoginPage() {
 
   const onSubmit = async (data) => {
     setApiError('')
-    setDualRoleUser(null)
     try {
       const res  = await api.auth.login(data)
       const loggedUser = res.data.user
@@ -61,49 +59,6 @@ export default function AdminLoginPage() {
     } catch (err) {
       setApiError(err.message || 'Invalid credentials. Please try again.')
     }
-  }
-
-  // ── Dual-role choice screen ───────────────────────────────────────────────
-  if (dualRoleUser) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#f8fafc] px-4">
-        <div className="w-full max-w-sm bg-white rounded-3xl shadow-xl border border-[#e2e8f0] overflow-hidden">
-          <div className="h-1.5 royal-gold-line" />
-          <div className="p-8 space-y-6 text-center">
-            <div>
-              <img src="/logo.jpeg" alt="Javitri" className="h-14 w-14 object-contain mx-auto mb-4 rounded-xl border border-[#e2e8f0]" />
-              <h2 className="text-lg font-black text-[#0b1e3f]">Welcome, {dualRoleUser.firstName || dualRoleUser.first_name || 'User'}!</h2>
-              <p className="text-xs text-[#64748b] mt-1">You have both an Employee and a Client account. Where would you like to go?</p>
-            </div>
-            <div className="space-y-3">
-              <button
-                type="button"
-                onClick={() => navigate('/admin/my-portal', { replace: true })}
-                className="w-full py-3 px-4 rounded-2xl text-sm font-black bg-[#0b1e3f] hover:bg-[#1d4ed8] text-white transition-colors cursor-pointer"
-              >
-                🏢 Employee Portal
-                <p className="text-[11px] font-normal mt-0.5 opacity-80">View your sales, incentives & plans</p>
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/client/dashboard', { replace: true })}
-                className="w-full py-3 px-4 rounded-2xl text-sm font-black bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer"
-              >
-                📊 Client Dashboard
-                <p className="text-[11px] font-normal mt-0.5 opacity-80">View your investments & payouts</p>
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => { setDualRoleUser(null); setApiError('') }}
-              className="text-xs text-[#94a3b8] hover:text-[#64748b] underline cursor-pointer"
-            >
-              ← Back to login
-            </button>
-          </div>
-        </div>
-      </div>
-    )
   }
 
   return (
