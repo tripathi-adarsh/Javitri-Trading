@@ -188,7 +188,7 @@ exports.creditManualBonus = async (req, res, next) => {
       if (result.reason === 'already_credited') {
         return res.status(409).json({
           success: false,
-          message: `A manual referral bonus has already been credited for this plan (₹${((result.existingAmountPaise || 0) / 100).toLocaleString('en-IN')}).`,
+          message: `A Referral Amount has already been credited for this plan (₹${((result.existingAmountPaise || 0) / 100).toLocaleString('en-IN')}).`,
         })
       }
       return res.status(422).json({ success: false, message: result.reason || 'Could not credit bonus' })

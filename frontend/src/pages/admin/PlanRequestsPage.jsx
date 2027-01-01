@@ -664,7 +664,7 @@ function PlanEntryCard({ r, token, onUpdate, isAdmin, employees = [], planLabel 
       )}
 
       {/* Admin: referral bonus credit for referred clients */}
-      {isAdmin && r.isReferredClient && r.paymentStatus === 'success' && (
+      {isAdmin && r.isReferredClient && r.paymentStatus === 'success' && !r.referral?.manualBonusCredited && (
         <div className="rounded-xl border border-amber-200 bg-amber-50/40 overflow-hidden">
           <div className="flex items-center justify-between px-3.5 py-2.5">
             <div className="flex items-center gap-2">

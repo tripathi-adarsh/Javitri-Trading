@@ -269,7 +269,7 @@ module.exports = {
 }
 
 /**
- * Credits a manual referral bonus for a SPECIFIC plan request (new plan or upgrade).
+ * Credits a Referral Amount for a SPECIFIC plan request (new plan or upgrade).
  * Admin explicitly sets the amount (amountPaise). Uses per-plan-request credit_key
  * so the same plan request cannot be credited twice.
  */
@@ -288,12 +288,32 @@ async function creditManualReferralBonus({ planRequestId, amountPaise, actorUser
     if (planRequest.payment_status !== 'success') throw new Error('Plan payment is not confirmed yet')
 
     // Find referred client's referral record
-    const referral = await ClientReferral.findOne({
+    // If no record exists yet (client registered without referral), throw clear error
+    const referredClientRecord = await Client.findByPk(planRequest.client_id, {
+      attributes: ['id', 'full_name', 'registration_id', 'referred_by_client_id'],
+      transaction: t,
+    })
+    if (!referredClientRecord?.referred_by_client_id) {
+      await t.rollback()
+      throw new Error('This client was not registered via a referral link.')
+    }
+
+    let referral = await ClientReferral.findOne({
       where: { referred_client_id: planRequest.client_id },
       transaction: t,
       lock: t.LOCK.UPDATE,
     })
-    if (!referral) throw new Error('No referral record found for this client')
+
+    // Auto-create ClientReferral record if missing (edge case: old data before referral tracking)
+    if (!referral) {
+      referral = await ClientReferral.create({
+        referrer_client_id: referredClientRecord.referred_by_client_id,
+        referred_client_id: planRequest.client_id,
+        referral_code_used: 'MANUAL',
+        status:             'pending',
+        reward_paise:       0,
+      }, { transaction: t })
+    }
 
     // Find referrer
     const referrer = await Client.findByPk(referral.referrer_client_id, {
@@ -310,13 +330,9 @@ async function creditManualReferralBonus({ planRequestId, amountPaise, actorUser
       return { credited: false, reason: 'already_credited', existingAmountPaise: Number(existing.amount_paise) }
     }
 
-    // Get referred client info for description
-    const referredClient = await Client.findByPk(planRequest.client_id, {
-      attributes: ['id', 'full_name', 'registration_id'],
-      transaction: t,
-    })
-    const referredLabel = referredClient?.full_name
-      ? `${referredClient.full_name}${referredClient.registration_id ? ` (${referredClient.registration_id})` : ''}`
+    // Get referred client info for description (already fetched above)
+    const referredLabel = referredClientRecord?.full_name
+      ? `${referredClientRecord.full_name}${referredClientRecord.registration_id ? ` (${referredClientRecord.registration_id})` : ''}`
       : 'Referred Client'
 
     const now = new Date()
@@ -333,7 +349,7 @@ async function creditManualReferralBonus({ planRequestId, amountPaise, actorUser
       balance_after_paise: newBalance,
       credit_date:         toISTDateISO(now),
       credit_key:          creditKey,
-      description:         `Manual Referral Bonus — ${referredLabel} in ${planRequest.plan_name}`,
+      description:         `Referral Amount — ${referredLabel} in ${planRequest.plan_name}`,
     }, { transaction: t })
 
     // Update referral record — mark credited if still pending, otherwise just link transaction
