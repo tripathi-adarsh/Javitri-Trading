@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useMemo } from 'react'
 import {
   FileText, Download, Mail, RefreshCw, Search, CheckCircle2,
-  AlertCircle, Loader2, Sparkles, Send, Lock
+  AlertCircle, Loader2, Sparkles, Send, Lock, Trash2
 } from 'lucide-react'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
@@ -413,6 +413,24 @@ export default function InvoicesPage() {
     }
   }
 
+  const handleRowDelete = async (inv) => {
+    const confirmed = window.confirm(
+      `Invoice ${inv.invoiceNumber} delete karna chahte hain?\n\nClient: ${inv.clientName}\nAmount: ${fmtINR(inv.totalAmountPaise)}\n\nYeh action undo nahi hogi.`
+    )
+    if (!confirmed) return
+    setBusyAction(`del-${inv.id}`)
+    setFeedback({ type: '', msg: '' })
+    try {
+      const res = await api.admin.invoices.remove(inv.id, token)
+      setFeedback({ type: 'success', msg: res.message || `Invoice ${inv.invoiceNumber} deleted.` })
+      loadData()
+    } catch (err) {
+      setFeedback({ type: 'error', msg: err.message || 'Could not delete invoice.' })
+    } finally {
+      setBusyAction('')
+    }
+  }
+
   const filteredInvoices = invoices.filter(inv => {
     if (!search.trim()) return true
     const q = search.toLowerCase()
@@ -490,8 +508,8 @@ export default function InvoicesPage() {
           onChange={e => handleSelectPaymentSource(e.target.value)}
           className="w-full rounded-xl px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold bg-white border border-[#cbd5e1]"
         >
-          <option value="">Select a Client Plan Request ({sources.length})</option>
-          {sources.map(s => {
+          <option value="">Select a Client Plan Request ({sources.filter(s => !s.hasInvoice).length})</option>
+          {sources.filter(s => !s.hasInvoice).map(s => {
             const info = resolveSourceTaxInfo(s, gstSettings?.gstRatePercent || 18)
             const gstDetail = info.isGst
               ? (info.baseINR > 0 && info.paidINR > info.baseINR + 1
@@ -1123,6 +1141,15 @@ export default function InvoicesPage() {
                         Email
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => handleRowDelete(inv)}
+                      disabled={Boolean(busyAction)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-red-50 border border-red-200 text-red-600 cursor-pointer disabled:opacity-50"
+                    >
+                      {busyAction === `del-${inv.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
+                      Delete
+                    </button>
                   </div>
                 </div>
               </div>
@@ -1217,6 +1244,15 @@ export default function InvoicesPage() {
                             Email
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => handleRowDelete(inv)}
+                          disabled={Boolean(busyAction)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-red-50 border border-red-200 text-red-600 hover:bg-red-100 cursor-pointer disabled:opacity-50"
+                        >
+                          {busyAction === `del-${inv.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
+                          Delete
+                        </button>
                       </div>
                     </td>
                   </tr>

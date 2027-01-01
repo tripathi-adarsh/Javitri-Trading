@@ -249,6 +249,7 @@ export const api = {
       list:        (token, qs = '')    => request(`/invoices?${qs}`,                     { headers: authHeader(token) }),
       create:      (body, token)       => request('/invoices',                           { method: 'POST', body, headers: authHeader(token) }),
       sendEmail:   (id, body, token)   => request(`/invoices/${id}/send-email`,          { method: 'POST', body, headers: authHeader(token) }),
+      remove:      (id, token)         => request(`/invoices/${id}`,                     { method: 'DELETE', headers: authHeader(token) }),
       pdfUrl:      (id, token)         => `${BASE}/invoices/${id}/pdf?token=${encodeURIComponent(token || '')}`,
     },
 

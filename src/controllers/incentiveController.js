@@ -347,7 +347,7 @@ exports.getMonthlyIncentiveReport = async (req, res, next) => {
     const isEmployeeOnly = req.user.role === 'employee' && !req.user.isHr
     const empWhere = isEmployeeOnly ? { user_id: req.userId } : {}
 
-    const [employees, allSlabs, assignments, paidPlanRequests, payoutRows] = await Promise.all([
+    const [employees, allSlabs, assignments, paidPlanRequests, payoutRows, rewardRows] = await Promise.all([
       Employee.findAll({
         where: empWhere,
         include: [{
@@ -375,6 +375,10 @@ exports.getMonthlyIncentiveReport = async (req, res, next) => {
         order: [['created_at', 'DESC']],
       }),
       EmployeeIncentivePayout.findAll({ where: { month: requestedMonth } }),
+      EmployeeReward.findAll({
+        where: { month: requestedMonth },
+        attributes: ['employee_id', 'target_slab_id', 'value_inr', 'status'],
+      }),
     ])
 
     const serializedSlabs = allSlabs.map(serializeSlab)
@@ -388,6 +392,13 @@ exports.getMonthlyIncentiveReport = async (req, res, next) => {
     }
 
     const payoutByEmp = new Map(payoutRows.map(p => [p.employee_id, p]))
+
+    // Group rewards by employee — find the highest slab target covered by a gift reward
+    const rewardsByEmp = new Map()
+    for (const r of rewardRows) {
+      if (!rewardsByEmp.has(r.employee_id)) rewardsByEmp.set(r.employee_id, [])
+      rewardsByEmp.get(r.employee_id).push(r)
+    }
 
     // Aggregate monthly sales (in paise) for requestedMonth and collect available months
     const monthSet = new Set([currentMonth, requestedMonth])
@@ -436,8 +447,26 @@ exports.getMonthlyIncentiveReport = async (req, res, next) => {
       const businessInr = Math.round(sales.totalSoldPaise / 100)
       const { matchedSlab, nextSlab } = matchSlabForBusiness(businessInr, applicableSlabs)
 
+      // Slab-adjusted incentive: if a gift reward was awarded for reaching a specific slab,
+      // exclude that slab's threshold amount from incentive-eligible business.
+      // Only the business ABOVE that slab's min_amount counts for cash incentive.
+      const empRewards = rewardsByEmp.get(emp.id) || []
+      const slabCoveredByGift = empRewards
+        .filter(r => r.target_slab_id)
+        .map(r => slabById.get(r.target_slab_id))
+        .filter(Boolean)
+      // Find the highest min_amount among all gift-covered slabs
+      const maxGiftCoveredMinInr = slabCoveredByGift.length > 0
+        ? Math.max(...slabCoveredByGift.map(s => s.minAmountInr))
+        : 0
+      // Business eligible for cash incentive = only what's above the gift-covered threshold
+      const incentiveEligibleInr = maxGiftCoveredMinInr > 0
+        ? Math.max(0, businessInr - maxGiftCoveredMinInr)
+        : businessInr
+      const incentiveEligiblePaise = incentiveEligibleInr * 100
+
       const ratePercent = matchedSlab ? matchedSlab.ratePercent : 0
-      const incentivePaise = Math.round((sales.totalSoldPaise * ratePercent) / 100)
+      const incentivePaise = Math.round((incentiveEligiblePaise * ratePercent) / 100)
       const payout = payoutByEmp.get(emp.id)
 
       totalBusinessPaise += sales.totalSoldPaise
@@ -451,12 +480,17 @@ exports.getMonthlyIncentiveReport = async (req, res, next) => {
         email:               u.email || '',
         phone:               u.phone || '',
         designation:         emp.designation || 'Sales Executive',
+        joiningDate:         emp.joining_date || null,
+        salaryINR:           emp.monthly_salary_inr !== null && emp.monthly_salary_inr !== undefined ? Number(emp.monthly_salary_inr) : null,
         isActive:            Boolean(u.is_active),
         usingCustomSlabs,
         assignedSlabIds:     assignedIds,
         applicableSlabs,
         monthlyBusinessPaise: sales.totalSoldPaise,
         monthlyBusinessInr:   businessInr,
+        incentiveEligibleInr,
+        maxGiftCoveredMinInr,
+        giftCoveredSlabs:    slabCoveredByGift,
         soldPlansCount:      sales.soldCount,
         soldPlans:           sales.plans,
         matchedSlab,
@@ -556,18 +590,19 @@ function serializeReward(r) {
   const emp = r.employee || {}
   const u = emp.user || {}
   return {
-    id:              r.id,
-    employeeId:      r.employee_id,
-    employeeCode:    emp.employee_code || '',
-    employeeName:    `${u.first_name || ''} ${u.last_name || ''}`.trim() || emp.employee_code || '',
-    title:           r.title,
-    rewardType:      r.reward_type,
-    valueInr:        Number(r.value_inr || 0),
-    month:           r.month,
-    reason:          r.reason || '',
-    status:          r.status,
-    deliveredAt:     r.delivered_at || null,
-    createdAt:       r.created_at,
+    id:             r.id,
+    employeeId:     r.employee_id,
+    employeeCode:   emp.employee_code || '',
+    employeeName:   `${u.first_name || ''} ${u.last_name || ''}`.trim() || emp.employee_code || '',
+    title:          r.title,
+    rewardType:     r.reward_type,
+    valueInr:       Number(r.value_inr || 0),
+    month:          r.month,
+    reason:         r.reason || '',
+    status:         r.status,
+    targetSlabId:   r.target_slab_id || null,
+    deliveredAt:    r.delivered_at || null,
+    createdAt:      r.created_at,
   }
 }
 
@@ -626,6 +661,7 @@ exports.createReward = async (req, res, next) => {
       status:             rStatus,
       delivered_at:       rStatus === 'delivered' ? new Date() : null,
       awarded_by_user_id: req.userId,
+      target_slab_id:     req.body.targetSlabId || null,
     })
 
     await audit({
@@ -660,13 +696,14 @@ exports.updateReward = async (req, res, next) => {
     const nextStatus = status && ['pending', 'approved', 'delivered'].includes(status) ? status : row.status
 
     await row.update({
-      title:        title !== undefined ? String(title).trim() : row.title,
-      reward_type:  rewardType && ['gift', 'prize', 'bonus'].includes(rewardType) ? rewardType : row.reward_type,
-      value_inr:    valueInr !== undefined ? Math.max(0, Math.round(Number(valueInr || 0))) : row.value_inr,
-      month:        month && /^\d{4}-\d{2}$/.test(String(month)) ? String(month) : row.month,
-      reason:       reason !== undefined ? (reason ? String(reason).trim() : null) : row.reason,
-      status:       nextStatus,
-      delivered_at: nextStatus === 'delivered' ? (row.delivered_at || new Date()) : null,
+      title:          title !== undefined ? String(title).trim() : row.title,
+      reward_type:    rewardType && ['gift', 'prize', 'bonus'].includes(rewardType) ? rewardType : row.reward_type,
+      value_inr:      valueInr !== undefined ? Math.max(0, Math.round(Number(valueInr || 0))) : row.value_inr,
+      month:          month && /^\d{4}-\d{2}$/.test(String(month)) ? String(month) : row.month,
+      reason:         reason !== undefined ? (reason ? String(reason).trim() : null) : row.reason,
+      status:         nextStatus,
+      delivered_at:   nextStatus === 'delivered' ? (row.delivered_at || new Date()) : null,
+      target_slab_id: req.body.targetSlabId !== undefined ? (req.body.targetSlabId || null) : row.target_slab_id,
     })
 
     res.json({ success: true, data: { reward: serializeReward(row) } })

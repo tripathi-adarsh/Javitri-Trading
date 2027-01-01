@@ -1242,16 +1242,6 @@ exports.assignEmployee = async (req, res, next) => {
     const r = await ClientPlanRequest.findByPk(req.params.id)
     if (!r) return res.status(404).json({ success: false, message: 'Plan request not found' })
 
-    if (employeeId && r.client_id) {
-      const client = await Client.findByPk(r.client_id, { attributes: ['id', 'referred_by_client_id'] })
-      if (client?.referred_by_client_id) {
-        return res.status(422).json({
-          success: false,
-          message: 'Plans registered via a referral link are managed by Admin and cannot be assigned to an employee.',
-        })
-      }
-    }
-
     // Validate employee is active if assigning
     if (employeeId) {
       const emp = await Employee.findByPk(employeeId, {
@@ -1261,13 +1251,9 @@ exports.assignEmployee = async (req, res, next) => {
       if (!emp.user?.is_active) return res.status(422).json({ success: false, message: 'Cannot assign to inactive employee' })
     }
 
+    // Update only this plan request — do NOT update Client.originating_employee_id
+    // so that other existing plans of the client are not affected.
     await r.update({ assigned_employee_id: employeeId || null })
-    if (r.client_id) {
-      await Client.update(
-        { originating_employee_id: employeeId || null },
-        { where: { id: r.client_id } }
-      )
-    }
 
     await audit({
       actorUserId: req.userId,

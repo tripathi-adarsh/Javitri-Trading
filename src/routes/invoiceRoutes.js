@@ -33,6 +33,10 @@ router.post('/', authenticate, requireAdmin, [
   body('notes').optional({ nullable: true, checkFalsy: true }).isLength({ max: 1000 }),
 ], validate, ctrl.createInvoice)
 
+router.delete('/:id', authenticate, requireAdmin, [
+  param('id').isUUID(),
+], validate, ctrl.deleteInvoice)
+
 router.get('/:id/pdf', authenticate, requireAdmin, [
   param('id').isUUID(),
 ], validate, ctrl.downloadInvoicePdf)

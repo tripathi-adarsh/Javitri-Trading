@@ -53,6 +53,11 @@ const EmployeeReward = sequelize.define('EmployeeReward', {
     type:      DataTypes.DATE,
     allowNull: true,
   },
+  target_slab_id: {
+    type:      DataTypes.UUID,
+    allowNull: true,
+    comment:   'If set, this reward was given for achieving this slab target — business up to this slab threshold is excluded from cash incentive',
+  },
 }, {
   tableName: 'employee_rewards',
   indexes: [

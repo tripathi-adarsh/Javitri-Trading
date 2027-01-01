@@ -350,6 +350,32 @@ exports.downloadInvoicePdf = async (req, res, next) => {
   }
 }
 
+// ── Admin: Delete Invoice ────────────────────────────────────────────────────
+exports.deleteInvoice = async (req, res, next) => {
+  try {
+    const invoice = await Invoice.findByPk(req.params.id)
+    if (!invoice) {
+      return res.status(404).json({ success: false, message: 'Invoice not found.' })
+    }
+
+    const { invoiceNumber } = invoice
+    await invoice.destroy()
+
+    await audit({
+      actorUserId: req.userId,
+      action:      'INVOICE_DELETED',
+      entityType:  'invoice',
+      entityId:    req.params.id,
+      metadata:    { invoiceNumber },
+      req,
+    })
+
+    res.json({ success: true, message: `Invoice ${invoiceNumber} deleted successfully.` })
+  } catch (err) {
+    next(err)
+  }
+}
+
 // ── Admin: Send Invoice PDF to Client Email via info@javitritrading.com ─────
 exports.sendInvoiceByEmail = async (req, res, next) => {
   try {

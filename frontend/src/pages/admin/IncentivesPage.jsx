@@ -67,6 +67,7 @@ export default function IncentivesPage() {
     month: '',
     reason: '',
     status: 'approved',
+    targetSlabId: '',
   })
   const [savingReward, setSavingReward] = useState(false)
 
@@ -287,6 +288,7 @@ export default function IncentivesPage() {
       month: month || '',
       reason: '',
       status: 'approved',
+      targetSlabId: '',
     })
   }
 
@@ -303,6 +305,7 @@ export default function IncentivesPage() {
         month: rewardModal.month || month,
         reason: rewardModal.reason.trim(),
         status: rewardModal.status,
+        targetSlabId: rewardModal.targetSlabId || null,
       }
       if (rewardModal.editing) {
         await api.admin.incentives.updateReward(rewardModal.editing.id, payload, token)
@@ -352,7 +355,7 @@ export default function IncentivesPage() {
       .reduce((sum, r) => sum + Number(r.valueInr || 0), 0)
     setCalc({
       employeeId: empId,
-      baseSalaryInr: String(empRow?.salaryINR ?? 15000),
+      baseSalaryInr: String(empRow?.salaryINR ?? repRow?.salaryINR ?? 15000),
       salesInr: String(repRow?.monthlyBusinessInr ?? 0),
       bonusInr: String(empRewardsInr),
       deductionsInr: '0',
@@ -366,6 +369,34 @@ export default function IncentivesPage() {
     const deductions = Math.max(0, Number(calc.deductionsInr || 0))
 
     const repRow = calc.employeeId ? report.find(r => r.employeeId === calc.employeeId) : null
+
+    // ── Prorated salary based on joining date ──────────────────────────────
+    // If the selected month is the employee's joining month, prorate base salary
+    // proportionally to the remaining days in that month from joining date.
+    let proratedBase = base
+    let proratedDays = null
+    let totalDays = null
+    const joiningDate = repRow?.joiningDate
+      || (calc.employeeId ? employeesList.find(e => e.id === calc.employeeId)?.joiningDate : null)
+    if (joiningDate && month) {
+      const [jYear, jMonth, jDay] = joiningDate.split('-').map(Number)
+      const [mYear, mMon] = month.split('-').map(Number)
+      if (jYear === mYear && jMonth === mMon) {
+        // Joining month — prorate from joining day
+        totalDays = new Date(mYear, mMon, 0).getDate() // days in that month
+        proratedDays = totalDays - jDay + 1           // days worked incl. joining day
+        proratedBase = Math.round((base * proratedDays) / totalDays)
+      }
+    }
+
+    // ── Gift-adjusted incentive ────────────────────────────────────────────
+    // If a gift reward was awarded for reaching a specific slab target,
+    // only the business ABOVE that slab's minAmountInr counts for cash incentive.
+    const giftCoveredMinInr = repRow?.maxGiftCoveredMinInr ?? 0
+    const incentiveEligibleSales = giftCoveredMinInr > 0
+      ? Math.max(0, sales - giftCoveredMinInr)
+      : sales
+
     const applicable = repRow?.applicableSlabs?.length
       ? repRow.applicableSlabs
       : slabs.filter(s => s.isActive)
@@ -379,11 +410,15 @@ export default function IncentivesPage() {
       if (highest.maxAmountInr !== null && sales > highest.maxAmountInr) matched = highest
     }
     const rate = matched ? Number(matched.ratePercent || 0) : 0
-    const incentiveInr = Math.round((sales * rate) / 100)
-    const grossInr = base + incentiveInr + bonus
+    const incentiveInr = Math.round((incentiveEligibleSales * rate) / 100)
+    const grossInr = proratedBase + incentiveInr + bonus
     const netInr = Math.max(0, grossInr - deductions)
-    return { base, sales, bonus, deductions, matched, rate, incentiveInr, grossInr, netInr }
-  }, [calc, report, slabs])
+    return {
+      base, proratedBase, proratedDays, totalDays,
+      sales, incentiveEligibleSales, giftCoveredMinInr,
+      bonus, deductions, matched, rate, incentiveInr, grossInr, netInr,
+    }
+  }, [calc, report, slabs, month, employeesList])
 
   return (
     <div className="space-y-5">
@@ -806,15 +841,39 @@ export default function IncentivesPage() {
                 <p className="text-sm font-black text-[#1d4ed8] mt-0.5">
                   {calcResult.matched ? `${calcResult.matched.title} (${calcResult.rate}%)` : 'Below Minimum Slab (0%)'}
                 </p>
+                {calcResult.giftCoveredMinInr > 0 && (
+                  <p className="text-[10px] text-amber-700 mt-1.5 font-semibold">
+                    🎁 Gift awarded for reaching {fmtINR(calcResult.giftCoveredMinInr)} target — only {fmtINR(calcResult.incentiveEligibleSales)} above threshold counts for cash incentive.
+                  </p>
+                )}
               </div>
 
               <div className="divide-y divide-[#f1f5f9] text-xs">
-                <div className="py-2.5 flex justify-between">
-                  <span className="text-[#64748b] font-medium">Fixed Base Salary</span>
-                  <span className="font-bold text-[#0f172a]">{fmtINR(calcResult.base)}</span>
+                <div className="py-2.5 flex justify-between items-start">
+                  <div>
+                    <span className="text-[#64748b] font-medium">Fixed Base Salary</span>
+                    {calcResult.proratedDays !== null && (
+                      <p className="text-[10px] text-amber-600 font-semibold mt-0.5">
+                        Prorated: {calcResult.proratedDays}/{calcResult.totalDays} days (joining month)
+                      </p>
+                    )}
+                  </div>
+                  <div className="text-right">
+                    {calcResult.proratedDays !== null && calcResult.proratedBase !== calcResult.base && (
+                      <p className="text-[10px] text-[#94a3b8] line-through">{fmtINR(calcResult.base)}</p>
+                    )}
+                    <span className="font-bold text-[#0f172a]">{fmtINR(calcResult.proratedBase)}</span>
+                  </div>
                 </div>
-                <div className="py-2.5 flex justify-between">
-                  <span className="text-[#64748b] font-medium">Monthly Incentive ({calcResult.rate}%)</span>
+                <div className="py-2.5 flex justify-between items-start">
+                  <div>
+                    <span className="text-[#64748b] font-medium">Monthly Incentive ({calcResult.rate}%)</span>
+                    {calcResult.giftCoveredMinInr > 0 && (
+                      <p className="text-[10px] text-amber-600 font-semibold mt-0.5">
+                        On {fmtINR(calcResult.incentiveEligibleSales)} (above gift threshold)
+                      </p>
+                    )}
+                  </div>
                   <span className="font-bold text-[#059669]">+ {fmtINR(calcResult.incentiveInr)}</span>
                 </div>
                 <div className="py-2.5 flex justify-between">
@@ -1296,6 +1355,30 @@ export default function IncentivesPage() {
                   placeholder="e.g. Highest monthly sales & client retention"
                   className="w-full px-3 py-2 rounded-xl border border-[#cbd5e1] text-[#0f172a]"
                 />
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#475569] mb-1">
+                  Awarded for Reaching Slab Target
+                  <span className="ml-1 font-normal text-[#94a3b8]">(Optional)</span>
+                </label>
+                <select
+                  value={rewardModal.targetSlabId}
+                  onChange={e => setRewardModal(m => ({ ...m, targetSlabId: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-[#cbd5e1] bg-white font-semibold text-[#0f172a]"
+                >
+                  <option value="">— No slab target (cash incentive unaffected) —</option>
+                  {slabs.filter(s => s.isActive).map(s => (
+                    <option key={s.id} value={s.id}>
+                      {s.title} (min {fmtINR(s.minAmountInr)}) — {s.ratePercent}%
+                    </option>
+                  ))}
+                </select>
+                {rewardModal.targetSlabId && (
+                  <p className="text-[10px] text-amber-600 font-semibold mt-1">
+                    ⚠️ Business up to this slab's minimum will be excluded from cash incentive calculation. Only sales above that threshold will earn commission.
+                  </p>
+                )}
               </div>
 
               <div className="pt-2 flex justify-end gap-2">
