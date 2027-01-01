@@ -36,7 +36,13 @@ async function connectWithRetry(maxAttempts = 8, baseDelayMs = 5000) {
 
 async function start() {
   try {
-    // Connect to MySQL before starting the server — retries with backoff on quota/connection errors
+    // ── Start listening immediately so Hostinger's 3-second watchdog is satisfied.
+    // app.locals.dbReady gates all API traffic (set in app.js) until DB is ready.
+    app.listen(PORT, '0.0.0.0', () => {
+      console.log(`✓ Server listening on port ${PORT} (DB initialising…)`);
+    });
+
+    // ── Connect to MySQL — retries with exponential backoff on quota/connection errors
     await connectWithRetry();
     console.log('✓ MySQL connected');
 
@@ -390,12 +396,11 @@ async function start() {
       console.log('✓ Database connected (development mode)');
     }
 
-    // Start server only once
-    app.listen(PORT, '0.0.0.0', () => {
-      console.log(`✓ Server running on port ${PORT}`);
-      console.log(`Environment: ${process.env.NODE_ENV}`);
-      startDailyWalletScheduler();
-    });
+    // DB is ready — open the gate for API traffic and start the wallet scheduler
+    app.locals.dbReady = true;
+    console.log(`✓ Server ready on port ${PORT}`);
+    console.log(`Environment: ${process.env.NODE_ENV}`);
+    startDailyWalletScheduler();
 
   } catch (err) {
     console.error('✗ Server startup failed:', err);

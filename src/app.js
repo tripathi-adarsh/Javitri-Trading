@@ -35,6 +35,16 @@ const incentiveRoutes         = require('./routes/incentiveRoutes')
 const offerRoutes             = require('./routes/offerRoutes')
 
 const app = express()
+
+// ── Readiness gate ─────────────────────────────────────────────────────────────
+// Set app.locals.dbReady = true from server.js once the DB is connected and
+// all migrations are done. Until then, every API request returns 503 so that
+// Hostinger's watchdog (which requires listen() within 3 s) sees a running
+// process while the DB backoff/retry is still in progress.
+app.use((req, res, next) => {
+  if (app.locals.dbReady || req.path === '/api/health') return next()
+  res.status(503).json({ success: false, message: 'Server is starting, please retry in a moment.' })
+})
 // Trust first reverse-proxy hop (Hostinger LiteSpeed / Nginx) so req.ip and express-rate-limit read X-Forwarded-For safely
 app.set('trust proxy', 1)
 
