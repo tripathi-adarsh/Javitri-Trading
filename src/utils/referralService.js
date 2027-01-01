@@ -265,4 +265,115 @@ module.exports = {
   findReferrerByCode,
   getPlanReferralRewards,
   creditReferralBonusIfEligible,
+  creditManualReferralBonus,
+}
+
+/**
+ * Credits a manual referral bonus for a SPECIFIC plan request (new plan or upgrade).
+ * Admin explicitly sets the amount (amountPaise). Uses per-plan-request credit_key
+ * so the same plan request cannot be credited twice.
+ */
+async function creditManualReferralBonus({ planRequestId, amountPaise, actorUserId = null, req = null } = {}) {
+  if (!planRequestId) throw new Error('planRequestId is required')
+  const rewardPaise = Math.round(Number(amountPaise || 0))
+  if (!Number.isFinite(rewardPaise) || rewardPaise <= 0) throw new Error('Amount must be a positive number')
+
+  const t = await sequelize.transaction()
+  let auditPayload = null
+
+  try {
+    // Find the plan request
+    const planRequest = await ClientPlanRequest.findByPk(planRequestId, { transaction: t })
+    if (!planRequest) throw new Error('Plan request not found')
+    if (planRequest.payment_status !== 'success') throw new Error('Plan payment is not confirmed yet')
+
+    // Find referred client's referral record
+    const referral = await ClientReferral.findOne({
+      where: { referred_client_id: planRequest.client_id },
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    })
+    if (!referral) throw new Error('No referral record found for this client')
+
+    // Find referrer
+    const referrer = await Client.findByPk(referral.referrer_client_id, {
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    })
+    if (!referrer) throw new Error('Referrer client not found')
+
+    // Idempotency: one manual credit per plan request
+    const creditKey = `REFERRAL:MANUAL:${planRequestId}`
+    const existing = await WalletTransaction.findOne({ where: { credit_key: creditKey }, transaction: t })
+    if (existing) {
+      await t.rollback()
+      return { credited: false, reason: 'already_credited', existingAmountPaise: Number(existing.amount_paise) }
+    }
+
+    // Get referred client info for description
+    const referredClient = await Client.findByPk(planRequest.client_id, {
+      attributes: ['id', 'full_name', 'registration_id'],
+      transaction: t,
+    })
+    const referredLabel = referredClient?.full_name
+      ? `${referredClient.full_name}${referredClient.registration_id ? ` (${referredClient.registration_id})` : ''}`
+      : 'Referred Client'
+
+    const now = new Date()
+    const newBalance = Number(referrer.wallet_balance_paise || 0) + rewardPaise
+    await referrer.update({ wallet_balance_paise: newBalance }, { transaction: t })
+
+    const wt = await WalletTransaction.create({
+      client_id:           referrer.id,
+      plan_request_id:     planRequest.id,
+      referral_id:         referral.id,
+      transaction_type:    'credit',
+      source:              'referral_bonus',
+      amount_paise:        rewardPaise,
+      balance_after_paise: newBalance,
+      credit_date:         toISTDateISO(now),
+      credit_key:          creditKey,
+      description:         `Manual Referral Bonus — ${referredLabel} in ${planRequest.plan_name}`,
+    }, { transaction: t })
+
+    // Update referral record — mark credited if still pending, otherwise just link transaction
+    if (referral.status === 'pending') {
+      await referral.update({
+        status:                'credited',
+        plan_request_id:       planRequest.id,
+        reward_paise:          Number(referral.reward_paise || 0) + rewardPaise,
+        wallet_transaction_id: wt.id,
+        credited_at:           now,
+      }, { transaction: t })
+    }
+
+    auditPayload = {
+      actorUserId,
+      action:     'REFERRAL_BONUS_MANUAL_CREDIT',
+      entityType: 'client_referral',
+      entityId:   referral.id,
+      metadata:   {
+        referrerClientId:  referrer.id,
+        referredClientId:  planRequest.client_id,
+        planRequestId,
+        planName:          planRequest.plan_name,
+        rewardPaise,
+        walletTransactionId: wt.id,
+        manual:            true,
+      },
+      req,
+    }
+
+    await t.commit()
+  } catch (err) {
+    if (!t.finished) { try { await t.rollback() } catch { /* ignore */ } }
+    if (err?.name === 'SequelizeUniqueConstraintError') {
+      return { credited: false, reason: 'already_credited' }
+    }
+    throw err
+  }
+
+  if (auditPayload) { try { await audit(auditPayload) } catch { /* non-blocking */ } }
+
+  return { credited: true, rewardPaise, referrerClientId: auditPayload?.metadata?.referrerClientId }
 }

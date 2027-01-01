@@ -21,4 +21,9 @@ router.put('/settings', authenticate, requireAdmin, [
 // GET /api/v1/referrals — admin/employee
 router.get('/', authenticate, requireEmployee, ctrl.listReferrals)
 
+// POST /api/v1/referrals/plan-requests/:planRequestId/credit — admin manually credits bonus
+router.post('/plan-requests/:planRequestId/credit', authenticate, requireAdmin, [
+  body('amountINR').isFloat({ gt: 0 }).withMessage('Valid positive amount required'),
+], validate, ctrl.creditManualBonus)
+
 module.exports = router

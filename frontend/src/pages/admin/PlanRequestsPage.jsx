@@ -394,6 +394,32 @@ function PlanEntryCard({ r, token, onUpdate, isAdmin, employees = [], planLabel 
   const [txId,            setTxId]            = useState(r.transactionId || '')
   const [showUpgrade,     setShowUpgrade]     = useState(false)
 
+  // Referral bonus state
+  const [showRefBonus,  setShowRefBonus]  = useState(false)
+  const [refBonusAmt,   setRefBonusAmt]   = useState('')
+  const [refBonusBusy,  setRefBonusBusy]  = useState(false)
+  const [refBonusMsg,   setRefBonusMsg]   = useState({ type: '', text: '' })
+
+  const handleCreditReferralBonus = async () => {
+    const amt = Number(refBonusAmt)
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setRefBonusMsg({ type: 'error', text: 'Valid amount required' })
+      return
+    }
+    setRefBonusBusy(true)
+    setRefBonusMsg({ type: '', text: '' })
+    try {
+      const res = await api.admin.referrals.creditManualBonus(r.id, { amountINR: amt }, token)
+      setRefBonusMsg({ type: 'success', text: res.message || `₹${amt.toLocaleString('en-IN')} credited to referrer wallet.` })
+      setRefBonusAmt('')
+      onUpdate()
+    } catch (e) {
+      setRefBonusMsg({ type: 'error', text: e.message || 'Could not credit bonus' })
+    } finally {
+      setRefBonusBusy(false)
+    }
+  }
+
   useEffect(() => {
     setSelectedTaxType(initialTaxType)
   }, [r.id, initialTaxType])
@@ -634,6 +660,69 @@ function PlanEntryCard({ r, token, onUpdate, isAdmin, employees = [], planLabel 
             className="w-full sm:w-auto px-4 py-1.5 rounded-lg text-xs font-bold transition-all bg-[#2563eb] hover:bg-[#1d4ed8] text-white disabled:opacity-50 cursor-pointer shrink-0">
             {assigning ? 'Saving…' : 'Assign'}
           </button>
+        </div>
+      )}
+
+      {/* Admin: referral bonus credit for referred clients */}
+      {isAdmin && r.isReferredClient && r.paymentStatus === 'success' && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/40 overflow-hidden">
+          <div className="flex items-center justify-between px-3.5 py-2.5">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-black text-[#92400e]">🎁 Referral Bonus</span>
+              {r.referral && (
+                <span className="text-[11px] text-[#b45309] font-semibold">
+                  Referred by: <strong>{r.referral.referrerName || r.referral.referrerRegistrationId || 'Unknown'}</strong>
+                  {r.referral.manualBonusCredited && (
+                    <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200">
+                      ✓ Credited ₹{(r.referral.manualBonusPaise / 100).toLocaleString('en-IN')}
+                    </span>
+                  )}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => { setShowRefBonus(v => !v); setRefBonusMsg({ type: '', text: '' }) }}
+              className="text-xs font-bold text-amber-700 hover:text-amber-900 cursor-pointer"
+            >
+              {showRefBonus ? 'Hide' : (r.referral?.manualBonusCredited ? 'Credit Again' : 'Credit Bonus')}
+            </button>
+          </div>
+
+          {showRefBonus && (
+            <div className="px-3.5 pb-3.5 space-y-2.5 border-t border-amber-200 pt-2.5">
+              {r.referral?.originalRewardPaise > 0 && (
+                <p className="text-[11px] text-[#b45309] font-semibold">
+                  Original referral amount (auto): ₹{(r.referral.originalRewardPaise / 100).toLocaleString('en-IN')}
+                  {r.referral.creditedAt && ` — credited on ${new Date(r.referral.creditedAt).toLocaleDateString('en-IN')}`}
+                </p>
+              )}
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={refBonusAmt}
+                  onChange={e => setRefBonusAmt(e.target.value)}
+                  placeholder="Enter amount in ₹"
+                  className="flex-1 rounded-lg px-3 py-1.5 text-xs font-bold bg-white border border-amber-300 focus:outline-none focus:border-amber-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleCreditReferralBonus}
+                  disabled={refBonusBusy || !refBonusAmt}
+                  className="px-4 py-1.5 rounded-lg text-xs font-black bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  {refBonusBusy ? 'Crediting…' : 'Credit to Referrer'}
+                </button>
+              </div>
+              {refBonusMsg.text && (
+                <p className={`text-[11px] font-bold ${refBonusMsg.type === 'success' ? 'text-emerald-700' : 'text-red-600'}`}>
+                  {refBonusMsg.text}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
 

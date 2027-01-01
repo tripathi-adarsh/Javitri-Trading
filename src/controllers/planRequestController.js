@@ -1,7 +1,7 @@
 'use strict'
 const crypto  = require('crypto')
 const { Op }  = require('sequelize')
-const { sequelize, Client, ClientKYC, ClientBankAccount, ClientPlanRequest, DailyPayout, PaymentRequest, WalletTransaction, Plan, Employee, User } = require('../models/index')
+const { sequelize, Client, ClientKYC, ClientBankAccount, ClientPlanRequest, DailyPayout, PaymentRequest, WalletTransaction, Plan, Employee, User, ClientReferral } = require('../models/index')
 const { audit } = require('../utils/auditLogger')
 const { ensureClientUserAccount } = require('../utils/clientAccount')
 const { syncDailyWalletPayouts, getWalletTotalsByClientIds, resolvePlanForPaymentRequest, getPlanWindow, buildPlanWindowContext, toISTDateISO, getIST9AMDate, addDaysISO } = require('../utils/walletService')
@@ -317,7 +317,15 @@ exports.listPlanRequests = async (req, res, next) => {
     }
 
     const clientIds = [...new Set(rows.map(r => r.client_id).filter(Boolean))]
-    const [allClientPlans, allDailyCredits] = clientIds.length
+
+    // Collect referred_by_client_ids to batch-fetch referrer info + referral status
+    const referredByIds = [...new Set(
+      rows.map(r => r.client?.referred_by_client_id).filter(Boolean)
+    )]
+    // Collect plan request IDs to check which ones have already been manually credited
+    const allPlanRequestIds = rows.map(r => r.id).filter(Boolean)
+
+    const [allClientPlans, allDailyCredits, referrerClients, referralRecords, manualCreditTxns] = clientIds.length
       ? await Promise.all([
           ClientPlanRequest.findAll({
             where: { client_id: clientIds },
@@ -334,10 +342,38 @@ exports.listPlanRequests = async (req, res, next) => {
             where: { client_id: clientIds, source: 'daily_payout', transaction_type: 'credit' },
             attributes: ['plan_request_id', 'credit_date', 'source', 'transaction_type'],
           }),
+          referredByIds.length
+            ? Client.findAll({
+                where: { id: referredByIds },
+                attributes: ['id', 'registration_id', 'full_name', 'wallet_balance_paise'],
+              })
+            : Promise.resolve([]),
+          clientIds.length
+            ? ClientReferral.findAll({
+                where: { referred_client_id: clientIds },
+                attributes: ['referred_client_id', 'referrer_client_id', 'status', 'reward_paise', 'credited_at', 'plan_request_id'],
+              })
+            : Promise.resolve([]),
+          allPlanRequestIds.length
+            ? WalletTransaction.findAll({
+                where: {
+                  source: 'referral_bonus',
+                  credit_key: allPlanRequestIds.map(id => `REFERRAL:MANUAL:${id}`),
+                },
+                attributes: ['credit_key', 'amount_paise', 'created_at'],
+              })
+            : Promise.resolve([]),
         ])
-      : [[], []]
+      : [[], [], [], [], []]
+
     const allPlansById = new Map(allClientPlans.map(p => [p.id, p]))
     const paidClientPlans = allClientPlans.filter(p => p.payment_status === 'success')
+    // Maps for referral lookups
+    const referrerById = new Map(referrerClients.map(c => [c.id, c]))
+    const referralByReferredClientId = new Map(referralRecords.map(r => [r.referred_client_id, r]))
+    const manualCreditByPlanRequestId = new Map(
+      manualCreditTxns.map(t => [t.credit_key.replace('REFERRAL:MANUAL:', ''), t])
+    )
     const windowCtx = buildPlanWindowContext(paidClientPlans, allDailyCredits)
 
     function buildUpgradeTrack(reqRow) {
@@ -441,6 +477,24 @@ exports.listPlanRequests = async (req, res, next) => {
             assignedEmployeeName: r.assignedEmployee?.user
               ? `${r.assignedEmployee.user.first_name} ${r.assignedEmployee.user.last_name}`
               : null,
+            // ── Referral info ───────────────────────────────────────────────
+            referral: (() => {
+              const referralRec = referralByReferredClientId.get(r.client_id)
+              if (!referralRec) return null
+              const referrer = referrerById.get(referralRec.referrer_client_id)
+              const manualCredit = manualCreditByPlanRequestId.get(r.id)
+              return {
+                referrerId:           referralRec.referrer_client_id,
+                referrerName:         referrer?.full_name || null,
+                referrerRegistrationId: referrer?.registration_id || null,
+                status:               referralRec.status,
+                originalRewardPaise:  Number(referralRec.reward_paise || 0),
+                creditedAt:           referralRec.credited_at || null,
+                manualBonusCredited:  Boolean(manualCredit),
+                manualBonusPaise:     manualCredit ? Number(manualCredit.amount_paise) : 0,
+                manualBonusCreditedAt: manualCredit?.created_at || null,
+              }
+            })(),
             createdAt: r.created_at,
           }
         }),

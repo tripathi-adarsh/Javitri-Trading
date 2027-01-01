@@ -257,6 +257,7 @@ export const api = {
       getSettings:    (token)       => request('/referrals/settings', { headers: authHeader(token) }),
       updateSettings: (body, token) => request('/referrals/settings', { method: 'PUT', body, headers: authHeader(token) }),
       list:           (token)       => request('/referrals',          { headers: authHeader(token) }),
+      creditManualBonus: (planRequestId, body, token) => request(`/referrals/plan-requests/${planRequestId}/credit`, { method: 'POST', body, headers: authHeader(token) }),
     },
 
     faqs: {

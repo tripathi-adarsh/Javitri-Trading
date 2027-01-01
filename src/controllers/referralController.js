@@ -3,6 +3,7 @@ const { Plan, Client, ClientKYC, ClientPlanRequest, ClientReferral } = require('
 const {
   findReferrerByCode,
   getPlanReferralRewards,
+  creditManualReferralBonus,
 } = require('../utils/referralService')
 const { audit } = require('../utils/auditLogger')
 
@@ -160,6 +161,43 @@ exports.listReferrals = async (_req, res, next) => {
           } : null,
         })),
       },
+    })
+  } catch (err) {
+    next(err)
+  }
+}
+
+// ── Admin: Manually credit referral bonus for a specific plan request ──────────
+exports.creditManualBonus = async (req, res, next) => {
+  try {
+    const { planRequestId } = req.params
+    const amountINR = Number(req.body.amountINR)
+    if (!Number.isFinite(amountINR) || amountINR <= 0) {
+      return res.status(422).json({ success: false, message: 'Valid positive amount in INR is required' })
+    }
+    const amountPaise = Math.round(amountINR * 100)
+
+    const result = await creditManualReferralBonus({
+      planRequestId,
+      amountPaise,
+      actorUserId: req.userId,
+      req,
+    })
+
+    if (!result.credited) {
+      if (result.reason === 'already_credited') {
+        return res.status(409).json({
+          success: false,
+          message: `A manual referral bonus has already been credited for this plan (₹${((result.existingAmountPaise || 0) / 100).toLocaleString('en-IN')}).`,
+        })
+      }
+      return res.status(422).json({ success: false, message: result.reason || 'Could not credit bonus' })
+    }
+
+    res.json({
+      success: true,
+      message: `Referral bonus of ₹${amountINR.toLocaleString('en-IN')} credited to referrer's wallet.`,
+      data: { rewardPaise: result.rewardPaise, referrerClientId: result.referrerClientId },
     })
   } catch (err) {
     next(err)
