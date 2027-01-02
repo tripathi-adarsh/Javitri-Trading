@@ -538,9 +538,15 @@ function PlanEntryCard({ r, token, onUpdate, isAdmin, employees = [], planLabel 
       {/* Info grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1.5 text-xs bg-[#f8fafc] p-3 rounded-lg border border-[#e2e8f0]">
         <div className="flex flex-wrap justify-between gap-2 py-0.5 border-b border-[#e2e8f0]/70">
-          <span className="text-[#64748b] font-semibold">Plan Investment Amount</span>
+          <span className="text-[#64748b] font-semibold">Plan Amount (Listed)</span>
           <span className="font-extrabold text-[#0f172a]">{fmt(r.dealAmount)}</span>
         </div>
+        {r.paymentStatus === 'success' && r.paymentAmount && Number(r.paymentAmount) > 0 && (
+          <div className="flex flex-wrap justify-between gap-2 py-0.5 border-b border-[#e2e8f0]/70">
+            <span className="text-[#64748b] font-semibold">Received Amount (Company Deal)</span>
+            <span className="font-extrabold text-emerald-700">{fmt(r.paymentAmount)}</span>
+          </div>
+        )}
         <div className="flex flex-wrap justify-between gap-2 py-0.5 border-b border-[#e2e8f0]/70">
           <span className="text-[#64748b] font-semibold">Estimated Daily Payout</span>
           <span className="font-extrabold text-[#059669]">{fmt(r.dailyAmount)}</span>
@@ -630,10 +636,10 @@ function PlanEntryCard({ r, token, onUpdate, isAdmin, employees = [], planLabel 
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-[#475569]">
-                    <span>Deal: <strong className="text-[#0b1e3f]">{fmt(stepItem.dealAmount)}</strong></span>
+                    <span>Plan Amt: <strong className="text-[#0b1e3f]">{fmt(stepItem.dealAmount)}</strong></span>
                     <span>Daily: <strong className="text-[#059669]">{fmt(stepItem.dailyAmount)}</strong></span>
                     {stepItem.upgradeDifferenceAmount > 0 && (
-                      <span className="text-[#1d4ed8]">Diff: {fmt(stepItem.upgradeDifferenceAmount)}</span>
+                      <span className="text-[#1d4ed8]">Upgrade Diff: {fmt(stepItem.upgradeDifferenceAmount)}</span>
                     )}
                   </div>
                 </div>
@@ -861,7 +867,7 @@ function ClientPlanGroupCard({ group, token, onUpdate, isAdmin, employees = [] }
           </div>
           <p className="text-xs text-[#64748b] font-medium mt-0.5 truncate">
             {group.clientMobile}
-            {group.activeDealTotal > 0 ? ` · Active Deal: ${fmt(group.activeDealTotal)} (${fmt(group.activeDailyTotal)}/day)` : ''}
+            {group.activeDealTotal > 0 ? ` · Active Plan: ${fmt(group.activeDealTotal)} (${fmt(group.activeDailyTotal)}/day)` : ''}
           </p>
           {/* Compact per-plan overview strip on collapsed card */}
           <div className="flex flex-wrap items-center gap-1.5 mt-1.5">

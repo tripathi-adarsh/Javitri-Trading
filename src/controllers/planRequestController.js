@@ -1647,9 +1647,9 @@ exports.getMonthlyReport = async (req, res, next) => {
     const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
 
     let totalActivePlans = 0
-    let totalActiveAmount = 0
+    let totalReceivedAmount = 0      // payment_amount of active paid plans
     let currentMonthPlans = 0
-    let currentMonthAmount = 0
+    let currentMonthReceivedAmount = 0
     let pendingPaymentPlans = 0
     let pendingPaymentAmount = 0
 
@@ -1661,12 +1661,13 @@ exports.getMonthlyReport = async (req, res, next) => {
       // Active (paid, not cancelled/superseded by an upgrade)
       if (r.payment_status === 'success' && r.status === 'active') {
         totalActivePlans++
-        totalActiveAmount += Number(r.deal_amount || 0)
+        // Use payment_amount (actual received) if available, else deal_amount
+        totalReceivedAmount += Number(r.payment_amount || r.deal_amount || 0)
       }
       // Current month new requests (any status)
       if (rowMonth === currentYearMonth) {
         currentMonthPlans++
-        currentMonthAmount += Number(r.deal_amount || 0)
+        currentMonthReceivedAmount += Number(r.payment_amount || r.deal_amount || 0)
       }
       // Pending payment
       if (r.payment_status === 'pending' && r.status !== 'cancelled') {
@@ -1698,8 +1699,10 @@ exports.getMonthlyReport = async (req, res, next) => {
           paidRequests: 0,
           pendingRequests: 0,
           cancelledRequests: 0,
-          totalDealAmount: 0,
-          paidDealAmount: 0,
+          totalDealAmount: 0,       // plan listed amount (sum of deal_amount)
+          totalReceivedAmount: 0,   // actual received (sum of payment_amount for paid)
+          paidDealAmount: 0,        // plan amount of paid rows
+          paidReceivedAmount: 0,    // actual received amount of paid rows
           pendingDealAmount: 0,
           entries: [],
         })
@@ -1715,6 +1718,9 @@ exports.getMonthlyReport = async (req, res, next) => {
       if (r.payment_status === 'success') {
         m.paidRequests++
         m.paidDealAmount += Number(r.deal_amount || 0)
+        // payment_amount = actual received; fallback to deal_amount if not set
+        m.paidReceivedAmount += Number(r.payment_amount || r.deal_amount || 0)
+        m.totalReceivedAmount += Number(r.payment_amount || r.deal_amount || 0)
       } else if (r.payment_status === 'pending' && r.status !== 'cancelled') {
         m.pendingRequests++
         m.pendingDealAmount += Number(r.deal_amount || 0)
@@ -1772,9 +1778,9 @@ exports.getMonthlyReport = async (req, res, next) => {
       data: {
         summary: {
           totalActivePlans,
-          totalActiveAmount,
+          totalReceivedAmount,
           currentMonthPlans,
-          currentMonthAmount,
+          currentMonthReceivedAmount,
           pendingPaymentPlans,
           pendingPaymentAmount,
         },
@@ -1783,6 +1789,111 @@ exports.getMonthlyReport = async (req, res, next) => {
         currentYearMonth,
       },
     })
+  } catch (err) {
+    next(err)
+  }
+}
+
+// ── Monthly Plan Report — PDF Download ───────────────────────────────────────
+// GET /api/v1/plan-requests/reports/monthly/pdf
+exports.getMonthlyReportPdf = async (req, res, next) => {
+  try {
+    const { year } = req.query
+    const { buildPlanMonthlyReportPdf } = require('../utils/planMonthlyReportPdf')
+
+    // Reuse the same data-building logic as getMonthlyReport
+    const all = await ClientPlanRequest.findAll({
+      attributes: [
+        'id', 'client_id', 'plan_slug', 'plan_name', 'deal_amount', 'daily_amount',
+        'payment_status', 'status', 'request_number',
+        'upgraded_from_request_id', 'upgraded_to_request_id', 'upgraded_at',
+        'upgrade_difference_amount', 'payment_amount', 'payable_amount_paise',
+        'gst_applied', 'gst_amount_paise', 'tax_type',
+        'transaction_id', 'payment_marked_at', 'created_at',
+        'assigned_employee_id',
+      ],
+      include: [
+        {
+          model: Client, as: 'client',
+          attributes: ['id', 'registration_id', 'full_name', 'mobile', 'email', 'referred_by_client_id'],
+        },
+        {
+          model: Employee, as: 'assignedEmployee',
+          attributes: ['id', 'employee_code'],
+          include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name'] }],
+        },
+      ],
+      order: [['created_at', 'DESC']],
+    })
+
+    const monthMap = new Map()
+
+    for (const r of all) {
+      if (!r.created_at) continue
+      const d = new Date(r.created_at)
+      const rowYear = d.getFullYear()
+      if (year && rowYear !== parseInt(year)) continue
+
+      const monthKey = `${rowYear}-${String(d.getMonth() + 1).padStart(2, '0')}`
+      if (!monthMap.has(monthKey)) {
+        monthMap.set(monthKey, {
+          month: monthKey,
+          year: rowYear,
+          monthLabel: d.toLocaleString('en-IN', { month: 'long', year: 'numeric' }),
+          entries: [],
+        })
+      }
+
+      const referredByClientId = r.client?.referred_by_client_id || null
+      const isUpgrade = Boolean(r.upgraded_from_request_id)
+
+      monthMap.get(monthKey).entries.push({
+        id:               r.id,
+        requestNumber:    r.request_number,
+        clientId:         r.client_id,
+        clientName:       r.client?.full_name || '—',
+        clientMobile:     r.client?.mobile || '—',
+        registrationId:   r.client?.registration_id || '—',
+        planName:         r.plan_name,
+        planSlug:         r.plan_slug,
+        dealAmount:       Number(r.deal_amount || 0),
+        dailyAmount:      Number(r.daily_amount || 0),
+        paymentStatus:    r.payment_status,
+        status:           r.status,
+        isUpgrade,
+        upgradeDiffAmount: Number(r.upgrade_difference_amount || 0),
+        paymentAmount:    Number(r.payment_amount || 0),
+        transactionId:    r.transaction_id || null,
+        paymentMarkedAt:  r.payment_marked_at || null,
+        gstApplied:       Boolean(r.gst_applied),
+        gstAmountPaise:   Number(r.gst_amount_paise || 0),
+        taxType:          r.tax_type || null,
+        assignedEmployeeName: r.assignedEmployee?.user
+          ? `${r.assignedEmployee.user.first_name} ${r.assignedEmployee.user.last_name}`
+          : null,
+        assignedEmployeeCode: r.assignedEmployee?.employee_code || null,
+        hasReferral:      Boolean(referredByClientId),
+        createdAt:        r.created_at,
+      })
+    }
+
+    const months = [...monthMap.values()].sort((a, b) => b.month.localeCompare(a.month))
+
+    const generatedBy = req.user
+      ? `${req.user.first_name || ''} ${req.user.last_name || ''}`.trim() || req.user.email || ''
+      : ''
+
+    const pdfBuffer = await buildPlanMonthlyReportPdf({
+      months,
+      filterYear: year || '',
+      generatedBy,
+    })
+
+    const fileName = `Plan-Received-Ledger${year ? `-${year}` : ''}.pdf`
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`)
+    res.setHeader('Content-Length', pdfBuffer.length)
+    res.end(pdfBuffer)
   } catch (err) {
     next(err)
   }

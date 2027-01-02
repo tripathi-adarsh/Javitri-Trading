@@ -82,12 +82,15 @@ function MonthBlock({ month, defaultOpen = false }) {
 
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <div className="text-right">
-            <div className="text-xs text-[#64748b] font-semibold">Total Amount</div>
+            <div className="text-xs text-[#64748b] font-semibold">Plan Amount Total</div>
             <div className="text-sm font-black text-[#0b1e3f]">{fmt(month.totalDealAmount)}</div>
+            {month.totalReceivedAmount > 0 && (
+              <div className="text-xs font-bold text-emerald-700">Received: {fmt(month.totalReceivedAmount)}</div>
+            )}
           </div>
           <div className="flex flex-wrap gap-1.5 items-center">
             {month.paidRequests > 0 && (
-              <Badge color="emerald">{month.paidRequests} Paid · {fmt(month.paidDealAmount)}</Badge>
+              <Badge color="emerald">{month.paidRequests} Paid · {fmt(month.paidReceivedAmount || month.paidDealAmount)}</Badge>
             )}
             {month.pendingRequests > 0 && (
               <Badge color="amber">{month.pendingRequests} Pending · {fmt(month.pendingDealAmount)}</Badge>
@@ -122,7 +125,8 @@ function MonthBlock({ month, defaultOpen = false }) {
                 <th className="px-3 py-2.5 text-left font-bold text-[#64748b] whitespace-nowrap">Req #</th>
                 <th className="px-3 py-2.5 text-left font-bold text-[#64748b] whitespace-nowrap">Client</th>
                 <th className="px-3 py-2.5 text-left font-bold text-[#64748b] whitespace-nowrap">Plan</th>
-                <th className="px-3 py-2.5 text-right font-bold text-[#64748b] whitespace-nowrap">Deal Amt</th>
+                <th className="px-3 py-2.5 text-right font-bold text-[#64748b] whitespace-nowrap">Plan Amt</th>
+                <th className="px-3 py-2.5 text-right font-bold text-[#64748b] whitespace-nowrap">Received Amt</th>
                 <th className="px-3 py-2.5 text-left font-bold text-[#64748b] whitespace-nowrap">Type</th>
                 <th className="px-3 py-2.5 text-left font-bold text-[#64748b] whitespace-nowrap">Payment</th>
                 <th className="px-3 py-2.5 text-left font-bold text-[#64748b] whitespace-nowrap">Status</th>
@@ -153,10 +157,23 @@ function MonthBlock({ month, defaultOpen = false }) {
                       <div className="text-[10px] text-violet-600 font-bold">+{fmt(e.upgradeDiffAmount)} diff</div>
                     )}
                   </td>
-                  <td className="px-3 py-2 text-right font-bold text-[#0f172a] whitespace-nowrap">
+                  {/* Plan Amount = listed price on website */}
+                  <td className="px-3 py-2 text-right font-bold text-[#64748b] whitespace-nowrap">
                     {fmt(e.dealAmount)}
-                    {e.gstApplied && e.gstAmountPaise > 0 && (
-                      <div className="text-[10px] text-amber-600 font-semibold">+{fmt(e.gstAmountPaise)} GST</div>
+                  </td>
+                  {/* Received Amount = actual company deal amount (payment_amount if paid, else pending) */}
+                  <td className="px-3 py-2 text-right whitespace-nowrap">
+                    {e.paymentStatus === 'success' && e.paymentAmount > 0 ? (
+                      <div>
+                        <div className="font-extrabold text-emerald-700">{fmt(e.paymentAmount)}</div>
+                        {e.gstApplied && e.gstAmountPaise > 0 && (
+                          <div className="text-[10px] text-amber-600 font-semibold">incl. {fmt(e.gstAmountPaise)} GST</div>
+                        )}
+                      </div>
+                    ) : e.paymentStatus === 'pending' ? (
+                      <span className="text-amber-600 font-bold text-[10px]">Pending</span>
+                    ) : (
+                      <span className="text-red-500 font-bold text-[10px]">—</span>
                     )}
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap">
@@ -214,8 +231,8 @@ function downloadCSV(months, filterYear) {
   const rows = []
   const headers = [
     'Month', 'Date', 'Request #', 'Client Name', 'Registration ID', 'Mobile',
-    'Plan Name', 'Plan Slug', 'Deal Amount (INR)', 'Daily Amount (INR)',
-    'Type', 'Payment Status', 'Status', 'Payment Amount (INR)', 'GST Amount (INR)',
+    'Plan Name', 'Plan Slug', 'Plan Amount (INR)', 'Received Amount (INR)', 'Daily Amount (INR)',
+    'Type', 'Payment Status', 'Status', 'GST Amount (INR)',
     'Tax Type', 'UTR / Txn ID', 'Payment Confirmed At', 'Employee', 'Employee Code',
     'Referral', 'Submitted At'
   ]
@@ -233,11 +250,11 @@ function downloadCSV(months, filterYear) {
         `"${(e.planName || '').replace(/"/g, '""')}"`,
         e.planSlug,
         (Number(e.dealAmount || 0) / 100).toFixed(2),
+        e.paymentStatus === 'success' && e.paymentAmount > 0 ? (Number(e.paymentAmount) / 100).toFixed(2) : '',
         (Number(e.dailyAmount || 0) / 100).toFixed(2),
         e.isUpgrade ? 'Upgrade' : 'New',
         e.paymentStatus,
         e.status,
-        (Number(e.paymentAmount || 0) / 100).toFixed(2),
         (Number(e.gstAmountPaise || 0) / 100).toFixed(2),
         e.taxType || '',
         `"${(e.transactionId || '').replace(/"/g, '""')}"`,
@@ -329,15 +346,18 @@ export default function PlanMonthlyReportPage() {
             </div>
           )}
 
-          {/* Download CSV */}
+          {/* Download PDF */}
           {months.length > 0 && (
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => downloadCSV(months, filterYear)}
+              onClick={() => {
+                const qs = filterYear ? `year=${filterYear}` : ''
+                window.open(api.admin.planRequests.monthlyReportPdfUrl(token, qs), '_blank')
+              }}
             >
               <Download className="h-3.5 w-3.5 mr-1.5" />
-              Download CSV
+              Download PDF
             </Button>
           )}
 
@@ -356,24 +376,24 @@ export default function PlanMonthlyReportPage() {
             icon={CheckCircle2}
             iconColor="text-emerald-600"
             bgColor="bg-emerald-50"
-            label="Active Plans (All Time)"
+            label="Total Received (Active Plans)"
             count={summary.totalActivePlans ?? 0}
-            amount={summary.totalActiveAmount ?? 0}
+            amount={summary.totalReceivedAmount ?? 0}
           />
           <SummaryCard
             icon={Calendar}
             iconColor="text-blue-600"
             bgColor="bg-blue-50"
-            label="This Month's Plans"
+            label="This Month Received"
             count={summary.currentMonthPlans ?? 0}
-            amount={summary.currentMonthAmount ?? 0}
+            amount={summary.currentMonthReceivedAmount ?? 0}
             badge="Current"
           />
           <SummaryCard
             icon={Clock}
             iconColor="text-amber-600"
             bgColor="bg-amber-50"
-            label="Pending Payment"
+            label="Pending Payment (Plan Amt)"
             count={summary.pendingPaymentPlans ?? 0}
             amount={summary.pendingPaymentAmount ?? 0}
             badge="Action needed"
@@ -413,7 +433,10 @@ export default function PlanMonthlyReportPage() {
             <span>·</span>
             <span>{months.reduce((s, m) => s + m.totalRequests, 0)} total requests</span>
             <span>·</span>
-            <span className="text-emerald-700">{months.reduce((s, m) => s + m.paidRequests, 0)} paid</span>
+            <span className="text-emerald-700 font-bold">
+              {months.reduce((s, m) => s + m.paidRequests, 0)} paid ·{' '}
+              {fmt(months.reduce((s, m) => s + (m.paidReceivedAmount || m.paidDealAmount || 0), 0))} received
+            </span>
             <span>·</span>
             <span className="text-amber-700">{months.reduce((s, m) => s + m.pendingRequests, 0)} pending</span>
             <span>·</span>

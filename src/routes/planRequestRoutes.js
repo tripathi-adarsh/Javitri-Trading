@@ -46,6 +46,9 @@ router.get('/reports/payouts/pdf', authenticate, requireEmployee, ctrl.downloadP
 // GET /api/v1/plan-requests/reports/monthly — admin/employee (month-wise plan report)
 router.get('/reports/monthly', authenticate, requireEmployee, ctrl.getMonthlyReport)
 
+// GET /api/v1/plan-requests/reports/monthly/pdf — admin (PDF ledger, paid plans only)
+router.get('/reports/monthly/pdf', authenticate, requireEmployee, ctrl.getMonthlyReportPdf)
+
 // GET /api/v1/plan-requests/:id — employee/admin
 router.get('/:id', authenticate, requireEmployee, [
   param('id').isUUID(),

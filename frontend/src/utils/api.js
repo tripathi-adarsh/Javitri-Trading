@@ -224,6 +224,8 @@ export const api = {
       payoutReportPdfUrl: (token, qs = '') =>
         `${BASE}/plan-requests/reports/payouts/pdf?${qs ? `${qs}&` : ''}token=${encodeURIComponent(token || '')}`,
       monthlyReport: (token, qs = '') => request(`/plan-requests/reports/monthly?${qs}`, { headers: authHeader(token) }),
+      monthlyReportPdfUrl: (token, qs = '') =>
+        `${BASE}/plan-requests/reports/monthly/pdf?${qs ? `${qs}&` : ''}token=${encodeURIComponent(token || '')}`,
     },
 
     legal: {
