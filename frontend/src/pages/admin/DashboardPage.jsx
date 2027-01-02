@@ -5,6 +5,24 @@ import { useTrading } from '../../context/TradingContext.jsx'
 
 const money = paise => '₹' + (Number(paise || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })
 
+function fmtDate(iso) {
+  if (!iso) return '—'
+  try {
+    return new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', {
+      day: '2-digit', month: 'short', year: 'numeric',
+    })
+  } catch { return iso }
+}
+
+function DateRow({ label, value, color = 'text-slate-700' }) {
+  return (
+    <div>
+      <p className="text-[10px] font-bold text-slate-400 uppercase">{label}</p>
+      <p className={`font-bold text-xs ${color}`}>{fmtDate(value)}</p>
+    </div>
+  )
+}
+
 const cards = [
   ['Overall Investment Received', 'investmentPaise', Wallet,   true],
   ['Overall Payout (Returns)',    'returnPaise',     TrendingUp, true],
@@ -278,11 +296,28 @@ export default function DashboardPage() {
                       <p className="text-xs text-slate-400 font-semibold">No paid plans.</p>
                     ) : (
                       report.plans.map(plan => (
-                        <div key={plan.id} className="rounded-xl border border-slate-200 bg-[#f8fafc] p-3 text-xs text-slate-700 space-y-1.5">
-                          <p className="font-black text-slate-900 text-sm">
-                            {plan.name}
-                            <span className="ml-2 font-bold text-slate-500">({money(plan.amountPaise)})</span>
-                            <span className={`ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        <div key={plan.id} className="rounded-xl border border-slate-200 bg-[#f8fafc] p-3 text-xs space-y-2">
+                          {/* Plan header */}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-black text-sm text-[#0b1e3f]">{plan.name}</span>
+                              {plan.requestNumber && (
+                                <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                                  {plan.requestNumber}
+                                </span>
+                              )}
+                              {plan.upgradedFromId && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 border border-violet-200">
+                                  ↑ Upgraded Plan
+                                </span>
+                              )}
+                              {plan.upgradedToId && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                                  → Upgraded Away
+                                </span>
+                              )}
+                            </div>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                               plan.status === 'active'
                                 ? 'bg-emerald-100 text-emerald-700'
                                 : plan.status === 'completed'
@@ -291,12 +326,33 @@ export default function DashboardPage() {
                             }`}>
                               {plan.status}
                             </span>
-                          </p>
-                          <div className="grid sm:grid-cols-2 gap-1 text-slate-600">
-                            <span><strong className="text-slate-700">Received:</strong> {money(plan.investedPaise)}</span>
-                            <span><strong className="text-slate-700">Daily Return:</strong> {money(plan.dailyPaise)}</span>
-                            <span><strong className="text-slate-700">Activated:</strong> {plan.activationDate || '—'}</span>
-                            <span><strong className="text-slate-700">Expires:</strong> {plan.deactivationDate || '—'}</span>
+                          </div>
+
+                          {/* Amounts row */}
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            <div className="bg-white rounded-lg border border-slate-200 px-2.5 py-1.5">
+                              <p className="text-[10px] font-bold text-slate-400 uppercase">Plan Amount</p>
+                              <p className="font-black text-slate-800 text-xs">{money(plan.amountPaise)}</p>
+                            </div>
+                            <div className="bg-white rounded-lg border border-slate-200 px-2.5 py-1.5">
+                              <p className="text-[10px] font-bold text-slate-400 uppercase">Received</p>
+                              <p className="font-black text-emerald-700 text-xs">{money(plan.investedPaise)}</p>
+                            </div>
+                            <div className="bg-white rounded-lg border border-slate-200 px-2.5 py-1.5">
+                              <p className="text-[10px] font-bold text-slate-400 uppercase">Daily Return</p>
+                              <p className="font-black text-blue-700 text-xs">{money(plan.dailyPaise)}</p>
+                            </div>
+                          </div>
+
+                          {/* Dates grid */}
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1.5 pt-1 border-t border-slate-200">
+                            <DateRow label="Plan Submitted" value={plan.submittedDate} />
+                            <DateRow label="Payment Confirmed" value={plan.paymentDate} color="text-emerald-700" />
+                            <DateRow label="Plan Activated" value={plan.activationDate} color="text-blue-700" />
+                            <DateRow label="Plan Expires" value={plan.deactivationDate} color={plan.status === 'completed' ? 'text-slate-400' : 'text-amber-700'} />
+                            {plan.upgradedAt && (
+                              <DateRow label="Upgraded On" value={plan.upgradedAt} color="text-violet-700" />
+                            )}
                           </div>
                         </div>
                       ))

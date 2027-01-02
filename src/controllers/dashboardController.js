@@ -1,6 +1,6 @@
 'use strict'
 const { Op, fn, col } = require('sequelize')
-const { Client, ClientKYC, ClientPlanRequest, WalletTransaction, Plan, PaymentRequest, Employee } = require('../models')
+const { Client, ClientKYC, ClientPlanRequest, WalletTransaction, Plan, PaymentRequest, Employee, DailyPayout } = require('../models')
 const { getPlanWindow, buildPlanWindowContext, toISTDateISO } = require('../utils/walletService')
 const { writeOverallReportPdf } = require('../utils/clientReportPdf')
 
@@ -18,7 +18,7 @@ function investment(plan) {
 const planFields = [
   'id', 'client_id', 'plan_name', 'plan_slug', 'deal_amount', 'daily_amount',
   'payment_status', 'status', 'payment_marked_at', 'created_at', 'updated_at',
-  'wallet_start_date', 'wallet_end_date', 'upgraded_at',
+  'wallet_start_date', 'wallet_end_date', 'upgraded_at', 'request_number',
   'upgraded_from_request_id', 'upgraded_to_request_id', 'upgrade_difference_amount',
   'payment_amount',
 ]
@@ -28,30 +28,63 @@ exports.summary = async (_req, res, next) => {
     const today = toISTDateISO(new Date())
     const start = new Date(today + 'T00:00:00+05:30')
     const inDay = { [Op.gte]: start, [Op.lt]: new Date(start.getTime() + 86400000) }
-    const [plans, returns, activeClients, totalPlans, totalPaymentRequests, totalEmployees,
-      todayPlans, todayReturns, todayClients, todayPlanCount, todayRequests, todayEmployees] = await Promise.all([
-      ClientPlanRequest.findAll({ where: { payment_status: 'success' }, attributes: ['deal_amount', 'payment_amount', 'status', 'payment_status', 'upgraded_from_request_id', 'upgraded_to_request_id', 'upgrade_difference_amount'], raw: true }),
-      WalletTransaction.sum('amount_paise', { where: { transaction_type: 'credit', source: 'daily_payout' } }),
+
+    const [
+      plans, activeClients, totalPlans, totalPaymentRequests, totalEmployees,
+      todayPlans, todayClients, todayPlanCount, todayRequests, todayEmployees,
+      // Overall payout = DailyPayout total + paid PaymentRequests total
+      dailyPayoutTotal, paidPaymentRequestTotal,
+      // Today's payout
+      todayDailyPayout, todayPaidPaymentRequest,
+    ] = await Promise.all([
+      ClientPlanRequest.findAll({
+        where: { payment_status: 'success' },
+        attributes: ['deal_amount', 'payment_amount', 'status', 'payment_status', 'upgraded_from_request_id', 'upgraded_to_request_id', 'upgrade_difference_amount'],
+        raw: true,
+      }),
       Client.count({ where: { status: 'active' } }),
       Plan.count(),
       PaymentRequest.count(),
       Employee.count(),
-      ClientPlanRequest.findAll({ where: { payment_status: 'success', payment_marked_at: inDay }, attributes: ['deal_amount', 'payment_amount', 'status', 'payment_status', 'upgraded_from_request_id', 'upgraded_to_request_id', 'upgrade_difference_amount'], raw: true }),
-      WalletTransaction.sum('amount_paise', { where: { transaction_type: 'credit', source: 'daily_payout', credit_date: today } }),
+      ClientPlanRequest.findAll({
+        where: { payment_status: 'success', payment_marked_at: inDay },
+        attributes: ['deal_amount', 'payment_amount', 'status', 'payment_status', 'upgraded_from_request_id', 'upgraded_to_request_id', 'upgrade_difference_amount'],
+        raw: true,
+      }),
       Client.count({ where: { status: 'active', created_at: inDay } }),
       Plan.count({ where: { created_at: inDay } }),
       PaymentRequest.count({ where: { created_at: inDay } }),
       Employee.count({ where: { created_at: inDay } }),
+      // All-time DailyPayout sum
+      DailyPayout.sum('amount'),
+      // All-time paid PaymentRequest sum
+      PaymentRequest.sum('approved_amount_paise', { where: { status: 'paid', request_type: 'payout_request' } }),
+      // Today's DailyPayout sum
+      DailyPayout.sum('amount', { where: { payout_date: today } }),
+      // Today's paid PaymentRequests
+      PaymentRequest.sum('approved_amount_paise', {
+        where: { status: 'paid', request_type: 'payout_request', payout_date: today },
+      }),
     ])
-    res.json({ success: true, data: {
-      investmentPaise: plans.reduce((sum, p) => sum + investment(p), 0),
-      returnPaise: number(returns), activeClients, totalPlans, totalPaymentRequests, totalEmployees,
-      today: {
-        date: today, investmentPaise: todayPlans.reduce((sum, p) => sum + investment(p), 0),
-        returnPaise: number(todayReturns), activeClients: todayClients, totalPlans: todayPlanCount,
-        totalPaymentRequests: todayRequests, totalEmployees: todayEmployees,
+
+    const totalReturnPaise = number(dailyPayoutTotal) + number(paidPaymentRequestTotal)
+    const todayReturnPaise = number(todayDailyPayout) + number(todayPaidPaymentRequest)
+
+    res.json({
+      success: true,
+      data: {
+        investmentPaise: plans.reduce((sum, p) => sum + investment(p), 0),
+        returnPaise: totalReturnPaise,
+        activeClients, totalPlans, totalPaymentRequests, totalEmployees,
+        today: {
+          date: today,
+          investmentPaise: todayPlans.reduce((sum, p) => sum + investment(p), 0),
+          returnPaise: todayReturnPaise,
+          activeClients: todayClients, totalPlans: todayPlanCount,
+          totalPaymentRequests: todayRequests, totalEmployees: todayEmployees,
+        },
       },
-    } })
+    })
   } catch (error) { next(error) }
 }
 
@@ -74,8 +107,17 @@ async function buildReports(clientRows) {
       return {
         id: p.id, name: p.plan_name, amountPaise: number(p.deal_amount),
         investedPaise: investment(p), dailyPaise: number(p.daily_amount), status: p.status,
-        activationDate: window?.planActivationDateISO || null,
+        activationDate:   window?.planActivationDateISO || null,
         deactivationDate: p.wallet_end_date || window?.expiresDateISO || null,
+        // New fields
+        submittedDate:    p.created_at ? new Date(p.created_at).toISOString().slice(0, 10) : null,
+        paymentDate:      p.payment_marked_at ? new Date(p.payment_marked_at).toISOString().slice(0, 10) : null,
+        upgradedAt:       p.upgraded_at ? new Date(p.upgraded_at).toISOString().slice(0, 10) : null,
+        upgradedFromId:   p.upgraded_from_request_id || null,
+        upgradedToId:     p.upgraded_to_request_id || null,
+        requestNumber:    p.request_number || null,
+        planSlug:         p.plan_slug || null,
+        payableAmountPaise: investment(p),
       }
     })
     return {
