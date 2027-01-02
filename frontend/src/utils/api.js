@@ -223,6 +223,7 @@ export const api = {
       payoutReport: (token, qs = '')    => request(`/plan-requests/reports/payouts?${qs}`, { headers: authHeader(token) }),
       payoutReportPdfUrl: (token, qs = '') =>
         `${BASE}/plan-requests/reports/payouts/pdf?${qs ? `${qs}&` : ''}token=${encodeURIComponent(token || '')}`,
+      monthlyReport: (token, qs = '') => request(`/plan-requests/reports/monthly?${qs}`, { headers: authHeader(token) }),
     },
 
     legal: {

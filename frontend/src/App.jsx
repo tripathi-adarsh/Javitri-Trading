@@ -48,6 +48,7 @@ import CareersPage           from './pages/admin/CareersPage.jsx'
 import IncentivesPage        from './pages/admin/IncentivesPage.jsx'
 import OffersPage            from './pages/admin/OffersPage.jsx'
 import EmployeePortalPage    from './pages/admin/EmployeePortalPage.jsx'
+import PlanMonthlyReportPage from './pages/admin/PlanMonthlyReportPage.jsx'
 
 // ── Guards & stubs ────────────────────────────────────────────────────────────
 function AuthLoadingScreen() {
@@ -129,6 +130,7 @@ function AppRoutes() {
               <Route path="employees"          element={<EmployeesPage />} />
               <Route path="clients"            element={<ClientsPage />} />
               <Route path="plan-requests"      element={<PlanRequestsPage />} />
+              <Route path="plan-monthly-report" element={<PlanMonthlyReportPage />} />
               <Route path="payment-requests"   element={<PaymentRequestsPage />} />
               <Route path="payout-reports"     element={<PayoutReportsPage />} />
               <Route path="invoices"           element={<AdminRoute allowedRoles={['admin', 'super_admin']}><InvoicesPage /></AdminRoute>} />

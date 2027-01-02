@@ -1610,3 +1610,180 @@ exports.downloadPayoutLedgerPdf = async (req, res, next) => {
     next(err)
   }
 }
+
+// ── Monthly Plan Report ───────────────────────────────────────────────────────
+// GET /api/v1/plan-requests/reports/monthly
+// Returns overall summary cards + month-wise breakdown of plan requests
+exports.getMonthlyReport = async (req, res, next) => {
+  try {
+    const { year } = req.query
+    // Fetch ALL plan requests (no upgrade-chain filtering — we want full history)
+    const all = await ClientPlanRequest.findAll({
+      attributes: [
+        'id', 'client_id', 'plan_slug', 'plan_name', 'deal_amount', 'daily_amount',
+        'payment_status', 'status', 'request_number',
+        'upgraded_from_request_id', 'upgraded_to_request_id', 'upgraded_at',
+        'upgrade_difference_amount', 'payment_amount', 'payable_amount_paise',
+        'gst_applied', 'gst_amount_paise', 'tax_type',
+        'transaction_id', 'payment_marked_at', 'created_at',
+        'assigned_employee_id',
+      ],
+      include: [
+        {
+          model: Client, as: 'client',
+          attributes: ['id', 'registration_id', 'full_name', 'mobile', 'email', 'referred_by_client_id'],
+        },
+        {
+          model: Employee, as: 'assignedEmployee',
+          attributes: ['id', 'employee_code'],
+          include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name'] }],
+        },
+      ],
+      order: [['created_at', 'DESC']],
+    })
+
+    // ── Overall summary stats ─────────────────────────────────────────────────
+    const now = new Date()
+    const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+
+    let totalActivePlans = 0
+    let totalActiveAmount = 0
+    let currentMonthPlans = 0
+    let currentMonthAmount = 0
+    let pendingPaymentPlans = 0
+    let pendingPaymentAmount = 0
+
+    for (const r of all) {
+      const rowMonth = r.created_at
+        ? `${new Date(r.created_at).getFullYear()}-${String(new Date(r.created_at).getMonth() + 1).padStart(2, '0')}`
+        : null
+
+      // Active (paid, not cancelled/superseded by an upgrade)
+      if (r.payment_status === 'success' && r.status === 'active') {
+        totalActivePlans++
+        totalActiveAmount += Number(r.deal_amount || 0)
+      }
+      // Current month new requests (any status)
+      if (rowMonth === currentYearMonth) {
+        currentMonthPlans++
+        currentMonthAmount += Number(r.deal_amount || 0)
+      }
+      // Pending payment
+      if (r.payment_status === 'pending' && r.status !== 'cancelled') {
+        pendingPaymentPlans++
+        pendingPaymentAmount += Number(r.deal_amount || 0)
+      }
+    }
+
+    // ── Build per-month rows ──────────────────────────────────────────────────
+    const monthMap = new Map() // key: "YYYY-MM"
+
+    for (const r of all) {
+      if (!r.created_at) continue
+      const d = new Date(r.created_at)
+      const rowYear = d.getFullYear()
+
+      // Filter by year if query param provided
+      if (year && rowYear !== parseInt(year)) continue
+
+      const monthKey = `${rowYear}-${String(d.getMonth() + 1).padStart(2, '0')}`
+      if (!monthMap.has(monthKey)) {
+        monthMap.set(monthKey, {
+          month: monthKey,
+          year: rowYear,
+          monthLabel: d.toLocaleString('en-IN', { month: 'long', year: 'numeric' }),
+          totalRequests: 0,
+          newRequests: 0,
+          upgradedRequests: 0,
+          paidRequests: 0,
+          pendingRequests: 0,
+          cancelledRequests: 0,
+          totalDealAmount: 0,
+          paidDealAmount: 0,
+          pendingDealAmount: 0,
+          entries: [],
+        })
+      }
+
+      const m = monthMap.get(monthKey)
+      m.totalRequests++
+
+      const isUpgrade = Boolean(r.upgraded_from_request_id)
+      if (isUpgrade) m.upgradedRequests++
+      else m.newRequests++
+
+      if (r.payment_status === 'success') {
+        m.paidRequests++
+        m.paidDealAmount += Number(r.deal_amount || 0)
+      } else if (r.payment_status === 'pending' && r.status !== 'cancelled') {
+        m.pendingRequests++
+        m.pendingDealAmount += Number(r.deal_amount || 0)
+      } else if (r.status === 'cancelled' || r.payment_status === 'failed') {
+        m.cancelledRequests++
+      }
+      m.totalDealAmount += Number(r.deal_amount || 0)
+
+      // Referral info (client's referred_by_client_id)
+      const referredByClientId = r.client?.referred_by_client_id || null
+
+      m.entries.push({
+        id:               r.id,
+        requestNumber:    r.request_number,
+        clientId:         r.client_id,
+        clientName:       r.client?.full_name || '—',
+        clientMobile:     r.client?.mobile || '—',
+        registrationId:   r.client?.registration_id || '—',
+        planName:         r.plan_name,
+        planSlug:         r.plan_slug,
+        dealAmount:       Number(r.deal_amount || 0),
+        dailyAmount:      Number(r.daily_amount || 0),
+        paymentStatus:    r.payment_status,
+        status:           r.status,
+        isUpgrade:        isUpgrade,
+        upgradedFromId:   r.upgraded_from_request_id || null,
+        upgradedToId:     r.upgraded_to_request_id || null,
+        upgradedAt:       r.upgraded_at || null,
+        upgradeDiffAmount: Number(r.upgrade_difference_amount || 0),
+        paymentAmount:    Number(r.payment_amount || 0),
+        transactionId:    r.transaction_id || null,
+        paymentMarkedAt:  r.payment_marked_at || null,
+        gstApplied:       Boolean(r.gst_applied),
+        gstAmountPaise:   Number(r.gst_amount_paise || 0),
+        taxType:          r.tax_type || null,
+        assignedEmployeeId:   r.assigned_employee_id || null,
+        assignedEmployeeCode: r.assignedEmployee?.employee_code || null,
+        assignedEmployeeName: r.assignedEmployee?.user
+          ? `${r.assignedEmployee.user.first_name} ${r.assignedEmployee.user.last_name}`
+          : null,
+        hasReferral:      Boolean(referredByClientId),
+        referredByClientId,
+        createdAt:        r.created_at,
+      })
+    }
+
+    // Sort months descending
+    const months = [...monthMap.values()].sort((a, b) => b.month.localeCompare(a.month))
+
+    // Available years for filter dropdown
+    const availableYears = [...new Set(all.map(r => r.created_at ? new Date(r.created_at).getFullYear() : null).filter(Boolean))].sort((a, b) => b - a)
+
+    res.json({
+      success: true,
+      data: {
+        summary: {
+          totalActivePlans,
+          totalActiveAmount,
+          currentMonthPlans,
+          currentMonthAmount,
+          pendingPaymentPlans,
+          pendingPaymentAmount,
+        },
+        months,
+        availableYears,
+        currentYearMonth,
+      },
+    })
+  } catch (err) {
+    next(err)
+  }
+}
