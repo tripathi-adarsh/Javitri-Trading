@@ -6,8 +6,11 @@ const { writeOverallReportPdf } = require('../utils/clientReportPdf')
 
 const number = value => Number(value || 0)
 // An upgrade collects only the difference from the previous plan.
+// Use payment_amount (actual received) if set, otherwise fall back to deal amounts.
 function investment(plan) {
   if (plan.payment_status !== 'success' || (plan.status === 'cancelled' && !plan.upgraded_to_request_id)) return 0
+  // payment_amount is the actual amount received from the client
+  if (plan.payment_amount && Number(plan.payment_amount) > 0) return number(plan.payment_amount)
   return plan.upgraded_from_request_id
     ? number(plan.upgrade_difference_amount)
     : number(plan.deal_amount)
@@ -17,6 +20,7 @@ const planFields = [
   'payment_status', 'status', 'payment_marked_at', 'created_at', 'updated_at',
   'wallet_start_date', 'wallet_end_date', 'upgraded_at',
   'upgraded_from_request_id', 'upgraded_to_request_id', 'upgrade_difference_amount',
+  'payment_amount',
 ]
 
 exports.summary = async (_req, res, next) => {
@@ -26,13 +30,13 @@ exports.summary = async (_req, res, next) => {
     const inDay = { [Op.gte]: start, [Op.lt]: new Date(start.getTime() + 86400000) }
     const [plans, returns, activeClients, totalPlans, totalPaymentRequests, totalEmployees,
       todayPlans, todayReturns, todayClients, todayPlanCount, todayRequests, todayEmployees] = await Promise.all([
-      ClientPlanRequest.findAll({ where: { payment_status: 'success' }, attributes: ['deal_amount', 'status', 'payment_status', 'upgraded_from_request_id', 'upgraded_to_request_id', 'upgrade_difference_amount'], raw: true }),
+      ClientPlanRequest.findAll({ where: { payment_status: 'success' }, attributes: ['deal_amount', 'payment_amount', 'status', 'payment_status', 'upgraded_from_request_id', 'upgraded_to_request_id', 'upgrade_difference_amount'], raw: true }),
       WalletTransaction.sum('amount_paise', { where: { transaction_type: 'credit', source: 'daily_payout' } }),
       Client.count({ where: { status: 'active' } }),
       Plan.count(),
       PaymentRequest.count(),
       Employee.count(),
-      ClientPlanRequest.findAll({ where: { payment_status: 'success', payment_marked_at: inDay }, attributes: ['deal_amount', 'status', 'payment_status', 'upgraded_from_request_id', 'upgraded_to_request_id', 'upgrade_difference_amount'], raw: true }),
+      ClientPlanRequest.findAll({ where: { payment_status: 'success', payment_marked_at: inDay }, attributes: ['deal_amount', 'payment_amount', 'status', 'payment_status', 'upgraded_from_request_id', 'upgraded_to_request_id', 'upgrade_difference_amount'], raw: true }),
       WalletTransaction.sum('amount_paise', { where: { transaction_type: 'credit', source: 'daily_payout', credit_date: today } }),
       Client.count({ where: { status: 'active', created_at: inDay } }),
       Plan.count({ where: { created_at: inDay } }),

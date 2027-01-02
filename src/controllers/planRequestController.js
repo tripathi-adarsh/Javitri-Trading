@@ -1616,8 +1616,8 @@ exports.downloadPayoutLedgerPdf = async (req, res, next) => {
 // Returns overall summary cards + month-wise breakdown of plan requests
 exports.getMonthlyReport = async (req, res, next) => {
   try {
-    const { year } = req.query
-    // Fetch ALL plan requests (no upgrade-chain filtering — we want full history)
+    const { year, month } = req.query   // month = "01".."12" optional
+    // Fetch ALL plan requests
     const all = await ClientPlanRequest.findAll({
       attributes: [
         'id', 'client_id', 'plan_slug', 'plan_name', 'deal_amount', 'daily_amount',
@@ -1642,52 +1642,52 @@ exports.getMonthlyReport = async (req, res, next) => {
       order: [['created_at', 'DESC']],
     })
 
-    // ── Overall summary stats ─────────────────────────────────────────────────
+    // ── Summary stats: computed from ALL records regardless of year/month filter ─
     const now = new Date()
     const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
 
-    let totalActivePlans = 0
-    let totalReceivedAmount = 0      // payment_amount of active paid plans
+    let totalPaidPlans = 0
+    let totalReceivedAmount = 0
     let currentMonthPlans = 0
     let currentMonthReceivedAmount = 0
     let pendingPaymentPlans = 0
     let pendingPaymentAmount = 0
 
     for (const r of all) {
-      const rowMonth = r.created_at
+      const rowYM = r.created_at
         ? `${new Date(r.created_at).getFullYear()}-${String(new Date(r.created_at).getMonth() + 1).padStart(2, '0')}`
         : null
 
-      // Active (paid, not cancelled/superseded by an upgrade)
-      if (r.payment_status === 'success' && r.status === 'active') {
-        totalActivePlans++
-        // Use payment_amount (actual received) if available, else deal_amount
+      // All paid (success + not cancelled) — includes active AND completed (upgraded)
+      if (r.payment_status === 'success' && r.status !== 'cancelled') {
+        totalPaidPlans++
         totalReceivedAmount += Number(r.payment_amount || r.deal_amount || 0)
       }
-      // Current month new requests (any status)
-      if (rowMonth === currentYearMonth) {
+      // Current calendar month — success only
+      if (rowYM === currentYearMonth && r.payment_status === 'success' && r.status !== 'cancelled') {
         currentMonthPlans++
         currentMonthReceivedAmount += Number(r.payment_amount || r.deal_amount || 0)
       }
-      // Pending payment
+      // Pending
       if (r.payment_status === 'pending' && r.status !== 'cancelled') {
         pendingPaymentPlans++
         pendingPaymentAmount += Number(r.deal_amount || 0)
       }
     }
 
-    // ── Build per-month rows ──────────────────────────────────────────────────
-    const monthMap = new Map() // key: "YYYY-MM"
+    // ── Build per-month rows (year + month filter applied here) ──────────────
+    const monthMap = new Map()
 
     for (const r of all) {
       if (!r.created_at) continue
       const d = new Date(r.created_at)
-      const rowYear = d.getFullYear()
+      const rowYear  = d.getFullYear()
+      const rowMonth = d.getMonth() + 1  // 1-based
 
-      // Filter by year if query param provided
-      if (year && rowYear !== parseInt(year)) continue
+      if (year  && rowYear  !== parseInt(year))  continue
+      if (month && rowMonth !== parseInt(month)) continue
 
-      const monthKey = `${rowYear}-${String(d.getMonth() + 1).padStart(2, '0')}`
+      const monthKey = `${rowYear}-${String(rowMonth).padStart(2, '0')}`
       if (!monthMap.has(monthKey)) {
         monthMap.set(monthKey, {
           month: monthKey,
@@ -1699,10 +1699,10 @@ exports.getMonthlyReport = async (req, res, next) => {
           paidRequests: 0,
           pendingRequests: 0,
           cancelledRequests: 0,
-          totalDealAmount: 0,       // plan listed amount (sum of deal_amount)
-          totalReceivedAmount: 0,   // actual received (sum of payment_amount for paid)
-          paidDealAmount: 0,        // plan amount of paid rows
-          paidReceivedAmount: 0,    // actual received amount of paid rows
+          totalDealAmount: 0,
+          totalReceivedAmount: 0,
+          paidDealAmount: 0,
+          paidReceivedAmount: 0,
           pendingDealAmount: 0,
           entries: [],
         })
@@ -1717,19 +1717,17 @@ exports.getMonthlyReport = async (req, res, next) => {
 
       if (r.payment_status === 'success') {
         m.paidRequests++
-        m.paidDealAmount += Number(r.deal_amount || 0)
-        // payment_amount = actual received; fallback to deal_amount if not set
+        m.paidDealAmount     += Number(r.deal_amount || 0)
         m.paidReceivedAmount += Number(r.payment_amount || r.deal_amount || 0)
         m.totalReceivedAmount += Number(r.payment_amount || r.deal_amount || 0)
       } else if (r.payment_status === 'pending' && r.status !== 'cancelled') {
         m.pendingRequests++
-        m.pendingDealAmount += Number(r.deal_amount || 0)
+        m.pendingDealAmount  += Number(r.deal_amount || 0)
       } else if (r.status === 'cancelled' || r.payment_status === 'failed') {
         m.cancelledRequests++
       }
       m.totalDealAmount += Number(r.deal_amount || 0)
 
-      // Referral info (client's referred_by_client_id)
       const referredByClientId = r.client?.referred_by_client_id || null
 
       m.entries.push({
@@ -1745,7 +1743,7 @@ exports.getMonthlyReport = async (req, res, next) => {
         dailyAmount:      Number(r.daily_amount || 0),
         paymentStatus:    r.payment_status,
         status:           r.status,
-        isUpgrade:        isUpgrade,
+        isUpgrade,
         upgradedFromId:   r.upgraded_from_request_id || null,
         upgradedToId:     r.upgraded_to_request_id || null,
         upgradedAt:       r.upgraded_at || null,
@@ -1767,17 +1765,35 @@ exports.getMonthlyReport = async (req, res, next) => {
       })
     }
 
-    // Sort months descending
     const months = [...monthMap.values()].sort((a, b) => b.month.localeCompare(a.month))
 
-    // Available years for filter dropdown
-    const availableYears = [...new Set(all.map(r => r.created_at ? new Date(r.created_at).getFullYear() : null).filter(Boolean))].sort((a, b) => b - a)
+    const availableYears = [...new Set(
+      all.map(r => r.created_at ? new Date(r.created_at).getFullYear() : null).filter(Boolean)
+    )].sort((a, b) => b - a)
+
+    // Months available for the selected year (for month dropdown)
+    const availableMonths = year
+      ? [...new Map(
+          all
+            .filter(r => r.created_at && new Date(r.created_at).getFullYear() === parseInt(year))
+            .map(r => {
+              const d = new Date(r.created_at)
+              const val = String(d.getMonth() + 1).padStart(2, '0')
+              return [val, {
+                value: val,
+                label: d.toLocaleString('en-IN', { month: 'long' }),
+                num:   d.getMonth() + 1,
+              }]
+            })
+        ).values()]
+        .sort((a, b) => b.num - a.num)
+      : []
 
     res.json({
       success: true,
       data: {
         summary: {
-          totalActivePlans,
+          totalPaidPlans,
           totalReceivedAmount,
           currentMonthPlans,
           currentMonthReceivedAmount,
@@ -1786,6 +1802,7 @@ exports.getMonthlyReport = async (req, res, next) => {
         },
         months,
         availableYears,
+        availableMonths,
         currentYearMonth,
       },
     })
@@ -1798,7 +1815,7 @@ exports.getMonthlyReport = async (req, res, next) => {
 // GET /api/v1/plan-requests/reports/monthly/pdf
 exports.getMonthlyReportPdf = async (req, res, next) => {
   try {
-    const { year } = req.query
+    const { year, month } = req.query
     const { buildPlanMonthlyReportPdf } = require('../utils/planMonthlyReportPdf')
 
     // Reuse the same data-building logic as getMonthlyReport
@@ -1831,10 +1848,12 @@ exports.getMonthlyReportPdf = async (req, res, next) => {
     for (const r of all) {
       if (!r.created_at) continue
       const d = new Date(r.created_at)
-      const rowYear = d.getFullYear()
-      if (year && rowYear !== parseInt(year)) continue
+      const rowYear  = d.getFullYear()
+      const rowMonth = d.getMonth() + 1
+      if (year  && rowYear  !== parseInt(year))  continue
+      if (month && rowMonth !== parseInt(month)) continue
 
-      const monthKey = `${rowYear}-${String(d.getMonth() + 1).padStart(2, '0')}`
+      const monthKey = `${rowYear}-${String(rowMonth).padStart(2, '0')}`
       if (!monthMap.has(monthKey)) {
         monthMap.set(monthKey, {
           month: monthKey,
@@ -1885,11 +1904,12 @@ exports.getMonthlyReportPdf = async (req, res, next) => {
 
     const pdfBuffer = await buildPlanMonthlyReportPdf({
       months,
-      filterYear: year || '',
+      filterYear:  year  || '',
+      filterMonth: month || '',
       generatedBy,
     })
 
-    const fileName = `Plan-Received-Ledger${year ? `-${year}` : ''}.pdf`
+    const fileName = `Plan-Received-Ledger${year ? `-${year}` : ''}${month ? `-${month}` : ''}.pdf`
     res.setHeader('Content-Type', 'application/pdf')
     res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`)
     res.setHeader('Content-Length', pdfBuffer.length)

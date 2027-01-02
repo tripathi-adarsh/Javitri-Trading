@@ -282,28 +282,45 @@ export default function PlanMonthlyReportPage() {
   const { token } = useTrading()
   const [data,       setData]       = useState(null)
   const [loading,    setLoading]    = useState(true)
-  const [error,      setError]      = useState('')
-  const [filterYear, setFilterYear] = useState('')
+  const [error,       setError]       = useState('')
+  const [filterYear,  setFilterYear]  = useState('')
+  const [filterMonth, setFilterMonth] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const qs = filterYear ? `year=${filterYear}` : ''
-      const res = await api.admin.planRequests.monthlyReport(token, qs)
+      const params = new URLSearchParams()
+      if (filterYear)  params.set('year',  filterYear)
+      if (filterMonth) params.set('month', filterMonth)
+      const res = await api.admin.planRequests.monthlyReport(token, params.toString())
       setData(res.data)
     } catch (err) {
       setError(err?.message || 'Could not load report.')
     } finally {
       setLoading(false)
     }
-  }, [token, filterYear])
+  }, [token, filterYear, filterMonth])
+
+  // Reset month when year changes
+  const handleYearChange = (y) => {
+    setFilterYear(y)
+    setFilterMonth('')
+  }
 
   useEffect(() => { load() }, [load])
 
-  const summary = data?.summary || {}
-  const months  = data?.months  || []
-  const years   = data?.availableYears || []
+  const summary        = data?.summary        || {}
+  const months         = data?.months         || []
+  const years          = data?.availableYears || []
+  const availMonths    = data?.availableMonths || []
+
+  const pdfQs = () => {
+    const p = new URLSearchParams()
+    if (filterYear)  p.set('year',  filterYear)
+    if (filterMonth) p.set('month', filterMonth)
+    return p.toString()
+  }
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -315,7 +332,7 @@ export default function PlanMonthlyReportPage() {
             Monthly Plan Report
           </h1>
           <p className="text-xs text-[#64748b] font-semibold mt-1">
-            Month-wise breakdown of all plan requests — new, upgraded, paid, pending
+            Month-wise breakdown — new, upgraded, paid, pending
           </p>
         </div>
 
@@ -326,7 +343,7 @@ export default function PlanMonthlyReportPage() {
               <Filter className="h-3.5 w-3.5 text-[#64748b]" />
               <select
                 value={filterYear}
-                onChange={e => setFilterYear(e.target.value)}
+                onChange={e => handleYearChange(e.target.value)}
                 className="rounded-xl border border-[#e2e8f0] bg-white px-3 py-1.5 text-xs font-bold text-[#0f172a] focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
                 <option value="">All Years</option>
@@ -334,16 +351,35 @@ export default function PlanMonthlyReportPage() {
                   <option key={y} value={y}>{y}</option>
                 ))}
               </select>
-              {filterYear && (
-                <button
-                  type="button"
-                  onClick={() => setFilterYear('')}
-                  className="h-6 w-6 rounded-full flex items-center justify-center hover:bg-slate-100"
-                >
-                  <X className="h-3 w-3 text-[#64748b]" />
-                </button>
-              )}
             </div>
+          )}
+
+          {/* Month filter — only when year selected */}
+          {filterYear && availMonths.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <select
+                value={filterMonth}
+                onChange={e => setFilterMonth(e.target.value)}
+                className="rounded-xl border border-[#e2e8f0] bg-white px-3 py-1.5 text-xs font-bold text-[#0f172a] focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">All Months</option>
+                {availMonths.map(m => (
+                  <option key={m.value} value={m.value}>{m.label}</option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Clear filters */}
+          {(filterYear || filterMonth) && (
+            <button
+              type="button"
+              onClick={() => { setFilterYear(''); setFilterMonth('') }}
+              className="h-7 w-7 rounded-full flex items-center justify-center hover:bg-slate-100 text-[#64748b]"
+              title="Clear filters"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           )}
 
           {/* Download PDF */}
@@ -351,10 +387,7 @@ export default function PlanMonthlyReportPage() {
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => {
-                const qs = filterYear ? `year=${filterYear}` : ''
-                window.open(api.admin.planRequests.monthlyReportPdfUrl(token, qs), '_blank')
-              }}
+              onClick={() => window.open(api.admin.planRequests.monthlyReportPdfUrl(token, pdfQs()), '_blank')}
             >
               <Download className="h-3.5 w-3.5 mr-1.5" />
               Download PDF
@@ -369,22 +402,22 @@ export default function PlanMonthlyReportPage() {
         </div>
       </div>
 
-      {/* ── Summary Cards ── */}
+      {/* ── Summary Cards — always show all-time totals ── */}
       {data && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
           <SummaryCard
             icon={CheckCircle2}
             iconColor="text-emerald-600"
             bgColor="bg-emerald-50"
-            label="Total Received (Active Plans)"
-            count={summary.totalActivePlans ?? 0}
+            label="Total Received (All Paid Plans)"
+            count={summary.totalPaidPlans ?? 0}
             amount={summary.totalReceivedAmount ?? 0}
           />
           <SummaryCard
             icon={Calendar}
             iconColor="text-blue-600"
             bgColor="bg-blue-50"
-            label="This Month Received"
+            label="This Month Received (Paid Only)"
             count={summary.currentMonthPlans ?? 0}
             amount={summary.currentMonthReceivedAmount ?? 0}
             badge="Current"
@@ -420,7 +453,9 @@ export default function PlanMonthlyReportPage() {
       {!loading && !error && months.length === 0 && (
         <div className="rounded-2xl bg-white border border-[#e2e8f0] px-6 py-16 text-center">
           <BarChart3 className="h-10 w-10 mx-auto text-[#cbd5e1] mb-3" />
-          <p className="text-sm font-bold text-[#64748b]">No plan requests found{filterYear ? ` for ${filterYear}` : ''}.</p>
+          <p className="text-sm font-bold text-[#64748b]">
+            No plan requests found{filterYear ? ` for ${filterYear}` : ''}{filterMonth ? ` / month ${filterMonth}` : ''}.
+          </p>
         </div>
       )}
 

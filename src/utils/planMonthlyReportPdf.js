@@ -27,8 +27,9 @@ function fmtDateTime(iso) {
  * Columns: Date | Client | Plan | Plan Amt | Received Amt | Type | Employee/Refer | UTR/Txn
  */
 function buildPlanMonthlyReportPdf({
-  months = [],        // array of month objects from getMonthlyReport
+  months = [],
   filterYear = '',
+  filterMonth = '',
   generatedBy = '',
 }) {
   return new Promise((resolve, reject) => {
@@ -115,78 +116,83 @@ function buildPlanMonthlyReportPdf({
         doc.rect(0, 0, pageW, pageH).fill('#FFFFFF')
 
         if (isFirstPage) {
-          // ── Logo + Company block ──────────────────────────────────────────
-          const topY = 22
-          let logoOffset = 0
+          // ── Fixed coordinates — no doc.y dependency ───────────────────────
+          const topY  = 20
+          const hdrH  = 48   // fixed header block height
+
+          // Logo
           if (fs.existsSync(logoPath)) {
             try {
-              doc.roundedRect(px, topY, 42, 42, 4).fillAndStroke('#FFFFFF', softBorder)
-              doc.image(logoPath, px + 3, topY + 3, { fit: [36, 36] })
-              logoOffset = 50
-            } catch { logoOffset = 0 }
+              doc.roundedRect(px, topY, 44, 44, 4).fillAndStroke('#FFFFFF', softBorder)
+              doc.image(logoPath, px + 3, topY + 3, { fit: [38, 38] })
+            } catch { /* ignore */ }
           }
 
-          const coX = px + logoOffset
-          const coW = 300
-          let ly = topY
-          doc.fillColor(navy).font('Helvetica-Bold').fontSize(10)
-            .text(COMPANY.name, coX, ly, { width: coW })
-          ly = doc.y + 1
-          doc.fillColor(muted).font('Helvetica').fontSize(7)
-            .text(COMPANY.address, coX, ly, { width: coW })
-          ly = doc.y + 1
-          doc.text(`${COMPANY.phone}  |  ${COMPANY.email}`, coX, ly, { width: coW })
-          ly = doc.y + 1
-          doc.fillColor(slate).font('Helvetica-Bold').fontSize(6.8)
-            .text(`CIN: ${COMPANY.cin}  |  GSTIN: ${COMPANY.gstin}`, coX, ly, { width: coW })
+          // Company text — left block, fixed y positions
+          const coX = px + 52
+          const coW = 310
+          doc.fillColor(navy).font('Helvetica-Bold').fontSize(9.5)
+            .text(COMPANY.name, coX, topY, { width: coW, lineBreak: false })
+          doc.fillColor(muted).font('Helvetica').fontSize(6.8)
+            .text(COMPANY.address, coX, topY + 13, { width: coW, lineBreak: false })
+          doc.text(`${COMPANY.phone}  |  ${COMPANY.email}`, coX, topY + 22, { width: coW, lineBreak: false })
+          doc.fillColor(slate).font('Helvetica-Bold').fontSize(6.5)
+            .text(`CIN: ${COMPANY.cin}  |  GSTIN: ${COMPANY.gstin}`, coX, topY + 31, { width: coW, lineBreak: false })
 
-          // Right: Report title
-          const rW = 220
+          // Report title — right block, fixed y positions
+          const rW = 230
           const rX = px + iw - rW
-          doc.fillColor(navy).font('Helvetica-Bold').fontSize(15)
-            .text('PLAN RECEIVED LEDGER', rX, topY, { width: rW, align: 'right', characterSpacing: 0.3 })
-          doc.fillColor(muted).font('Helvetica-Bold').fontSize(7)
-            .text('MONTHLY PLAN PAYMENT REPORT — PAID ONLY', rX, doc.y + 2, { width: rW, align: 'right' })
+          doc.fillColor(navy).font('Helvetica-Bold').fontSize(14)
+            .text('PLAN RECEIVED LEDGER', rX, topY, { width: rW, align: 'right', lineBreak: false })
+          doc.fillColor(muted).font('Helvetica-Bold').fontSize(6.8)
+            .text('MONTHLY PLAN PAYMENT REPORT — PAID ONLY', rX, topY + 18, { width: rW, align: 'right', lineBreak: false })
 
-          const badgeW = 130
-          const badgeH = 15
-          const badgeX = px + iw - badgeW
-          const badgeY = doc.y + 5
-          doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 3).fillAndStroke(emeraldBg, emeraldBdr)
-          doc.fillColor(emerald).font('Helvetica-Bold').fontSize(6.8)
+          // Generated badge
+          const badgeW = 230
+          const badgeX = rX
+          const badgeY = topY + 30
+          doc.roundedRect(badgeX, badgeY, badgeW, 14, 3).fillAndStroke(emeraldBg, emeraldBdr)
+          doc.fillColor(emerald).font('Helvetica-Bold').fontSize(6.5)
             .text(
-              `GENERATED: ${generatedAt}${filterYear ? `  |  YEAR: ${filterYear}` : ''}${generatedBy ? `  |  BY: ${generatedBy}` : ''}`,
-              badgeX, badgeY + 4.5, { width: badgeW, align: 'center' }
+              `GENERATED: ${generatedAt}${filterYear ? `  |  YEAR: ${filterYear}` : ''}${filterMonth ? `  |  MONTH: ${filterMonth}` : ''}`,
+              badgeX, badgeY + 3.5, { width: badgeW, align: 'center', lineBreak: false }
             )
 
-          let y = Math.max(doc.y + 14, 76)
+          // Divider line
+          const divY = topY + hdrH + 4
+          doc.moveTo(px, divY).lineTo(px + iw, divY).lineWidth(0.5).strokeColor(border).stroke()
 
           // ── Summary strip ─────────────────────────────────────────────────
           const paidMonths = months.filter(m => (m.entries || []).some(e => e.paymentStatus === 'success'))
-          const stripH = 32
-          doc.rect(px, y, iw, stripH).fillAndStroke(tint, border)
+          const stripY = divY + 6
+          const stripH = 30
+          doc.rect(px, stripY, iw, stripH).fillAndStroke(tint, border)
           const cW = iw / 5
           for (let i = 1; i < 5; i++) {
-            doc.moveTo(px + cW * i, y).lineTo(px + cW * i, y + stripH).lineWidth(0.4).strokeColor(border).stroke()
+            doc.moveTo(px + cW * i, stripY).lineTo(px + cW * i, stripY + stripH)
+              .lineWidth(0.4).strokeColor(border).stroke()
           }
-          const cell = (idx, lbl, val, valColor = ink) => {
+          const cell = (idx, lbl, val, valColor) => {
             const cx = px + cW * idx + 8
-            doc.fillColor(muted).font('Helvetica-Bold').fontSize(6.5).text(lbl, cx, y + 5, { width: cW - 16 })
-            doc.fillColor(valColor).font('Helvetica-Bold').fontSize(8.5).text(val, cx, y + 15, { width: cW - 16, ellipsis: true, lineBreak: false })
+            doc.fillColor(muted).font('Helvetica-Bold').fontSize(6.3)
+              .text(lbl, cx, stripY + 4, { width: cW - 14, lineBreak: false })
+            doc.fillColor(valColor || ink).font('Helvetica-Bold').fontSize(8.2)
+              .text(val, cx, stripY + 14, { width: cW - 14, lineBreak: false, ellipsis: true })
           }
-          cell(0, 'PERIOD', filterYear ? `Year ${filterYear}` : 'All Time')
+          cell(0, 'PERIOD', filterMonth && filterYear ? `${filterMonth}/${filterYear}` : filterYear ? `Year ${filterYear}` : 'All Time')
           cell(1, 'TOTAL PAID PLANS', String(allPaidRows.length))
           cell(2, 'PAID MONTHS', String(paidMonths.length))
           cell(3, 'TOTAL PLAN AMOUNT', fmtRs(grandTotalPlanPaise), slate)
           cell(4, 'TOTAL RECEIVED AMOUNT', fmtRs(grandTotalReceivedPaise), emerald)
-          y += stripH + 10
 
-          return y
+          return stripY + stripH + 8   // fixed y — no doc.y
+
         } else {
           // Continuation page header (slim)
           doc.fillColor(navy).font('Helvetica-Bold').fontSize(8)
-            .text(`${COMPANY.short}  —  Plan Received Ledger${filterYear ? ` (${filterYear})` : ''}  —  Continued`, px, 18, { width: iw })
-          return 36
+            .text(`${COMPANY.short}  —  Plan Received Ledger${filterYear ? ` (${filterYear})` : ''}  —  Continued`, px, 16, { width: iw, lineBreak: false })
+          doc.moveTo(px, 27).lineTo(px + iw, 27).lineWidth(0.5).strokeColor(border).stroke()
+          return 32
         }
       }
 
